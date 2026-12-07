@@ -1,0 +1,125 @@
+/* ============================================================================
+   room-character.css — 「我的人物」设置页 (2026-12-07)
+   ============================================================================
+   花园小屋的人物素材上传页:
+     · 顶部两个角色位 (我 / AI 角色) + 角色名输入
+     · 下面一格一格的素材清单, 点格子换图
+     · 格子里的缩略图默认显示内置那张, 换过之后加个「已换」角标
+   ========================================================================== */
+
+.room-char-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.room-char-tab.active {
+  background: var(--accent-color, #007bff);
+  color: #fff;
+  border-color: var(--accent-color, #007bff);
+}
+
+.room-char-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+.room-char-cell {
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: 10px;
+  background: var(--secondary-bg, #fff);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.room-char-cell:active {
+  border-color: var(--accent-color, #007bff);
+  box-shadow: 0 0 0 2px rgba(0, 123, 255, .18);
+}
+
+.room-char-cell.custom {
+  border-color: var(--accent-color, #007bff);
+}
+
+.room-char-thumb {
+  width: 100%;
+  height: 96px;
+  border-radius: 8px;
+  background:
+    linear-gradient(45deg, #f2f2f2 25%, transparent 25%, transparent 75%, #f2f2f2 75%) 0 0 / 12px 12px,
+    linear-gradient(45deg, #f2f2f2 25%, transparent 25%, transparent 75%, #f2f2f2 75%) 6px 6px / 12px 12px,
+    #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.room-char-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.room-char-cell.custom .room-char-thumb::after {
+  content: '已换';
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 4px;
+  border-radius: 6px;
+  background: var(--accent-color, #007bff);
+  color: #fff;
+}
+
+.room-char-name {
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  color: var(--text-primary, #1f1f1f);
+  word-break: break-all;
+}
+
+.room-char-meta {
+  font-size: 10px;
+  color: var(--text-secondary, #8a8a8a);
+}
+
+.room-char-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 80px;
+  transform: translateX(-50%) translateY(12px);
+  max-width: 84%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, .82);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s, transform .2s;
+  z-index: 99999;
+}
+
+.room-char-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.room-char-toast.error {
+  background: rgba(180, 30, 30, .9);
+}

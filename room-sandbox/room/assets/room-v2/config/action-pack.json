@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "room-action-pack-v1",
+  "duoActions": [
+    {
+      "id": "sit",
+      "furniture": "carpet",
+      "path": "room/assets/room-v2/game/duo/carpet-sit.png?v=2",
+      "_note": "2026-10-15 用户要求「双人坐姿太低, 往窗户方向挪到地毯中心」; 同日又要求地毯缩小 20% (图层 scale 2.0 -> 1.6), 本条同步重算。公式: 椭圆中心 = carpet.y - 113.5*s (地毯贴图 357x232, 可见椭圆在图内 y 39..198, sprite setOrigin(0.5,1)); 双人图内容高 304, 屁股线在图内 y≈240 距图底 67, 令屁股落在椭圆中心 -> transform.y = -113.5*s + 67。s=2.0 -> -160, s=1.6 -> -115。x 保持 -6: 内容中心 x=235 比图心 230 偏 5, 配 -6 正好压在椭圆中心 x 上, 没动。",
+      "transform": {
+        "x": -6,
+        "y": -115,
+        "scale": 1
+      }
+    },
+    {
+      "id": "sleep",
+      "furniture": "pink-european-bed",
+      "path": "room/assets/room-v2/game/duo/bed-sleep.png?v=4",
+      "_note": "2026-10-15 用户要求「双人图也放大一点」, 选定 1.15; 随后又要求「太靠上了, 往下挪一点」, 选定往下 55px -> transform.y 16 -> 71。bed-sleep.png 是 237x415 的竖版拥抱构图, 可见内容高 407, scale 1.15 后屏幕高 477。sprite 是 setOrigin(0.5,1) 底边对齐, 放大只往上长、transform.y 不跟 scale 联动, 所以位置和大小是两个独立旋钮。床 pink-european-bed back.png 536x468 底边对齐在 y=941 (床头 y=473): transform.y=16 时双人图底边 957、顶部约 480, 基本与床头齐平; y=71 时底边 1012, 顶部约 535, 落进床的中下部。",
+      "transform": {
+        "x": 0,
+        "y": 71,
+        "scale": 1.15,
+        "depthOffset": 3
+      }
+    },
+    {
+      "id": "sit",
+      "furniture": "sofa",
+      "path": "room/assets/room-v2/game/duo/sofa-sit.png?v=1",
+      "_note": "2026-10-13 用户素材 沙发坐姿双人图.png, 已水平翻转让糖糖(owner)在左。transform 是按「单人坐姿屁股实际落在 world y=677.2」反推的, 不是按槽位 anchor(-165) —— anchor 还要加 hipAnchor 的 (280-152)*scale 偏移。",
+      "transform": {
+        "x": 6,
+        "y": -20,
+        "scale": 0.3554
+      }
+    },
+    {
+      "id": "sit",
+      "furniture": "cinema-sofa",
+      "path": "room/assets/room-v2/game/duo/sofa-sit.png?v=2",
+      "_note": "2026-10-16 书房影院沙发。沙发本身画在背景图 cinema-room-bg.webp 里 (1080x1920 -> world 864x1536, 缩放 0.8), 没有任何贴图, 所以用一件「全透明隐形家具」 study-cinema-sofa-1 顶上去: 贴图是 804x356 的纯透明 PNG, 只负责 footprint / interactionSlots / 点击热区, 视觉完全由背景图负责 (所以没有贴图叠贴图的接缝)。**asset 必须叫 cinema-sofa 而不是 sofa**: duoAction 是按 asset 名匹配的, 共用 sofa 会命中客厅那条 transform, 而两条沙尺寸差 1.32 倍 (书房 804x356 vs 客厅 616x266), 共用 transform 会让双人图小 30%。transform 按客厅 sofa-sit 那条等比放大 1.32 反推: x 6 -> 8, y -20 -> -27, scale 0.3554 -> 0.463 (双人图内容 693x914 -> 屏幕 321x423; 沙发 804x356, 宽占比与客厅 246/616=0.399 一致)。",
+      "transform": {
+        "x": 8,
+        "y": -27,
+        "scale": 0.463
+      }
+    }
+  ]
+}

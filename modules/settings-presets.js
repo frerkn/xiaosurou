@@ -326,9 +326,11 @@
 {{kinshipContext}}
 {{coupleSpaceContext}}
 {{petNestContext}}
+{{gardenRoomContext}}
 ---
 
 # 【Part 3: 行为与指令系统 (你的能力)】
+{{gardenRoomActionRules}}
 输出 JSON 是系统协议，你的【话】必须完全像真人 —— 不要让协议影响你的措辞、长度和语气。
 **原则：只有当符合你的人设、经济状况和当前情绪时才使用。**
 

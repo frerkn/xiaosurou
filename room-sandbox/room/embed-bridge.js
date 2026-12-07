@@ -1,0 +1,125 @@
+/**
+ * 花园小屋 → 330 的宿主桥接 (2026-12-07)
+ * ============================================================================
+ *
+ * ⚠️ 这个文件**只存在于 room-sandbox/** 里, room-mcp-kit 仓库本体不带它。
+ *    这样小屋既能独立跑 (room-mcp-kit/web/), 又能被 330 用 iframe 挂进去。
+ *
+ * 干两件事:
+ *
+ *   1. 左上角那个 ⌂ HOME 变成「退出回 330 首页」——
+ *      独立跑的时候它本来是没用的死元素, 嵌进 330 之后才有意义。
+ *
+ *   2. 宿主发来的命令 → 直接调房间自己的前端接口 `__roomServiceClient`。
+ *      这就是取代以前那套 MCP 工具的路子:
+ *      330 的 AI 说「去沙发上坐着」→ 宿主转成一条命令 → 房间调
+ *      `moveCompanion` / `useCompanionFurniture` 执行。
+ *      (AI 怎么把一句话变成命令, 是 330 聊天层的事, 不归这个文件管。)
+ * ============================================================================
+ */
+(function () {
+  'use strict';
+
+  function postToHost(payload) {
+    try { parent.postMessage(payload, '*'); } catch (e) { /* noop */ }
+  }
+
+  // ---------------------------------------------------------------- 返回按钮
+
+  function wireBackButton() {
+    var back = document.querySelector('.room-back');
+    if (!back || back.dataset.embedWired === '1') return;
+    back.dataset.embedWired = '1';
+    back.removeAttribute('aria-hidden');
+    back.setAttribute('role', 'button');
+    back.setAttribute('tabindex', '0');
+    back.setAttribute('aria-label', '返回');
+    back.style.cursor = 'pointer';
+    back.title = '返回';
+    var go = function () { postToHost({ type: 'room:closed' }); };
+    back.addEventListener('click', go);
+    back.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
+    });
+  }
+
+  // ---------------------------------------------------------------- 命令执行
+
+  /**
+   * 命令形状 (跟宿主侧 window.gardenRoomCommand 对齐):
+   *   { kind: 'move',      target: { kind: 'tile'|'furniture'|'character', ... } }
+   *   { kind: 'use',       furnitureId, interaction }
+   *   { kind: 'stop' }
+   *   { kind: 'enterDoor', doorId, roomId }
+   *   { kind: 'say',       text }
+   *     ↑ 2026-12-07: companion 头顶冒一个气泡 (粉白相间)。
+   *   { kind: 'state' }
+   *   { kind: 'identity',  owner: { name }, companion: { name } }
+   *     ↑ 2026-12-07: 宿主改了「我的人物」名字 → 立刻改小屋里的头顶显示。
+   *       (名字的权威存在 IndexedDB, 这条只是让已经在跑的房间马上跟上)
+   */
+  function runCommand(cmd) {
+    var client = globalThis.__roomServiceClient;
+    var kind = String((cmd && cmd.kind) || '');
+    var promise;
+    try {
+      if (kind === 'identity') {
+        var store = globalThis.RoomCharacterStore;
+        promise = (store && typeof store.applyIdentity === 'function')
+          ? store.applyIdentity(cmd)
+          : Promise.resolve(cmd);
+      } else {
+        if (!client) return { ok: false, error: 'room_store_not_ready' };
+        if (kind === 'move') {
+          promise = client.moveCompanion(cmd.target || { kind: 'tile' });
+        } else if (kind === 'use') {
+          promise = client.useCompanionFurniture(cmd.furnitureId, cmd.interaction);
+        } else if (kind === 'stop') {
+          promise = client.stopCompanion();
+        } else if (kind === 'enterDoor') {
+          promise = client.enterDoor(cmd.doorId, cmd.roomId);
+        } else if (kind === 'say') {
+          promise = client.sayCompanion(cmd.text, cmd.options || {});
+        } else if (kind === 'describe') {
+          promise = client.describeRoom();
+        } else if (kind === 'state') {
+          promise = Promise.resolve(client.getState());
+        } else {
+          return { ok: false, error: 'unknown_command:' + kind };
+        }
+      }
+    } catch (error) {
+      return { ok: false, error: String((error && error.message) || error) };
+    }
+    return Promise.resolve(promise).then(function (state) {
+      return { ok: true, state: state || null };
+    }).catch(function (error) {
+      return { ok: false, error: String((error && error.message) || error) };
+    });
+  }
+
+  globalThis.addEventListener('message', function (event) {
+    var data = event.data || {};
+    if (data.type !== 'room:command') return;
+    var result = runCommand(data.cmd);
+    if (result && typeof result.then === 'function') {
+      result.then(function (r) {
+        postToHost({ type: 'room:commandResult', id: data.id, result: r });
+      });
+    } else {
+      postToHost({ type: 'room:commandResult', id: data.id, result: result });
+    }
+  });
+
+  // ---------------------------------------------------------------- 生命周期
+
+  globalThis.addEventListener('room:ready', function () {
+    wireBackButton();
+    postToHost({ type: 'room:ready' });
+  });
+
+  // 房间是单页应用, 返回键的 DOM 要等 Phaser 建完才有 —— 多兜两次。
+  document.addEventListener('DOMContentLoaded', wireBackButton);
+  setTimeout(wireBackButton, 300);
+  setTimeout(wireBackButton, 1200);
+})();

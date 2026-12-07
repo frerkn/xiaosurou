@@ -166,11 +166,53 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.68 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.68</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">花园小屋：AI 现在能自己住在里面了</div>
+        <ul class="item-list">
+          <li><strong>你要的「AI 在小屋里自己生活」真能用了</strong> —— 你的原话是「<strong>我希望PWA活着的时候AI能自己在里面生活</strong>」「<strong>用户不在小屋里的时候，AI每10分钟轮询一次，自主决定在屋里做什么</strong>」。</li>
+          <li><strong>AI 在小屋里说话 = 头顶冒一个粉白色气泡</strong>（你拍板「<strong>那个对话气泡弄漂亮一点哈，粉白相间吧</strong>」）—— 粉边 + 上半纯白压下半淡粉 + 深灰字 + 小尾巴。另外加了<strong>屏幕边界避让</strong>：人站在画面最上缘时气泡会自动往下挪，<strong>不会被裁掉一半</strong>。</li>
+          <li><strong>「AI 说一句话 → 自动变成命令」到底怎么回事</strong> —— AI 不能直接调你网页里的函数，它只能输出文字。所以它把指令写成一小段 JSON 标记，330 前端认出这段标记 → 转成命令 → 发给小屋执行，<strong>同时把标记从气泡上剥掉</strong>（不会让你看见一串乱码）。跟宠物屋的「照顾宠物」指令是同一套路子，连模型跑偏写成 Python 元组的情况都兜住了。</li>
+          <li><strong>AI 从哪知道自己能干什么</strong> —— 两处一起给：固定的指令语法写进<strong>默认内置提示词</strong>，当前屋里有啥（沙发能坐、床能睡）每次现查现拼注入。<strong>小屋没开过时这两段都是空的</strong>，它就不会瞎发指令 —— 这跟宠物屋那次「家里没宠物还在乱发指令」是同一个坑，已经提前堵了。</li>
+          <li><strong>轮询</strong> —— 沿用 330 已有的应用内巡视那套骨架，间隔 10 分钟。<strong>你在小屋里</strong> → 它自己走动、坐下、冒气泡；<strong>你不在小屋里</strong> → 它照样过日子，说的话写进 330 聊天历史，你下次回聊天能看见。</li>
+          <li><strong>为此退出小屋不再「销毁」了</strong>，改成<strong>藏起来</strong>（缩成 1px 挪到屏幕外）。不这么改的话你一退出小屋它就没了，AI 自然也无处可去 —— 藏起来还有个技术原因：<code>display:none</code> 会让浏览器停掉 iframe 的动画循环，小人走一半就卡住不动了。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title new">「我的人物」：别人也能上传自己的人物图</div>
+        <ul class="item-list">
+          <li><strong>不用打包、不用起文件名</strong> —— 选完图自动缩到房间规定的画布再压缩（等比缩放 + 居中 + 保透明，绝不拉伸、绝不裁切），压缩成 WebP，失败退回 PNG。</li>
+          <li><strong>规格清单是「看得见」的</strong> —— 每格都写清楚是哪张、多大，点一下格子换图；清单直接从房间的角色包推导出来，房间改了清单自动跟着改，不会两边对不上。</li>
+          <li><strong>存在独立的 IndexedDB</strong> —— 不碰聊天记录的版本号；小屋跟设置页同源，改完立刻生效，<strong>角色名也跟着改</strong>（「我」= 你的用户名，「AI 角色」= 会话角色名）。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title fix">精炼记忆：观影剧情以前会被压成一句话</div>
+        <ul class="item-list">
+          <li><strong>症状</strong> —— 你说「<strong>还是一句带过</strong>」。规则一条不缺（不许整段丢掉、不许照抄原文、禁止逐集流水账、每部剧不超 500 字），但模型挑「剧名 + 一句概括」就能同时满足全部四条。</li>
+          <li><strong>真凶</strong> —— <strong>只有上限没有下限</strong>。单给上限等于鼓励它写最短。</li>
+          <li><strong>修法</strong> —— 给观影剧情段补上<strong>字数下限 200 字</strong>（最少 200、最多 500，一个字都不占总字数额度），并明写「只写一句剧名或一句概括 = 不合格」；另外要求<strong>写明看到第几集</strong>，没写进度 = 不合格。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 花园小屋整条链路 37 项全过（AI 的话真把小人从客厅 (50,70) 带到 (55,73)、真坐上沙发、气泡三色对、退出不销毁、隐藏状态下命令照样执行）；指令解析 28 项、轮询解析 22 项；回归：命令通道 6/6、我的人物 16/16、缓存 8/8、入口 13/13。控制台 0 异常。</li>
+          <li><strong>我验不了的</strong> —— <strong>10 分钟轮询的完整跑通</strong>（要真 API key + 真等 10 分钟，我只验了解析层和触发条件）；<strong>你手机上的观感</strong>；以及<strong>小屋里你现在还不能打字回话</strong>（要回话得退出小屋回 330 聊天，这条你没提我就没加）。</li>
+          <li><strong>一个老规矩没变</strong> —— PWA 被系统杀掉，轮询就停 —— 跟现有的主动消息巡视是同一个命。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.67 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.67</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-07</span>
       </div>
       <div class="section">
         <div class="section-title fix">修：Key 池卡片把主设置页撑到「左右摆动」</div>

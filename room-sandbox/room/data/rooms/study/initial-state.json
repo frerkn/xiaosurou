@@ -1,0 +1,176 @@
+{
+  "roomId": "study",
+  "scene": {
+    "id": "study",
+    "revision": 1,
+    "name": "Study",
+    "background": ""
+  },
+  "characters": [
+    {
+      "id": "owner",
+      "displayName": "糖糖",
+      "position": {
+        "x": 20,
+        "y": 80
+      },
+      "direction": "up",
+      "clothes": "default",
+      "emotion": "happy",
+      "action": "idle"
+    },
+    {
+      "id": "companion",
+      "displayName": "Companion",
+      "position": {
+        "x": 18,
+        "y": 76
+      },
+      "direction": "up",
+      "clothes": "default",
+      "emotion": "calm",
+      "action": "idle"
+    }
+  ],
+  "furniture": [
+    {
+      "id": "study-cinema-tv-1",
+      "position": {
+        "x": 440,
+        "y": 660
+      },
+      "footprint": {
+        "x": 8,
+        "y": 41,
+        "width": 37,
+        "height": 1
+      },
+      "asset": "cinema-tv",
+      "type": "furniture",
+      "layers": [
+        {
+          "transform": {
+            "y": 0,
+            "scale": 1,
+            "x": 0
+          },
+          "texture": "v2-cinema-tv-back",
+          "id": "back",
+          "role": "wall"
+        }
+      ],
+      "blocking": false,
+      "layer": "wall",
+      "interactiveLayer": "back",
+      "interactions": [],
+      "runtime_id": "study-cinema-tv-1",
+      "semantic_role": "wall",
+      "default_position": {
+        "x": 440,
+        "y": 660
+      },
+      "default_footprint": {
+        "x": 8,
+        "y": 41,
+        "width": 37,
+        "height": 1
+      }
+    },
+    {
+      "id": "study-cinema-sofa-1",
+      "position": {
+        "x": 450,
+        "y": 1168
+      },
+      "footprint": {
+        "x": 3,
+        "y": 70,
+        "width": 50,
+        "height": 3
+      },
+      "asset": "cinema-sofa",
+      "type": "furniture",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-cinema-sofa-invisible",
+          "role": "back",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 1
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [
+        "sit"
+      ],
+      "interactionSlots": {
+        "sit": [
+          {
+            "id": "seatLeft",
+            "anchor": {
+              "x": -119,
+              "y": -221
+            },
+            "facing": "down",
+            "actorIds": [
+              "owner"
+            ],
+            "scale": 1.5
+          },
+          {
+            "id": "seatRight",
+            "anchor": {
+              "x": 119,
+              "y": -221
+            },
+            "facing": "down",
+            "actorIds": [
+              "companion"
+            ],
+            "scale": 1.6
+          }
+        ]
+      },
+      "actionScale": 1.0,
+      "actionAnchors": {
+        "sit": {
+          "x": 0,
+          "y": -221
+        }
+      },
+      "blocking": true,
+      "runtime_id": "study-cinema-sofa-1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 450,
+        "y": 1168
+      },
+      "default_footprint": {
+        "x": 3,
+        "y": 70,
+        "width": 50,
+        "height": 3
+      }
+    }
+  ],
+  "doors": [
+    {
+      "id": "study-home-door",
+      "from": "study",
+      "to": "home",
+      "targetRoom": "home",
+      "approach": {
+        "x": 10,
+        "y": 73
+      },
+      "spawn": {
+        "x": 30,
+        "y": 55
+      },
+      "facing": "down"
+    }
+  ]
+}

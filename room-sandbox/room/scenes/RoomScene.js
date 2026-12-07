@@ -1,0 +1,4187 @@
+const Phaser = globalThis.Phaser;
+
+const TILE_SIZE = 16;
+const WORLD_WIDTH = 1600;
+const WORLD_HEIGHT = 1600;
+// 🔴 2026-10-13 取景基准 —— 唯一视口常量。
+// 取代旧的 VIEWPORT_WIDTH=1280 / VIEWPORT_HEIGHT=720 / MOBILE_VIEWPORT_WORLD_WIDTH=720 三件套:
+//   旧的三件套按「桌面 1280 / 手机竖屏 720」分叉成两套设备规则, 而且书房改成 9:16 竖版后
+//   哪个都对不上。规则现在只有一条 —— **一片视口 = 864 世界单位宽**, 与房间、与设备都无关。
+//   推导见 cameraBaseZoomFor 里的完整说明。
+const PWA_VIEWPORT_WORLD_WIDTH = 864;
+// 🔴 2026-10-13 PWA 视口高度基准。
+// 手机房间框约 378×573 (topbar + 相机条 + 人物卡 + 状态栏把上下占掉了), 所以
+//   视口世界高 = 864 × 573/378 ≈ 1310。
+// 世界高度不足 1310 的房间 (bedroom/bathroom 都是 1000) 会在下面 createRoomFloorPad()
+// 用自己的地板往下补到这条线; 够高的 (书房 1536 / 客厅 1600 / 花园 1600) 不补。
+// ⚠️ 1310 是按上面那个**估算的**框推的, 真机 PWA 接进来后要按实测框宽高重算。
+const PWA_VIEWPORT_WORLD_HEIGHT = 1310;
+const MIN_CAMERA_ZOOM_RATIO = 0.8;
+const MAX_CAMERA_ZOOM_RATIO = 1.6;
+const INITIAL_CAMERA_ZOOM_RATIO = 1;  // 阶段 8 (2026-09-23): 用户明确要求不缩房间比例 — 视野外 hotspot 由用户手动拖相机过去点即可,默认不需要"第一眼看到全部"。
+const CAMERA_DRAG_THRESHOLD = 12;
+// 步速**必须和后端 core.py 的 step_seconds 保持一致** (step_seconds = TILE_SIZE / WALK_SPEED)。
+// 两边不一致时前端会先到或后到, 权威快照的 applyAuthorityCharacter 就会把精灵
+// setPosition 硬拽回后端位置 —— 表现成「瞬移 + 一次走不到点击的地方」。
+// 192 -> 128: 12 格/秒 降到 8 格/秒, 走路节奏慢一档。
+const WALK_SPEED = 128;
+const WORK_FRAME_MS = 330;
+const ROOM_LAYOUT_STORAGE_KEY_PREFIX = "room-mcp-kit:layout:";
+// 纯前端化 (2026-11): 「编辑数据」单独一个键 —— 摆位槽位 + 建造模式新增的家具实例。
+// 以前这两类都写后端 SQLite, 于是「加一件家具 / 调一次大小」必须停服 → 写库 → 重启。
+// 现在只写浏览器本地: 刷新即恢复, 后端完全不参与编辑。
+const ROOM_EDIT_STORAGE_KEY_PREFIX = "room-mcp-kit:edit:";
+
+// 阶段 3: 多房间尺寸 + 背景 — 仅覆盖 bedroom/study/bathroom 三个新房间。
+// home 保留 WORLD_WIDTH/WORLD_HEIGHT=1600 不变(原有墙图 + 相机 bounds 不动)。
+// 阶段 7: bedroom/study world 尺寸按背景图比例 + 锁定现有 height 算出 (background.png 比例是唯一输入,canvas 不参与)。
+//   bedroom:  1000 × (1184/880) = 1345.45 → 1345 (height 1000 锁定)
+//   study:    影院房间 (2026-10-13)。原手绘书房背景对面是窗, 无法挂电视, 整间作废。
+//             改用 330 影院同款图 cinema-room-bg.webp (1080×1920, 9:16 竖版):
+//             864/1536 = 0.5625 = 正好 9:16, 且 1080/864 = 1920/1536 = 0.8 (cover 缩放两边相等,
+//             offset 0,0 不裁不压)。864/16=54、1536/16=96 都是整数格, 不留半格碰撞。
+//   bathroom: 1000 × (1374/1145) = 1200.00 → 1200 (height 1000 锁定,之前已是)
+//   home:     不动 (1620 墙图 + 特殊 camera bounds 保留)。
+const ROOM_DIMENSIONS = {
+  // worldTop = 相机能拖到的**最上边**, 也是「画面真正画出来」的顶边。
+  //
+  // 🔴 2026-10-13 之前所有房间一律 bounds=(0,0,W,H), 结果客厅拉到顶会露出一条黄边。
+  // 原因在素材本身: home 的墙体贴图 wall-3door.png 是 1606×941 RGBA, 画只落在源图
+  // 第 236~650 行, 上面 236 行全透明。贴图按 setDisplaySize(1600, 937) 画在 y=-10,
+  // scaleY = 937/941 = 0.995749, 所以:
+  //   alpha 包围盒顶 236 行 -> world 225.0, 但那行只有 0.12% 的像素有 alpha
+  //   237 行 17% / 238~244 行 55~63% (半透明的顶部线条, 铺不满整宽)
+  //   **246 行起整行不透明** (只余 x=0~2 的贴图左边缘) -> world 234.95
+  // 地板 room-floor.jpg 从 y=619 铺到 1600, 与墙底 (world 637) 接得上。
+  // 于是 world y ∈ [0, 235) 没有任何实心画面, 相机却能拖进去 -> 只剩清屏底色 #edc59f。
+  //
+  // ⚠️ worldTop 必须取 **246 行**那个值 (235), 不能照着 alpha 包围盒的 236 行算成 225:
+  //    225 会把上面那几行半透明的顶部线条一起纳入视野, 顶上就成了一条麻点细线。
+  //
+  // 这个数不是猜的: 上面是逐行统计 alpha 覆盖率量出来的; 项目里原来那条被删掉的
+  // home 特例 setBounds(0, 225, 1600, 1375) 也是同一个位置 —— 当初作者量的就是这里,
+  // 2026-10-13 「统一 bounds」时把它当成冗余删掉, 顺手把这个缺口放了回来。
+  //
+  // 规则本身仍然统一: 「相机 bounds == 画面真正画出来的范围」。其余房间的背景图是
+  // cover 铺满整个房间矩形的, 顶边本来就是 0, 所以只有 home 需要显式给值。
+  home:     { width: 1600, height: 1600, worldTop: 235 },
+  bedroom:  { width: 1345, height: 1000 },
+  study:    { width:  864, height: 1536 },
+  bathroom: { width: 1200, height: 1000 },
+  garden:   { width: 2000, height: 1600 },
+};
+// 背景图原始像素尺寸,用于 cover-mode 计算 (保持比例不拉伸,可能裁切一边)。
+// garden 是唯一双层 (ground + wall),其他房间单层,schema 不一致。
+const ROOM_BACKGROUND_IMAGES = {
+  bedroom:  { imgWidth: 1184, imgHeight:  880, textureKey: "bg-bedroom",  path: "room/assets/rooms/bedroom/background.png?v=1",
+              // floorPad: 从背景图底部切一块纯地板, 铺到 PWA_VIEWPORT_WORLD_HEIGHT (见 createRoomFloorPad)
+              floorPad: { srcY: 700, srcH: 180, worldY: 1000, worldH: 205 } },
+  study:    { imgWidth: 1080, imgHeight: 1920, textureKey: "bg-study",    path: "room/assets/rooms/study/cinema-room-bg.webp?v=1" },
+  bathroom: { imgWidth: 1374, imgHeight: 1145, textureKey: "bg-bathroom", path: "room/assets/rooms/bathroom/background.png?v=2",
+              floorPad: { srcY: 790, srcH: 355, worldY: 1000, worldH: 310 } },
+  garden:   {
+    ground: { imgWidth: 2000, imgHeight: 1600, textureKey: "bg-garden-ground", path: "room/assets/rooms/garden/ground.png?v=1" },
+    wall:   { imgWidth: 2000, imgHeight:  880, textureKey: "bg-garden-wall",   path: "room/assets/rooms/garden/wall.png?v=1" },
+  },
+};
+
+// 阶段 4: home 门热点 — 仅在 home 渲染,精确覆盖三扇门的实际像素区域 (基于 wall-3door.png 像素扫描)。
+// PNG 扫描 (RGB max < 200, 不透明) 得到 3 扇门的 x bbox:
+//   左门 PNG x[85, 253]  (w 168), 中门 PNG x[404, 540] (w 137), 右门 PNG x[687, 827] (w 141)
+// 共享 PNG y[245, 636]。displaySize 1600×937 + setPosition(0, -10) → 世界坐标 × (1600/1606) ≈ 原始 PNG,
+// y = (png_y / 941) * 937 - 10 ≈ png_y - 11 → 世界 y[234, 625]。
+// 严格门位映射: 左=bathroom, 中=study, 右=bedroom。
+// 阶段 9 (2026-09-23): 门 hotspot 数据源改读 initialState.doors。
+// 阶段 10 (2026-09-23): door schema 加 hotspot 字段,与 approach 分离 —
+//   approach 仍只用于 AI/backend 寻路 (Phase 9 验证通过),hotspot 只用于前端 Phaser Zone 位置。
+// 反向房 (bedroom/study/bathroom/garden → home) 的 door 当前不填 hotspot 字段,
+// createDoorHotspots() 会 skip 这些 door,反向房用户入口走 HTML 浮动按钮 (createExitHotspots)。
+//
+// Phase 4 / Phase 8 原始 hotspot 坐标 (home,基于 wall-3door.png 像素扫描):
+//  - home-bathroom-door: hotspot {x:80, y:230, w:180, h:400} — 中心 (170, 430)
+//  - home-study-door:    hotspot {x:397, y:230, w:148, h:400} — 中心 (471, 430)
+//  - home-bedroom-door:  hotspot {x:680, y:230, w:150, h:400} — 中心 (755, 430)
+//  - home-garden-door:   hotspot {x:1534, y:265, w:51, h:354} — 中心 (1559.5, 442)
+const HOME_DOOR_HOTSPOTS = null;
+// 阶段 5: 房间 → home 出口热点 — 仅在 bedroom/study/bathroom 渲染。
+// 按钮固定在屏幕左上角 (setScrollFactor(0) + 屏幕坐标 (54, 54)),
+// 用 SVG 渲染的圆形 home 按钮,统一外观,跟具体房间尺寸无关。
+// (具体坐标在 createExitHotspots 里硬编码,不再需要房间级 hotspot 配置。)
+const DIRECTIONS = ["down", "left", "up", "right"];
+// 走路帧「有哪些」以 character-pack.json 为准
+// (roles.<role>.outfits.<outfit>.frames.walk.<direction> 的键),
+// preload / configureCharacterTextures 按 pack 的键加载 —— 不再有一份写死的帧号表。
+// 2026-10-27 用户拍板: 素材只保留实际会播的帧, 现在每方向就 3 张 (两角色共 24 张)。
+//
+// 下面 WALK_PLAY_SEQUENCE_BY_ROLE 管的是「播放顺序」, 见下方注释。
+
+// 实际播放哪 3 帧 = 按角色 + 按方向各配一套 (2026-10-11 用户逐方向挑的)。
+// 每组三帧分别是: 起始接触 / 中间(迈另一只脚 + 摆另一只手) / 回到接触。
+// 中间帧选错会让步伐像原地蹭, 这是之前 6 帧方案不自然的原因。
+// 起始帧一律用 11 —— 原来的 0 帧当初是从另一个视频里抽的,
+// 和其余帧不是同一批素材(糖糖右侧尤其明显: 站立帧与行走帧头发深浅不一致),
+// 换成同源的 11 帧后整组 3 帧出自同一次抽帧。
+const WALK_PLAY_SEQUENCE_BY_ROLE = {
+  owner: {
+    down: ["11", "2", "4"],
+    up: ["11", "1", "3"],
+    left: ["11", "5", "10"],
+    right: ["11", "3", "8"],
+  },
+  companion: {
+    down: ["11", "5", "10"],
+    up: ["11", "2", "7"],
+    left: ["11", "2", "4"],
+    right: ["11", "2", "4"],
+  },
+};
+const WALK_FRAME_MS = 180;  // 3 帧 x 180ms = 540ms 一个步态循环(与早期 3 帧版同速)
+// 走路帧在素材里画得比 idle 矮一截 (实测内容高度: 糖糖 idle 240 / walk 220, 屌哥 252 / 232),
+// 但**脚的位置一致**(都在画布底往上 8px) —— 只是头顶低 20px, 直接换贴图会看出"走着走着人矮了"。
+// 精灵锚点是 setOrigin(0.5, 1) 脚底, 所以走路时把 displaySize 放大, 脚不动、头顶自动补齐。
+const WALK_DISPLAY_SCALE = 1.09;
+// 🔴 2026-10-12 用户要求: 同一个 displaySize 在不同房间观感不一样。
+//   home 背景是 1600×1600、家具按那个比例画; bedroom 是 1200×1000 ——
+//   女娃的站姿在客厅显得偏大。这里按【房间 × 角色】微调站姿体型 (缺省 1)。
+//   ⚠️ 只影响站姿/走路 (走路的补偿倍率跟着这个基准走); 坐姿由家具槽位的 scale 控制,
+//      两者互不干扰。
+const ROOM_CHARACTER_SCALE = {
+  // 🔴 2026-10-13 清空为 {} —— 取景改成房间无关的常量视口后 (见 cameraBaseZoomFor),
+  //   任何「按房间微调体型」的系数都会在 PWA 上变成角色大小不一。
+  //   原先这里是 home: { owner: 0.9 } (2026-10-12 因「女娃在客厅显得偏大」加的),
+  //   它让女娃在客厅是 288 世界像素、别的房间 320 —— 同一块 PWA 屏上差 10%。
+  //   房间与家具的比例要调, 应该改背景图或改家具贴图, 不该拿角色体型去凑。
+};
+const CHARACTER_FRAME_WIDTH = 192;
+const CHARACTER_FRAME_HEIGHT = 304;
+const CHARACTER_FOOT_WIDTH = 12;
+const CHARACTER_FOOT_HEIGHT = 6;
+// ─────────────────────────────────────────────────────────────
+// 头顶气泡 (speech bubble) —— 粉白相间
+// 2026-12-07
+//
+// 330 那边的 AI 在小屋里说话时, 头顶冒一个气泡。
+// 配色走「粉白相间」: 纯白上半 + 淡粉下半 叠出竖向过渡, 外加粉描边 + 深玫红字。
+// 气泡用【世界坐标】尺寸 (跟角色帧 304px 同量级), 相机缩放时气泡跟人一起缩放,
+// 不会出现"字巨大人很小"。
+// ─────────────────────────────────────────────────────────────
+const SPEECH_BUBBLE = {
+  fillTop: 0xffffff,      // 上半: 纯白
+  fillBottom: 0xffe0ee,   // 下半: 淡粉
+  border: 0xff8fbc,       // 描边: 粉
+  text: "#5a5358",        // 字: 深灰 (带一点点粉紫调, 跟粉白底协调, 比玫红耐看)
+  shadow: 0x9c5f7d,       // 影子: 灰粉
+  radius: 16,
+  padX: 18,
+  padY: 12,
+  fontSize: 26,
+  maxTextWidth: 300,
+  tailSize: 15,
+  lifeMs: 4500,
+  fadeMs: 420,
+  depth: 5001,
+};
+const FURNITURE_NAMES = {
+  bed: "床",
+  sofa: "沙发",
+  computer: "双人工位",
+  television: "电视区",
+  rug: "地毯",
+  "coffee-table": "茶几",
+  stool: "吧凳",
+  dresser: "斗柜",
+  wardrobe: "衣柜",
+  bookcase: "书架阅读区",
+  "lounge-area": "娱乐区",
+  "wall-shelf": "墙面置物架",
+  "wall-photo": "照片墙",
+  // 2026-12-07: 下面这些是「房间实例」用的 asset 名 (id 长得像 home-stool-1,
+  //   中文名得按 asset 查才查得到)。给 330 的 AI 看屋里有啥家具时用得上 ——
+  //   全是英文 id 的话 AI 认不出哪个是能坐的。
+  carpet: "地毯",
+  "pink-european-bed": "粉色欧式大床",
+  "kitchen-cabinet": "厨房橱柜",
+  "coffee-bar": "咖啡吧台",
+  "pet-zone": "宠物角",
+  "cinema-tv": "家庭影院大屏",
+  "cinema-sofa": "影院沙发",
+};
+const INTERACTION_ACTIONS = {
+  sleep: "sleeping",
+  rest: "resting",
+  sit: "sitting",
+  sit_bar: "sitting",
+  work: "working",
+  read: "reading",
+  toggle_tv: "watching_tv",
+};
+const ACTION_BADGES = {
+  sleeping: "Zzz",
+  resting: "休息",
+  sitting: "坐下",
+  working: "工作",
+  reading: "看书",
+  watching_tv: "看电视",
+};
+const ACTION_POSES = {
+  sleep: { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
+  rest: { pose: "rest", anchor: "pillowAnchor", canvas: "lying", depthBoost: 5 },
+  sit: { pose: "sit", anchor: "hipAnchor", canvas: "seated" },
+  // 「原图尺寸」姿势 (2026-10-30): 图片按【原始像素】画, 锚点 = 图片底边中点 (角色脚下)。
+  //
+  // 为什么不切图 + 不烘锚点: 以后搬进 330 时人物素材是【用户自己在浏览器上传】的
+  // (照 330 影院 cinemaChars 那套), 每张图尺寸/比例都不一样 ——
+  // 把锚点烘进 PNG 的做法在第一次上传时就废了。所以这条路径不做任何预处理,
+  // 位置和大小全部交给摆位工具让用户自己拖。
+  //
+  // free: true 时 character-pack 里那张图是「原图」, 引擎不套用 canvases/anchors 约定。
+  sit_bar: { pose: "sit_bar", free: true },
+  work: { pose: "work", anchor: "hipAnchor", canvas: "seated" },
+  read: { pose: "read", anchor: "hipAnchor", canvas: "seated" },
+};
+
+/**
+ * 读一个可能「没配置」的数值字段。
+ *
+ * ⚠️ 关键坑: Number(null) === 0, Number("") === 0 —— 直接 Number() 会把
+ * 「没配置」悄悄变成 0。depthOffset 缺省时必须能回退到 ACTION_POSES.depthBoost,
+ * 一旦被当成 0, rest 角色会落到家具 front 层之下被被子整个盖住,
+ * 表现就是「床上一个人都看不见」(2026-10-11 实踩)。
+ */
+function optionalNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export class RoomScene extends Phaser.Scene {
+  constructor() {
+    super("RoomScene");
+    this.map = null;
+    this.wallLayer = null;
+    this.floorLayer = null;
+    this.actors = new Map();
+    this.furniture = new Map();
+    // 头顶气泡 (2026-12-07): characterId -> { container, timer }
+    this.speechBubbles = new Map();
+    this.furnitureTiles = new Set();
+    this.furnitureSlotOccupancy = new Map();
+    this.furnitureManifest = null;
+    this.characterPack = null;
+    this.actionPack = null;
+    this.roomBundle = null;
+    this.currentRoomId = null;
+    this.currentDimensions = { width: WORLD_WIDTH, height: WORLD_HEIGHT };
+    this.currentWorldHeight = WORLD_HEIGHT;
+    this.currentWorldTop = 0;
+    this.backgroundImage = null;
+    this.floorImage = null;
+    this.roomFloorPad = null;
+    this.doorHotZones = [];
+    this.exitHotZones = [];
+    this.targetMarker = null;
+    // 摆位工具 (2026-10-11): 手动拖角色动作落点, 可调位置 / 大小 / 深度。
+    this.poseTuneMode = false;
+    this.poseHandles = new Map();
+    this.selectedPoseKey = null;
+    // v3 Step 8: backend authority 告诉我们的「companion 真实所在房间」缓存。
+    //   key = character id, value = current_room。
+    // 2026-09-29: 只用于 companion (独立 NPC, 房间由 MCP 权威决定)。
+    //   owner 不参与 —— 它的房间恒等于 currentRoomId (用户视野), 见 loadRoomData /
+    //   applyAuthorityState 里对 isOwnerAvatar 的分支。
+    this.authorityCharacterRooms = {};
+    // 最近一次 backend authority snapshot (含 characters[].current_room)。
+    // 用于「authority 早于 scene 就绪到达」的窗口, 那时 actor 还没建, 销毁逻辑作用不到。
+    this.latestAuthorityState = null;
+    // 当前房间 initial-state 里的角色 seed (仅作 fallback, 位置随后被 authority 覆盖)。
+    this.actorSeedById = new Map();
+    // 切房门闩: owner 点门到 switchRoom 完成之间为 true。
+    // 这段时间到达的 authority-state 只缓存不应用, 避免用旧 currentRoomId
+    // 把刚进新房间的角色误判为「在别处」而销毁。
+    this._roomSwitchInProgress = false;
+    // 用户是否主动切过房 (点门/点返回)。为 true 后不再跟随 backend 的
+    // runtime_current_scene 自动切, 避免和用户意图打架。
+    this._userSwitchedRoom = false;
+    // 「返回 home」请求进行中标志, 防重复点击。
+    this._returnDoorPending = false;
+    this.buildMode = false;
+    this.draggedFurniture = null;
+    this.footprintPreview = null;
+    this.refreshingDefinitions = false;
+    this.remoteMode = false;
+    this.cameraPointers = new Map();
+    this.cameraGestureDragged = false;
+    this.clickingFurniture = false;
+    this.lastShowFurnitureActionsAt = 0;
+    this.cameraGesturePinched = false;
+    this.pinchDistance = 0;
+    this.cameraBaseZoom = 1;
+  }
+
+  preload() {
+    const runtime = globalThis.ROOM_MCP_KIT_RUNTIME;
+    if (!runtime?.furnitureManifest || !runtime?.characterPack || !runtime?.actionPack) {
+      throw new Error("Room MCP Kit runtime configuration is missing");
+    }
+    this.furnitureManifest = runtime.furnitureManifest;
+    this.characterPack = runtime.characterPack;
+    this.actionPack = runtime.actionPack;
+    // 阶段 2: 房间切换 — preload 阶段就把 bundle + 4 个房间的 initial-state/room-map 全部加载,
+    // 切房时直接 this.cache.json.get / cache.tilemap.get 取,避免运行时再 fetch。
+    this.roomBundle = runtime.roomBundle ?? null;
+    this.load.json("bundle", "room/data/bundle.json?v=1");
+    for (const roomId of ["home", "bedroom", "study", "bathroom", "garden"]) {
+      // 2026-10-13: 沙发坐姿贴图 slot.scale 1.2 -> 1.4 → v=5 破缓存
+      // 2026-10-30: 家具布局写回种子 (DB -> initial-state.json) → v=6 破缓存
+      // 2026-10-30 晚: 吧凳加「坐下」交互槽 (sit_bar) → v=7 破缓存
+      // 2026-10-31: 吧台/橱柜放大 20% (transform.scale 1.2) + 吧凳占地按新贴图重算 → v=8 破缓存
+      // 2026-10-31 晚: study 的门 approach 从 (10,72) 挪到 (10,73) (被影院沙发占地压住, 门不可达) → v=9 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=9`);
+      // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
+      // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
+    this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=3`);
+    }
+    this.load.image(this.furnitureManifest.background.key, this.furnitureManifest.background.path);
+    // 阶段 3: 多房间背景图 (bedroom/study/bathroom),home 仍走 furnitureManifest.background。
+    // garden 用双层 (ground + wall),其他房间单层。
+    for (const cfg of Object.values(ROOM_BACKGROUND_IMAGES)) {
+      if (cfg.ground && cfg.wall) {
+        this.load.image(cfg.ground.textureKey, cfg.ground.path);
+        this.load.image(cfg.wall.textureKey, cfg.wall.path);
+      } else {
+        this.load.image(cfg.textureKey, cfg.path);
+      }
+    }
+    if (this.furnitureManifest.floor) {
+      this.load.image(this.furnitureManifest.floor.key, this.furnitureManifest.floor.path);
+    }
+    for (const [key, path] of Object.entries(this.furnitureManifest.textures)) {
+      this.load.image(`furniture-${key}`, path);
+    }
+    for (const item of this.actionPack.duoActions ?? []) {
+      this.load.image(this.duoActionTextureKey(item.furniture, item.id), item.path);
+    }
+    for (const [id, role] of Object.entries(this.characterPack.roles)) {
+      for (const [outfitId, outfit] of Object.entries(role.outfits)) {
+        for (const direction of DIRECTIONS) {
+          this.load.image(
+            this.characterTextureKey(id, direction, "idle", outfitId),
+            this.characterFramePath(outfit, "idle", direction),
+          );
+          // 走路帧按 pack 里的键加载 —— pack 就是"有哪些帧"的唯一事实源,
+          // 不用再遍历一份写死的帧号表 (素材已经裁到每方向 3 张)。
+          for (const frame of this.walkFrameKeysOf(outfit, direction)) {
+            this.load.image(
+              this.characterTextureKey(id, direction, frame, outfitId),
+              this.characterFramePath(outfit, "walk", direction, frame),
+            );
+          }
+        }
+        // sit_floor = 坐在【贴地】家具 (地毯) 上的姿势, 与 sit (沙发/椅子等有高度) 分开。
+        // 两者几何相同 (同一 canvas / anchor), 只是贴图不同, 所以挂点/缩放逻辑完全复用。
+        // sit_bar = 吧台坐姿, 走「原图尺寸」通道 (ACTION_POSES.sit_bar.free), 同样在这里预载。
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read"]) {
+          this.load.image(
+            this.characterActionTextureKey(id, pose, null, outfitId),
+            this.characterActionPath(outfit, pose),
+          );
+        }
+        for (const frame of ["0", "1"]) {
+          this.load.image(
+            this.characterActionTextureKey(id, "work", frame, outfitId),
+            this.characterActionPath(outfit, "work", frame),
+          );
+        }
+      }
+    }
+  }
+
+  // 🔴 2026-10-13 覆盖 Phaser 相机的滚动区间计算。
+  //
+  // Phaser 原实现 (phaser.min.js 逐字抄的) 是:
+  //     clampX:    r = bounds.x + (displayWidth - this.width) / 2
+  //     centerOnX: scrollX = x - this.width * 0.5
+  // 用的是 **this.width / this.height** —— 未缩放的画布像素。而真正决定"能看到多大一片世界"的
+  // 是 displayWidth / displayHeight (= 画布像素 × zoom)。少了 zoom 这一层, 合法滚动区间会整体偏掉
+  // 半个画布, 表现为:
+  //   · 书房 (864 宽, 视口也 864 宽) 在手机上左右拖**纹丝不动** —— 范围被算成 "243..243" 一个点,
+  //     正确值是 "0..0"。位置差 243 → 只能看到 72% 的宽度, 左边空 243 世界px。
+  //   · 客厅横向只能拖 243..979: 房间最左边 243 世界px 永远够不着, 往右又能拖出房间 243。
+  //   · 纵向同理, 被钉在"溢出中心", 相机下沿落到世界之外 → 底部空一截。
+  //
+  // 换成 displayWidth / displayHeight 之后, bounds 设成 (0,0,roomW,roomH) 时
+  // 「相机能拖到的范围 == 房间世界大小」: 每间房的四个角都拖得到, 也拖不出界。
+  //
+  // preRender() 每帧都调 clampX/clampY, 所以覆盖实例方法即可, setBounds 本身不用动。
+  installZoomAwareCameraClamp() {
+    const camera = this.cameras.main;
+    camera.clampX = function (scrollX) {
+      const b = this._bounds;
+      // 可视世界左边界 = scrollX + shift, 视 scrollX 是"屏幕正中央那个世界坐标", 不是左上角。
+      const shift = (this.width - this.displayWidth) / 2;
+      const viewX = scrollX + shift;
+      const lo = b.x;
+      const hi = Math.max(lo, lo + b.width - this.displayWidth);
+      return (viewX < lo ? lo : (viewX > hi ? hi : viewX)) - shift;
+    };
+    camera.clampY = function (scrollY) {
+      const b = this._bounds;
+      const shift = (this.height - this.displayHeight) / 2;
+      const viewY = scrollY + shift;
+      const lo = b.y;
+      const hi = Math.max(lo, lo + b.height - this.displayHeight);
+      return (viewY < lo ? lo : (viewY > hi ? hi : viewY)) - shift;
+    };
+    // ⚠️ centerOnX / centerOnY **不要覆盖**。
+    // Phaser 原版 `scrollX = x - this.width * 0.5` 看着像漏了 zoom, 其实是对的:
+    // 它算的正是"让 x 落在屏幕正中央", 与上面的 shift 天然抵消。
+    // (2026-10-13 这里曾经被我覆盖成 `x - displayWidth*0.5`, 结果把对的换成了错的,
+    //  书房直接歪掉 —— 左边空 195 世界px、右边被切掉 195。)
+  }
+
+  // 🔴 2026-10-13 世界高度不够 PWA 视口的房间, 用自己的地板往下补。
+  //
+  // 背景: 手机竖屏一片视口是 864 × 1310 世界px, 而 bedroom / bathroom 的世界只有 1000 高。
+  // 相机 bounds = (0,0,roomW,roomH) 时, 视口比 bounds 高 → clamp 把 scrollY 钉死 0,
+  // 画面下沿落在世界 y=1310, 而画只画到 1000 → 底下 310 世界px 是清屏底色。
+  //
+  // 做法: 不新增素材文件, 直接从**已有的背景图**上切一块纯地板做成 canvas 贴图, 再往下平铺。
+  //   srcY/srcH = 在背景图原图里切哪几行 (都挑的是纯地板, 不含家具/墙);
+  //   worldY   = 这块地板在世界里的 y (= 房间世界高度);
+  //   worldH   = 切出来按世界尺寸渲染的高度 (源行 × 世界缩放比)。
+  // 生成的 canvas 直接按**世界像素**出图, 所以 TileSprite 的 tileScale 是 1:1, 不用再算缩放。
+  createRoomFloorPad(roomId) {
+    const roomCfg = ROOM_BACKGROUND_IMAGES[roomId];
+    const cfg = roomCfg?.floorPad;
+    if (!cfg) return;
+    const padBottom = PWA_VIEWPORT_WORLD_HEIGHT;
+    const height = padBottom - cfg.worldY;
+    if (height <= 0) return;
+
+    // ⚠️ textureKey / imgWidth 都挂在**父级** roomCfg 上, 不在 floorPad 子配置里。
+    //    (2026-10-13 这里踩过: 写成 cfg.textureKey → undefined → textures.get(undefined)
+    //     返回 32×32 的 __MISSING 占位图, 地板一片空白还不报错。)
+    if (!this.textures.exists(roomCfg.textureKey)) return;
+    const padKey = `bg-${roomId}-floorpad`;
+    const source = this.textures.get(roomCfg.textureKey)?.getSourceImage();
+    if (!source) return;
+    if (!this.textures.exists(padKey)) {
+      const canvas = this.textures.createCanvas(padKey, this.currentDimensions.width, cfg.worldH);
+      const ctx = canvas.context ?? canvas.getContext();
+      ctx.drawImage(
+        source,
+        0, cfg.srcY, roomCfg.imgWidth, cfg.srcH,
+        0, 0, this.currentDimensions.width, cfg.worldH,
+      );
+      canvas.refresh();
+    }
+
+    this.roomFloorPad = this.add.tileSprite(
+      0,
+      cfg.worldY,
+      this.currentDimensions.width,
+      height,
+      padKey,
+    )
+      .setOrigin(0)
+      .setDepth(0);
+  }
+
+  create() {
+    // 阶段 5: 把 scene 引用暴露给全局,让 main.js 创建的 HTML 浮动按钮可以调 switchRoom。
+    globalThis.__roomScene = this;
+    // Step 10 (2026-09-29) 临时工具: URL 加 ?hideFurniture=1 时隐藏所有家具渲染,
+    // 便于目视绘制 bedroom room-map。纯视觉开关, 不改任何数据。切房后会重新生效。
+    this.hideFurnitureRequested = new URLSearchParams(globalThis.location?.search ?? "")
+      .get("hideFurniture") === "1";
+    console.log("[hideFurniture] search=", globalThis.location?.search,
+      "requested=", this.hideFurnitureRequested);
+    this.createPlaceholderTileset();
+    this.configureCharacterTextures();
+    this.configureFurnitureTextures();
+    this.configureDuoActionTextures();
+    // 三门墙1.png 1606×941 (含 alpha); 内容 bbox y[236..650] (415 px 墙内容), 顶部留白 236 / 底部留白 290
+    // displayWidth = 1600 (填满世界宽) → displayHeight = round(1600 * 941/1606) = 937
+    // 内容底部世界 y = (650/941) * 937 ≈ 647 → setPosition.y = -10 → 墙底世界 y = 637, 地板顶 y = 619, overlap = 18 px
+    // (抗锯齿会把 0.2 px 缝隙放大成可见缝,18 px overlap 完全覆盖)
+    // 内容顶部世界 y = (236/941) * 937 - 10 ≈ 225 → 顶部 0..225 是 wall alpha=0 (cream bg)
+    if (this.furnitureManifest.floor) {
+      this.floorImage = this.add.image(0, 619, this.furnitureManifest.floor.key)
+        .setOrigin(0)
+        .setDisplaySize(1600, 981)
+        .setDepth(0);
+    }
+    this.backgroundImage = this.add.image(0, -10, this.furnitureManifest.background.key)
+      .setOrigin(0)
+      .setDisplaySize(1600, Math.round(1600 * 941 / 1606))
+      .setDepth(0.5);
+
+    // 阶段 2: 起始房间优先跟随 backend 的 runtime_current_scene,
+    // 拿不到时退回 bundle.json 的 defaultRoom (当前为 "home")。
+    //
+    // 为什么不能硬编码 defaultRoom: owner 点门成功后 runtime_current_scene 会变成
+    // 目标房间, 但用户刷新页面时若又从 home 加载, 就会出现
+    // 「owner 权威位置在 bedroom / 画面停在 home / 点门被后端拒绝(owner_not_in_scene)」。
+    // runtime_current_scene 表达的是「前端当前显示哪间房」, 用它决定刷新后的起始房间
+    // 是正确的 —— 它不参与角色归属判断 (那仍由 characters[].current_room 决定)。
+    //
+    // 注意: create() 早于 RoomServiceClient.connect(), 此时 latestAuthorityState 还是 null,
+    // 所以这里会先用 defaultRoom 起步; connect() 拿到 authority 后会调
+    // syncRoomToAuthority() 补切到 backend 当前房间。
+    // 必须在 loadRoomData() 之前 —— loadRoomData() 里的 centerOn() 要用修正后的 clamp。
+    this.installZoomAwareCameraClamp();
+    this.cleanupRoom();
+    const defaultRoomId = this.initialRoomFromAuthority()
+      ?? this.roomBundle?.defaultRoom
+      ?? "home";
+    this.loadRoomData(defaultRoomId);
+
+    this.cameraBaseZoom = this.cameraBaseZoomFor(this.scale.width, this.scale.height);
+    this.cameras.main.setZoom(this.cameraBaseZoom * INITIAL_CAMERA_ZOOM_RATIO);
+
+    this.input.on("pointerdown", (pointer) => this.beginCameraGesture(pointer));
+    this.input.on("pointermove", (pointer) => this.updateCameraGesture(pointer));
+    this.input.on("pointerup", (pointer) => this.endCameraGesture(pointer));
+    this.input.on("pointerupoutside", (pointer) => this.endCameraGesture(pointer, true));
+    this.input.on("wheel", (pointer, _objects, _deltaX, deltaY) => {
+      this.handleCameraWheel(pointer, deltaY);
+    });
+    this.input.on("dragstart", (_pointer, gameObject) => this.startFurnitureDrag(gameObject));
+    this.input.on("drag", (_pointer, gameObject, dragX, dragY) => {
+      this.dragFurniture(gameObject, dragX, dragY);
+    });
+    this.input.on("dragend", (_pointer, gameObject) => this.finishFurnitureDrag(gameObject));
+    this.roomInteractHandler = (event) => this.performInteraction(event.detail);
+    this.roomBuildModeHandler = (event) => this.setBuildMode(event.detail.enabled);
+    this.roomRefreshLayoutHandler = () => this.refreshFurnitureDefinitions();
+    this.roomPoseTuneHandler = (event) => this.setPoseTuneMode(Boolean(event.detail?.enabled));
+    this.roomPoseSlotHandler = (event) => this.applyPoseSlotPatch(event.detail);
+    this.roomPoseSelectHandler = (event) => this.selectPoseSlot(event.detail);
+    this.roomCameraXHandler = (event) => this.setCameraXRatio(event.detail.ratio);
+    this.roomRemoteModeHandler = (event) => {
+      this.remoteMode = Boolean(event.detail.enabled);
+    };
+    this.roomAuthorityStateHandler = (event) => this.applyAuthorityState(event.detail);
+    this.roomResizeHandler = (gameSize) => this.handleViewportResize(gameSize);
+    window.addEventListener("room:interact", this.roomInteractHandler);
+    window.addEventListener("room:build-mode", this.roomBuildModeHandler);
+    window.addEventListener("room:refresh-layout", this.roomRefreshLayoutHandler);
+    window.addEventListener("room:pose-tune", this.roomPoseTuneHandler);
+    window.addEventListener("room:pose-slot", this.roomPoseSlotHandler);
+    window.addEventListener("room:camera-x", this.roomCameraXHandler);
+    window.addEventListener("room:remote-mode", this.roomRemoteModeHandler);
+    window.addEventListener("room:authority-state", this.roomAuthorityStateHandler);
+    this.scale.on("resize", this.roomResizeHandler);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      window.removeEventListener("room:interact", this.roomInteractHandler);
+      window.removeEventListener("room:build-mode", this.roomBuildModeHandler);
+      window.removeEventListener("room:refresh-layout", this.roomRefreshLayoutHandler);
+      window.removeEventListener("room:pose-tune", this.roomPoseTuneHandler);
+      window.removeEventListener("room:pose-slot", this.roomPoseSlotHandler);
+      window.removeEventListener("room:pose-select", this.roomPoseSelectHandler);
+      // 摆位手柄随场景一起销毁, 否则切房后会残留上一间的悬浮标签
+      this.destroyPoseHandles();
+      window.removeEventListener("room:camera-x", this.roomCameraXHandler);
+      window.removeEventListener("room:remote-mode", this.roomRemoteModeHandler);
+      window.removeEventListener("room:authority-state", this.roomAuthorityStateHandler);
+      this.scale.off("resize", this.roomResizeHandler);
+      // 测试入口清理(用同一个函数引用比较)
+      if (globalThis.roomDebug?.switchRoom === this._roomDebugSwitchRoom) {
+        delete globalThis.roomDebug.switchRoom;
+        this._roomDebugSwitchRoom = null;
+      }
+    });
+    this.syncActorDecorations();
+    this.publishState();
+
+    // v3 Step 8: scene 就绪后重放一次 authority。
+    // RoomServiceClient.connect() 可能在 scene 建 actor 之前就 applyState 了,
+    // 那时 this.actors 为空, 销毁/补建都没作用到; 这里在 actor 建完之后再纠正一次。
+    this.replayLatestAuthority();
+
+    const renderer = this.game.renderer.type === Phaser.WEBGL ? "WebGL" : "Canvas";
+    window.dispatchEvent(new CustomEvent("room:ready", {
+      detail: {
+        renderer,
+        width: this.scale.width,
+        height: this.scale.height,
+        worldWidth: WORLD_WIDTH,
+        worldHeight: WORLD_HEIGHT,
+        zoom: this.cameras.main.zoom,
+        currentRoomId: this.currentRoomId,
+      },
+    }));
+    this.publishCameraState();
+    this.publishLayoutSnapshot("loaded");
+
+    // 阶段 2: 测试入口 — 仅 dev 用,正式 UI 留到下一阶段做门/按钮。
+    if (!globalThis.roomDebug) globalThis.roomDebug = {};
+    this._roomDebugSwitchRoom = (roomId) => this.switchRoom(roomId);
+    globalThis.roomDebug.switchRoom = this._roomDebugSwitchRoom;
+    globalThis.roomDebug.currentRoom = () => this.currentRoomId;
+  }
+
+  update(_time, delta) {
+    for (const actor of this.actors.values()) {
+      this.updateActor(actor, delta);
+      this.updateActorAction(actor, delta);
+    }
+    // 头顶气泡跟着角色走 (2026-12-07)
+    for (const characterId of this.speechBubbles.keys()) {
+      this.updateSpeechBubble(characterId);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // 阶段 2: 多房间扩展 — 房间切换相关方法
+  // ─────────────────────────────────────────────────────────────
+
+  /** 当前房间的 localStorage 键,每个房间独立一份布局。 */
+  layoutStorageKey() {
+    return `${ROOM_LAYOUT_STORAGE_KEY_PREFIX}${this.currentRoomId ?? "home"}:v1`;
+  }
+
+  /**
+   * 当前房间的「编辑数据」localStorage 键 (纯前端化, 2026-11)。
+   *
+   * 位置继续走 layout 键; 这里放另外两类**只有用户能改**的数据:
+   *   slots     —— 摆位面板调出来的 anchor / scale / depthOffset
+   *   instances —— 建造模式新增的家具实例 (定义 + 落点)
+   *
+   * 值形如 { sceneId, slots: {...}, instances: {...} }。
+   * 读取端会校验 sceneId, 跨房间隔离靠 key 后缀 + sceneId 双保险。
+   */
+  editStorageKey(roomId = this.currentRoomId) {
+    return `${ROOM_EDIT_STORAGE_KEY_PREFIX}${roomId ?? "home"}:v1`;
+  }
+
+  loadLocalEdit(roomId = this.currentRoomId) {
+    if (!roomId) return null;
+    try {
+      const raw = localStorage.getItem(this.editStorageKey(roomId));
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      if (saved?.sceneId !== roomId) return null;
+      return saved;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  saveLocalEdit(patch, roomId = this.currentRoomId) {
+    if (!roomId) return false;
+    const current = this.loadLocalEdit(roomId) ?? {};
+    const next = {
+      ...current,
+      ...patch,
+      sceneId: roomId,
+      slots: { ...(current.slots ?? {}), ...(patch?.slots ?? {}) },
+      instances: { ...(current.instances ?? {}), ...(patch?.instances ?? {}) },
+    };
+    try {
+      localStorage.setItem(this.editStorageKey(roomId), JSON.stringify(next));
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  /**
+   * 清理当前房间所有 GameObject:
+   * - actors (sprite + label + actionBadge + wallCollider)
+   * - furniture (layer sprites)
+   * - tilemap (map + wallLayer + floorLayer)
+   * - targetMarker / footprintPreview
+   * - furnitureTiles / furnitureSlotOccupancy Sets/Maps
+   * 调用后 Scene 回到"无房间"状态,可以再调用 loadRoomData() 加载新房间。
+   */
+  cleanupRoom() {
+    // 0. 摆位手柄绑的是旧房间的 furniture entry, 不先销毁就会变成孤儿标签
+    this.destroyPoseHandles();
+    this.selectedPoseKey = null;
+    // 1. 销毁 actors (含 collider, sprite, label, actionBadge)
+    for (const actor of this.actors.values()) {
+      if (actor.wallCollider) {
+        try { actor.wallCollider.destroy(); } catch (_e) { /* ignore */ }
+        actor.wallCollider = null;
+      }
+      if (actor.sprite) actor.sprite.destroy();
+      if (actor.label) actor.label.destroy();
+      if (actor.actionBadge) actor.actionBadge.destroy();
+    }
+    this.actors.clear();
+
+    // 2. 销毁 furniture (layer sprites)
+    for (const entry of this.furniture.values()) {
+      if (entry.layerSprites) {
+        for (const layer of entry.layerSprites.values()) {
+          if (layer) layer.destroy();
+        }
+      }
+    }
+    this.furniture.clear();
+    this.furnitureTiles.clear();
+    this.furnitureSlotOccupancy.clear();
+
+    // 3. 销毁 marker / preview
+    if (this.targetMarker) {
+      this.targetMarker.destroy();
+      this.targetMarker = null;
+    }
+    if (this.footprintPreview) {
+      this.footprintPreview.destroy();
+      this.footprintPreview = null;
+    }
+    // 3b. 阶段 3: 销毁 floorImage (home 才会有;bedroom/study/bathroom 不创建)
+    if (this.floorImage) {
+      this.floorImage.destroy();
+      this.floorImage = null;
+    }
+    // 3b-2. 销毁世界高度不足时补的地板 (bedroom/bathroom)
+    if (this.roomFloorPad) {
+      this.roomFloorPad.destroy();
+      this.roomFloorPad = null;
+    }
+    // 3c. 阶段 4: 销毁门点击 hotspots
+    for (const zone of this.doorHotZones) {
+      zone.destroy();
+    }
+    this.doorHotZones = [];
+    // 3d. 阶段 5: 销毁房间 → home 的 exit hotspots (与 doorHotZones 互斥,各自独立管理)
+    for (const zone of this.exitHotZones) {
+      zone.destroy();
+    }
+    this.exitHotZones = [];
+
+    // 4. 销毁 tilemap (注意: wallLayer/floorLayer 引用同一个 tilemap,
+    //    必须先 destroy layer 再 destroy map,否则 layer 引用会泄漏)
+    if (this.wallLayer) {
+      try { this.wallLayer.destroy(); } catch (_e) { /* ignore */ }
+      this.wallLayer = null;
+    }
+    if (this.floorLayer) {
+      try { this.floorLayer.destroy(); } catch (_e) { /* ignore */ }
+      this.floorLayer = null;
+    }
+    if (this.map) {
+      try { this.map.destroy(); } catch (_e) { /* ignore */ }
+      this.map = null;
+    }
+
+    // 5. 物理世界 bounds 重置 (避免 stale 引用)
+    this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+    // 6. 清掉家具拖拽中状态
+    this.draggedFurniture = null;
+
+    // 阶段 5: 隐藏 HTML 浮动返回按钮 (切回 home 时由 createExitHotspots 重新显示)。
+    const exitBtn = document.getElementById("room-exit-btn");
+    if (exitBtn) exitBtn.style.display = "none";
+  }
+
+  /**
+   * 从 preload 缓存里取目标房间的 initial-state + room-map,
+   * 重建 tilemap/walls/furniture/actors/targetMarker。
+   * 注意: 调用前必须先 cleanupRoom()。
+   */
+  loadRoomData(roomId) {
+    if (!this.roomBundle) {
+      throw new Error("Room bundle is not loaded; preload stage did not finish");
+    }
+    const bundleRoom = this.roomBundle.rooms.find((r) => r.roomId === roomId);
+    if (!bundleRoom) {
+      throw new Error(`Unknown roomId in bundle: ${roomId}`);
+    }
+
+    const initialState = this.cache.json.get(`room-${roomId}-initial`);
+    if (!initialState) throw new Error(`Missing cached initial-state for ${roomId}`);
+
+    this.currentRoomId = roomId;
+    this.currentDimensions = ROOM_DIMENSIONS[roomId] ?? ROOM_DIMENSIONS.home;
+    // 🔴 2026-10-13 **世界高度**与**画面内容高度**拆开。
+    //   currentDimensions.height = 背景图按 cover 铺满房间所需的高度 (bedroom/bathroom = 1000)。
+    //   currentWorldHeight      = 相机/物理真正的高度, 不足 PWA_VIEWPORT_WORLD_HEIGHT 的补到 1310,
+    //                              多出来的那截就是 createRoomFloorPad() 铺的地板, 并且是可走的。
+    // ⚠️ 千万别把 currentDimensions.height 直接改成 1310: cover 的 scale 会从 1.136 跳到 1.489,
+    //    背景图被放大 31% 变成 1763×1310, 左右各裁掉 209, 构图整个坏掉。
+    this.currentWorldHeight = Math.max(this.currentDimensions.height, PWA_VIEWPORT_WORLD_HEIGHT);
+    // 画面真正画出来的顶边 (home = 235, 它的墙体贴图上面 245 行是透明/半透明的)。
+    // 相机 bounds 用它, 免得能拖进没画的区域看到清屏底色。详见 ROOM_DIMENSIONS 注释。
+    this.currentWorldTop = this.currentDimensions.worldTop ?? 0;
+    // 阶段 9 (2026-09-23): 门列表从 initial-state.doors 读,所有房间都走 createDoorHotspots。
+    this.currentDoors = Array.isArray(initialState.doors) ? initialState.doors : [];
+
+    // 1. 重建 tilemap + walls (占位地图依然走 placeholder tileset,见 createPlaceholderTileset)
+    // 必须用 cache key 走 tilemapTiledJSON 加载路径,否则 Phaser 把数据当原始 grid 而非 Tiled JSON,
+    // layers 是空,createLayer("floor") 报 "Invalid Tilemap Layer ID: floor"。
+    this.map = this.make.tilemap({ key: `room-${roomId}-map` });
+    const tileset = this.map.addTilesetImage(
+      "room-placeholder-tiles",
+      "room-placeholder-tiles",
+      TILE_SIZE, TILE_SIZE, 0, 0,
+    );
+    if (!tileset) throw new Error("Room placeholder tileset could not be created");
+
+    this.floorLayer = this.map.createLayer("floor", tileset, 0, 0).setAlpha(0);
+    this.wallLayer = this.map.createLayer("walls", tileset, 0, 0);
+    this.wallLayer.setAlpha(0);
+    this.wallLayer.setCollisionByExclusion([-1]);
+
+    // 2. 物理世界 bounds = 房间宽度 × **世界高度** (不足视口高度的补到 1310, 见 currentWorldHeight)
+    //    bedroom/study/bathroom 也用房间世界尺寸,忽略占位 tilemap 的 1600×1600
+    this.physics.world.setBounds(0, 0, this.currentDimensions.width, this.currentWorldHeight);
+
+    // 3. camera bounds 重设 (切房后 camera 回到初始位置)
+    //
+    // 🔴 2026-10-13 统一成「bounds = 整个房间世界」, 高度用 currentWorldHeight (视口高度下限 1310),
+    // 所有房间写法一致, 不再有 home 的特例。
+    //
+    // 宽度锁死不动 (横向可拖 0 ~ roomW-864); 高度对 bedroom/bathroom 来说视口(1310) == bounds(1310),
+    // 所以上下正好锁死拖不动 —— 手机上一屏刚好装下整间房。
+    //
+    // 这里不碰 zoom —— base zoom 是**房间无关的常量** (见 cameraBaseZoomFor),
+    // 切房不需要重算, 用户调过的缩放比例也自然跨房间保持一致。
+    this.cameras.main
+      .setBounds(0, this.currentWorldTop, this.currentDimensions.width,
+        this.currentWorldHeight - this.currentWorldTop)
+      .centerOn(this.currentDimensions.width / 2, this.currentWorldTop + (this.currentWorldHeight - this.currentWorldTop) / 2);
+
+    // 4. 阶段 3: 重建背景图
+    //    bedroom/study/bathroom 按 ROOM_BACKGROUND_IMAGES + cover mode 计算 display size,
+    //    保持原图比例,可能裁切一边以填满房间。
+    //    home 复用 create() 里的硬编码参数 (setDisplaySize 1600×937 + setPosition 0,-10,depth 0.5),
+    //    并创建地板 (floorImage,depth 0)。
+    if (this.backgroundImage) {
+      this.backgroundImage.destroy();
+      this.backgroundImage = null;
+    }
+    if (roomId === "home") {
+      // home 地板 (有 manifest.floor 才创建,跟 create() 同步)
+      if (this.furnitureManifest.floor) {
+        this.floorImage = this.add.image(0, 619, this.furnitureManifest.floor.key)
+          .setOrigin(0)
+          .setDisplaySize(1600, 981)
+          .setDepth(0);
+      }
+      // home 墙体 (跟 create() 同步:三门墙1.png 1606×941)
+      this.backgroundImage = this.add.image(0, -10, this.furnitureManifest.background.key)
+        .setOrigin(0)
+        .setDisplaySize(1600, Math.round(1600 * 941 / 1606))
+        .setDepth(0.5);
+    } else if (roomId === "garden") {
+      // 阶段 8: garden 双层 — ground (2000×1600 depth 0) + wall (2000×880 depth 0.5, alpha 透出 ground)
+      const cfg = ROOM_BACKGROUND_IMAGES.garden;
+      if (cfg?.ground) {
+        this.floorImage = this.add.image(0, 0, cfg.ground.textureKey)
+          .setOrigin(0)
+          .setDisplaySize(this.currentDimensions.width, this.currentDimensions.height)
+          .setDepth(0);
+      }
+      if (cfg?.wall) {
+        this.backgroundImage = this.add.image(0, 0, cfg.wall.textureKey)
+          .setOrigin(0)
+          .setDisplaySize(cfg.wall.imgWidth, cfg.wall.imgHeight)
+          .setDepth(0.5);
+      }
+    } else {
+      const cfg = ROOM_BACKGROUND_IMAGES[roomId];
+      if (cfg) {
+        const scaleX = this.currentDimensions.width / cfg.imgWidth;
+        const scaleY = this.currentDimensions.height / cfg.imgHeight;
+        const scale = Math.max(scaleX, scaleY);
+        const displayW = Math.round(cfg.imgWidth * scale);
+        const displayH = Math.round(cfg.imgHeight * scale);
+        const offsetX = Math.round((this.currentDimensions.width - displayW) / 2);
+        const offsetY = Math.round((this.currentDimensions.height - displayH) / 2);
+        this.backgroundImage = this.add.image(offsetX, offsetY, cfg.textureKey)
+          .setOrigin(0)
+          .setDisplaySize(displayW, displayH)
+          .setDepth(0);
+      }
+      this.createRoomFloorPad(roomId);
+    }
+
+    // 5. 重建 furniture (占位房间的 furniture 数组为空,for 循环 0 次)
+    for (const furniture of (initialState.furniture ?? [])) {
+      this.createFurniture(JSON.parse(JSON.stringify(furniture)));
+    }
+    // 纯前端化 (2026-11): 建造模式新增的实例 + 摆位槽位都存在浏览器本地。
+    // 必须在 applySavedLayout 之前补建实例 —— 否则它们的落点套不上 (layout 键按 id 存位置)。
+    this.applyLocalInstances();
+    this.applySavedLayout();
+    this.applyLocalSlots();
+    this.rebuildFurnitureTiles();
+
+    // 6. 重建 actors
+    // 2026-09-29 产品规则 —— 两个角色的房间判定**不对称**:
+    //
+    //   owner (糖糖) = 用户本人的房间化身。
+    //     它的房间就是 currentRoomId (用户当前视野), 所以**不参与**任何
+    //     current_room 过滤: 只要当前场景正常加载就一定创建它。
+    //     旧代码在这里按 owner.current_room 过滤, 一旦它与 scene 不同步就会
+    //     「用户站在 home 但客厅没有糖糖」。
+    //
+    //   companion (屌哥) = 独立 NPC。
+    //     current_room 是 MCP 权威位置, 允许与用户视野不同, 过滤逻辑保持原样。
+    this.actorSeedById = new Map();
+    for (const character of (initialState.characters ?? [])) {
+      this.actorSeedById.set(character.id, character);
+      const knownRoom = this.authorityCharacterRoom(character.id);
+      const isOwnerAvatar = character.id === "owner";
+      if (!isOwnerAvatar && knownRoom && knownRoom !== roomId) {
+        // backend 明确说该 NPC 在别的房间 -> 当前场景不显示它
+        continue;
+      }
+      this.createActor(JSON.parse(JSON.stringify(character)));
+    }
+    // authority 已到达时, 可能存在 initial-state 里没有的角色(理论上不会发生,
+    // 但 characters 表才是权威), 交给 applyAuthorityState 的 ensureActorFromSeed 处理。
+
+    // 7. targetMarker (仅当 owner 存在时创建;占位房间允许没有 owner)
+    const owner = this.actors.get("owner");
+    if (owner) {
+      this.targetMarker = this.add.rectangle(
+        owner.sprite.x, owner.sprite.y,
+        TILE_SIZE - 2, TILE_SIZE - 2,
+        0xfff1cf, 0.16,
+      ).setStrokeStyle(1, 0xfff1cf, 0.9).setVisible(false).setDepth(4);
+    } else {
+      this.targetMarker = null;
+    }
+
+    // 8. 阶段 4 + 9: 门点击 hotspot — 所有 room 都从 initial-state.doors 创建。
+    //    反向房 (bedroom/study/bathroom/garden → home) 同样从对应 initial-state 的 doors 读,
+    //    不再硬编码 "home only" 分支。HTML 返回按钮仍由 createExitHotspots 渲染作 fallback。
+    this.createDoorHotspots();
+    if (roomId !== "home") {
+      this.createExitHotspots(roomId);
+    }
+
+    // 9. 广播:状态 + camera + layout 都用新 roomId
+    this.syncActorDecorations();
+    this.publishState();
+    this.publishCameraState();
+    this.publishLayoutSnapshot("loaded");
+    // 摆位手柄必须在家具建完之后才有意义: room:ready 比 loadRoomData 先触发,
+    // 所以「刷新后恢复摆位模式」那条路径进来时 this.furniture 还是空的,
+    // 手柄会一个都建不出来 (2026-10-11 实测: 模式恢复了但手柄没了)。
+    // 在这里补建一次, 切房 (switchRoom → loadRoomData) 同样受益。
+    if (this.poseTuneMode) this.refreshPoseHandles();
+  }
+
+  /**
+   * 阶段 9 (2026-09-23): 从 this.currentDoors (每房间 initial-state.doors) 创建透明点击 hotspot。
+   * 阶段 10 (2026-09-23): door.hotspot 与 door.approach 数据分离 —
+   *   hotspot 矩形坐标取自 door.hotspot {x, y, width, height} (世界坐标,非 tile)。
+   *   approach 字段不再参与 Phaser Zone 位置计算,只用于 AI/backend 寻路。
+   *   若 door 没有 hotspot 字段 (反向房 bedroom/study/bathroom/garden → home),
+   *   skip 这条 door — 反向房用户入口走 HTML 浮动按钮 (createExitHotspots)。
+   * Phaser Zone 默认不可见 + setInteractive 后支持鼠标 / 触摸。
+   * depth=10 保证不被墙图 (depth=0.5) 或家具挡住。
+   * Zone.setData("doorId"/"targetRoom") 便于调试 + 后续扩展。
+   * 点击 → 调现有 this.switchRoom(targetRoom),复用切房流程。
+   */
+  createDoorHotspots() {
+    for (const door of this.currentDoors ?? []) {
+      const hotspot = door.hotspot;
+      if (!hotspot) continue;
+      const x = Number(hotspot.x);
+      const y = Number(hotspot.y);
+      const w = Number(hotspot.width);
+      const h = Number(hotspot.height);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+      const zone = this.add.zone(x, y, w, h)
+        .setOrigin(0)
+        .setDepth(10)
+        .setInteractive({ useHandCursor: true });
+      zone.setData("doorId", door.id);
+      zone.setData("targetRoom", door.targetRoom);
+      zone.on("pointerdown", () => {
+        // 糖糖点门 = owner 本人进房, 必须先让 backend 更新 owner.current_room,
+        // 否则切过去的新房间读到「owner 还在上一间」, 不会创建 owner 的 actor。
+        // 顺序: ownerEnterDoor 成功 -> 才 switchRoom。
+        // 失败则不切房, 不动 owner 本地位置。
+        this.enterDoorAsOwner(door);
+      });
+      this.doorHotZones.push(zone);
+    }
+  }
+
+  /**
+   * 糖糖(用户角色)点门进房。
+   *
+   * 用 roomService.enterDoorAsOwner —— 它内部调 backend owner_enter_door,
+   * 成功后 owner.current_room 已是目标房间, 再 switchRoom 让新房间正确创建 owner。
+   *
+   * 防重复点击: 同一扇门在请求进行中会被忽略, 完成(成功或失败)后恢复。
+   */
+  async enterDoorAsOwner(door) {
+    const roomService = globalThis.__roomServiceClient;
+    const doorId = door?.id;
+    const targetRoom = door?.targetRoom;
+    if (!roomService?.ownerEnterDoor || !doorId || !targetRoom) {
+      // 没有 service (未连接) 时退化: 只切房, 不改任何权威状态。
+      this.switchRoom(targetRoom);
+      return;
+    }
+    if (this._ownerDoorPending === doorId) return;   // 同门请求中, 忽略重复
+    this._ownerDoorPending = doorId;
+    // 用户主动点门 -> 之后不再被 backend 的 runtime_current_scene 拉着切。
+    this._userSwitchedRoom = true;
+    try {
+      await roomService.ownerEnterDoor(doorId, this.currentRoomId);
+
+      // owner_enter_door 内部会 applyState -> 同步派发 room:authority-state,
+      // 那时 currentRoomId 还是旧房间, applyAuthorityState 会把 owner 判成
+      // 「在别处」并销毁。这里先上「切房中」门闩: authority 只缓存不应用,
+      // 等 switchRoom 完成后 (loadRoomData 建好 actor) 再放行并重放。
+      this._roomSwitchInProgress = true;
+      try {
+        this.switchRoom(targetRoom);
+      } finally {
+        this._roomSwitchInProgress = false;
+      }
+      // 切房完成, 把「切房期间被缓存的 authority」应用到新房间。
+      this.replayLatestAuthority();
+      // 纯前端化 (2026-12-06): 还原之后要再广播一次状态 ——
+      // owner 的落点是刚被 authority 还原的 (门定义里的 spawn),
+      // 不广播的话本地仓库记的还是新房间的种子位置, 刷新就回不到 spawn。
+      this.publishState();
+    } catch (error) {
+      console.error(`Failed to enter ${targetRoom} via ${doorId}`, error);
+    } finally {
+      if (this._ownerDoorPending === doorId) this._ownerDoorPending = null;
+    }
+  }
+
+  /**
+   * 阶段 5: 在 bedroom / study / bathroom 创建 1 个透明出口热点 → 返回 home。
+   * 与 createDoorHotspots 互斥 (只在非 home 渲染),各自 push 到独立的 this.exitHotZones,
+   * 切回 home 时由 cleanupRoom() 统一销毁,避免残留透明热点。
+   * Phaser Zone 默认不可见,setInteractive 自动支持 mouse / touch / pointer。
+   */
+  createExitHotspots(roomId) {
+    // 阶段 5: 显示 HTML 浮动按钮 (由 main.js 启动时创建,挂在 .room-game-frame 里)。
+    // 之前的 Phaser SVG image 方案不行 — setScrollFactor(0) 不能真钉屏,
+    // cameras.main.ignore() 又会让按钮完全不渲染。所以改成 HTML 按钮,
+    // 用 CSS absolute 定位,跟 canvas 一起被 .room-game-frame 容器管理。
+    // 点击按钮在 main.js 那里绑定,调 globalThis.__roomScene.switchRoom("home")。
+    const exitBtn = document.getElementById("room-exit-btn");
+    if (exitBtn) exitBtn.style.display = "flex";
+  }
+
+  /**
+   * 公开入口:切换到 roomId。已加载则 no-op。
+   * 同步执行 (cleanupRoom + loadRoomData 都不需要 await)。
+   * 异常时抛 Error (调用方决定如何处理,例如 console.error)。
+   */
+  switchRoom(roomId) {
+    if (roomId === this.currentRoomId) {
+      return { roomId, switched: false };
+    }
+    if (!this.roomBundle?.rooms.some((r) => r.roomId === roomId)) {
+      throw new Error(`Unknown roomId: ${roomId}`);
+    }
+    if (this.refreshingDefinitions) {
+      // 不在 refresh 过程中切房,等下次手动调用
+      throw new Error("Cannot switch room while refreshing furniture definitions");
+    }
+    this.cleanupRoom();
+    this.loadRoomData(roomId);
+    return { roomId, switched: true };
+  }
+
+  createActor(state) {
+    const style = this.characterPack.roles[state.id];
+    if (!style) throw new Error(`Unknown Room character: ${state.id}`);
+
+    const start = this.tileCenter(state.position);
+    state.clothes = this.characterClothes(state);
+    const sprite = this.physics.add.sprite(
+      start.x,
+      start.y,
+      this.characterTextureKey(state.id, state.direction, "idle", state.clothes),
+    );
+    sprite.setOrigin(0.5, 1);
+    // 房间 × 角色 的站姿体型微调 (见 ROOM_CHARACTER_SCALE 注释)。
+    // 乘进 baseDisplay 而不是只乘这一处 —— setActorTexture (走路补偿) 和
+    // clearActorActionVisual (动作结束恢复) 都以 baseDisplay 为准, 改基准它们自动跟随。
+    // 坐姿不走这里: placeActorAtFurnitureAction 用 slot.scale 直接 setScale, 与本系数无关。
+    const roomScale = ROOM_CHARACTER_SCALE[this.currentRoomId]?.[state.id] ?? 1;
+    sprite.setDisplaySize(
+      style.displaySize[0] * roomScale,
+      style.displaySize[1] * roomScale,
+    );
+    // 记下基准体型, 走路帧要用它算补偿后的显示尺寸
+    const baseDisplay = {
+      width: style.displaySize[0] * roomScale,
+      height: style.displaySize[1] * roomScale,
+    };
+    sprite.setCollideWorldBounds(true);
+    const unscaledFootWidth = CHARACTER_FOOT_WIDTH / Math.abs(sprite.scaleX);
+    const unscaledFootHeight = CHARACTER_FOOT_HEIGHT / Math.abs(sprite.scaleY);
+    sprite.body.setSize(unscaledFootWidth, unscaledFootHeight).setOffset(
+      (CHARACTER_FRAME_WIDTH - unscaledFootWidth) / 2,
+      CHARACTER_FRAME_HEIGHT - unscaledFootHeight,
+    );
+    const wallCollider = this.physics.add.collider(sprite, this.wallLayer);
+
+    const label = this.add.text(
+      start.x,
+      start.y - CHARACTER_FRAME_HEIGHT - 4,
+      state.displayName || style.displayName,
+      {
+        color: "#fff8ed",
+        fontFamily: "ui-monospace, monospace",
+        fontSize: "28px",
+        padding: { x: 10, y: 5 },
+        backgroundColor: style.labelBackground,
+      },
+    ).setOrigin(0.5, 1).setDepth(5000).setVisible(false);  // user wants name hidden
+
+    const actionBadge = this.add.text(start.x, start.y + 6, "", {
+      color: "#56463f",
+      fontFamily: "ui-monospace, monospace",
+      fontSize: "28px",
+      padding: { x: 10, y: 5 },
+      backgroundColor: "#fff1cf",
+    }).setOrigin(0.5, 0).setDepth(5000).setVisible(false);
+
+    this.actors.set(state.id, {
+      state,
+      sprite,
+      label,
+      actionBadge,
+      wallCollider,
+      path: [],
+      walkFrame: 0,
+      walkFrameElapsed: 0,
+      actionFrame: 0,
+      actionFrameElapsed: 0,
+      // 阶段 9 (2026-09-23): 防重复切房标记,applyAuthorityCharacter enter 分支写入,切房时清掉。
+      pendingEnterDoor: null,
+      baseDisplay,
+      // 步速跟随后端: RoomServiceClient 下发的 character.speed。
+      // 后端 core.py._character_speed() 是唯一权威(默认 owner 1.0 / companion 0.5),
+      // 这里再写死一次就会出现两边不同速 -> 后端先走完 -> 前端被 setPosition 瞬移。
+      walkSpeed: Number(state.speed) || 1,
+    });
+  }
+
+  /**
+   * 换角色贴图, 并同步显示尺寸。
+   * walking=true 时按 WALK_DISPLAY_SCALE 放大, 抵消素材里走路帧画得比 idle 矮的问题
+   * (脚锚点不变, 所以人是"长高"而不是"飘起来")。
+   */
+  setActorTexture(actor, key, walking) {
+    const base = actor.baseDisplay;
+    if (!base) {
+      return actor.sprite.setTexture(key);
+    }
+    const k = walking ? WALK_DISPLAY_SCALE : 1;
+    return actor.sprite.setTexture(key).setDisplaySize(base.width * k, base.height * k);
+  }
+
+  /**
+   * 家具显示名。实例 ID 形如 `bedroom-bed-1` 不在 FURNITURE_NAMES 里,
+   * 所以按 id 查不到时回退到 asset (类型 ID), 再回退到通用「家具」。
+   * v3 Step 11 (2026-10-01) 随 addFurniture 引入。
+   */
+  furnitureLabel(state) {
+    return FURNITURE_NAMES[state?.id]
+      ?? FURNITURE_NAMES[state?.asset]
+      ?? FURNITURE_NAMES[state?.runtime_id]
+      ?? "家具";
+  }
+
+  /**
+   * v3 Step 11 (2026-10-01): 新增一个家具实例 —— createFurniture() 的**上层入口**。
+   *
+   *   addFurniture(definition, room, position)
+   *     → 本地合法性预检 (isFurniturePlacementValid)
+   *     → 分配实例 ID + 存浏览器本地 (纯前端化, 2026-11)
+   *     → createFurniture(state) + rebuildFurnitureTiles()
+   *     → saveFurnitureLayout() 让 Build Mode 拖动能继续存本地
+   *
+   * ⚠️ 2026-11 纯前端化: 这一步**不再**走 POST /furniture 写后端 SQLite。
+   *    以前必须「停服 → 写库 → 起服」才能加一件家具, 而且加出来的东西只在 DB 里,
+   *    种子的 initial-state.json 看不到它 —— 前端 preload 时压根不知道这件家具存在。
+   *    现在实例连定义一起存在浏览器本地, 刷新由 applyLocalInstances() 重建。
+   *
+   * definition 直接吃现有 furniture state schema, 不需要先注册进任何目录。
+   * 同一种 definition 可以反复添加, 每次得到不同实例 ID (本地分配)。
+   *
+   * room 必须是当前视野房间, 否则只落本地不本地渲染 —— 避免把家具画到
+   * 「当前显示的这间房」上。进入那间房时 loadRoomData() 会把它读出来。
+   *
+   * 失败一律 throw, 错误文案沿用项目现有的 snake_case 风格
+   * (furniture_footprint_on_wall / layout_collision 等)。
+   */
+  async addFurniture(definition, room, position) {
+    const roomId = String(room ?? "").trim();
+    if (!roomId) throw new Error("room_id_must_not_be_empty");
+    if (!this.roomBundle?.rooms.some((item) => item.roomId === roomId)) {
+      throw new Error(`unknown_room: ${roomId}`);
+    }
+    if (!definition || typeof definition !== "object") {
+      throw new Error("furniture_definition_invalid");
+    }
+
+    const layers = Array.isArray(definition.layers) ? definition.layers : [];
+    if (!layers.length) throw new Error("furniture_layers_missing");
+    for (const layer of layers) {
+      if (!layer?.texture) throw new Error("furniture_layers_invalid");
+      const textureKey = this.furnitureLayerTextureKey(definition, layer);
+      // 贴图必须已 preload —— 否则会在后端落库之后才炸, 留下双状态不一致。
+      if (!this.textures.exists(textureKey)) {
+        throw new Error(`furniture_texture_missing: ${textureKey}`);
+      }
+    }
+
+    const place = { ...(position ?? definition.position ?? {}) };
+    const pos = { x: Math.round(Number(place.x)), y: Math.round(Number(place.y)) };
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+      throw new Error("furniture_position_invalid");
+    }
+
+    const rawFootprint = definition.footprint ?? {};
+    const footprint = {
+      x: Math.round(Number(rawFootprint.x)),
+      y: Math.round(Number(rawFootprint.y)),
+      width: Math.round(Number(rawFootprint.width)),
+      height: Math.round(Number(rawFootprint.height)),
+    };
+    if (![footprint.x, footprint.y, footprint.width, footprint.height].every(Number.isInteger)
+      || footprint.width < 1 || footprint.height < 1) {
+      throw new Error("furniture_footprint_invalid");
+    }
+
+    // 1) 本地预检: 走现有 isFurniturePlacementValid, 不新造碰撞规则。
+    //    只有当前房间才有本地图层可校验, 别的房间交给后端用 room-map 判。
+    const isCurrentRoom = roomId === this.currentRoomId;
+    if (isCurrentRoom) {
+      const probe = {
+        state: {
+          ...JSON.parse(JSON.stringify(definition)),
+          id: "__add_furniture_probe__",
+          position: pos,
+          footprint,
+        },
+      };
+      if (!this.isFurniturePlacementValid(probe, footprint, this.currentActorTiles())) {
+        throw new Error("furniture_placement_invalid");
+      }
+    }
+
+    // 2) 本地实例化 (纯前端化, 2026-11): 分配实例 ID + 存浏览器本地, 不再走后端落库。
+    //    以前这一步是 POST /furniture 写 SQLite, 于是「加一件家具」必须先停服、起服,
+    //    而且加出来的东西只在 DB 里 —— 前端种子看不到, 刷新就消失。
+    const instanceId = this.allocateLocalFurnitureId(definition, roomId);
+
+    // 3) 存本地 —— 存的是**定义**, 落点另由 saveFurnitureLayout() 统一写 layout 键。
+    //    存定义才能在刷新后重建出同一件家具 (种子里只有家具类型, 没有这个实例)。
+    const saved = this.saveLocalEdit({
+      instances: {
+        [instanceId]: {
+          definition: JSON.parse(JSON.stringify(definition)),
+          position: pos,
+          footprint,
+        },
+      },
+    }, roomId);
+    if (!saved) throw new Error("furniture_local_save_failed");
+
+    // 4) 本地建出来 —— 复用 createFurniture(), 不复制它的 sprite/layer 逻辑。
+    const state = this.furnitureStateFrom(definition, {
+      id: instanceId,
+      runtime_id: instanceId,
+      position: pos,
+      footprint,
+      // 首次放置即默认锚点; 不继承 definition 里可能存在的旧 default_*。
+      default_position: pos,
+      default_footprint: footprint,
+    });
+
+    let entry = null;
+    if (isCurrentRoom) {
+      this.createFurniture(state);
+      entry = this.furniture.get(state.id) ?? null;
+      this.rebuildFurnitureTiles();
+      this.refreshAllFurnitureActionVisuals();
+      this.saveFurnitureLayout();
+      this.publishState();
+    }
+    return { furniture_id: instanceId, furniture: state, rendered: Boolean(entry), state };
+  }
+
+  /**
+   * 家具 state 的**唯一**构造函数 (v3 Step 11)。
+   *
+   * 两条路径共用它, 保证产出同一种 state, 不会各自长出一套 schema:
+   *   - addFurniture()           —— 本地新建
+   *   - applyAuthorityState()    —— 刷新后按后端权威状态补建
+   *
+   * source 可以是 addFurniture 的 definition, 也可以是后端 snapshot 里的一整件家具。
+   * overrides 里的字段优先; default_position / default_footprint 缺省时
+   * 一律取「本次放置值」, 不会把 source 自带的旧默认坐标带进新实例。
+   */
+  furnitureStateFrom(source, overrides = {}) {
+    const state = JSON.parse(JSON.stringify(source ?? {}));
+    state.id = overrides.id ?? state.id;
+    state.runtime_id = overrides.runtime_id ?? state.runtime_id ?? state.id;
+    state.asset = overrides.asset ?? state.asset ?? state.id;
+    state.type = state.type ?? "furniture";
+    state.interactions = Array.isArray(state.interactions) ? state.interactions : [];
+    state.blocking = state.blocking ?? true;
+    if (!Array.isArray(state.layers) || !state.layers.length) {
+      throw new Error("furniture_layers_missing");
+    }
+    state.interactiveLayer = state.interactiveLayer ?? state.layers[0].id;
+    if (overrides.position) state.position = { ...overrides.position };
+    if (overrides.footprint) state.footprint = { ...overrides.footprint };
+    if (overrides.default_position) state.default_position = { ...overrides.default_position };
+    if (overrides.default_footprint) state.default_footprint = { ...overrides.default_footprint };
+    // 首次放置即默认锚点 —— createFurniture() 会据此填 entry.defaultPosition/Footprint,
+    // 后续 Build Mode 拖动才能用 layoutFromDefinition 正确推算 footprint。
+    state.default_position = { ...(state.default_position ?? state.position) };
+    state.default_footprint = { ...(state.default_footprint ?? state.footprint) };
+    return state;
+  }
+
+  createFurniture(state) {
+    if (!Array.isArray(state.layers) || state.layers.length === 0) {
+      throw new Error(`Room furniture is missing v2 layers: ${state.id}`);
+    }
+    // ⚠️ 缺层绝不能 throw (2026-10-12 实踩)。
+    //
+    // 原来这里一旦发现 texture 不存在就直接抛, 异常一路冒到 loadRoomData 外面,
+    // 结果是**整间房**只建了背景: 后面所有家具不建、角色也不建,
+    // 最后表现成「两个娃站在地板上怎么切姿势都不动」——
+    // 用户看到的症状是「休息模式切换不了」, 真正原因跟姿势毫无关系。
+    //
+    // 两张大图 (pink-european-bed/back.png 1.5 MB / blanket-front.png 1.8 MB)
+    // 偶发没解出来就足够触发一次。所以改成: 缺哪层跳哪层, 剩下的照常建。
+    const layerSprites = new Map();
+    const missingLayers = [];
+    for (const layer of state.layers) {
+      const textureKey = this.furnitureLayerTextureKey(state, layer);
+      if (!this.textures.exists(textureKey)) {
+        missingLayers.push({ layerId: layer.id, wantedKey: textureKey });
+        continue;
+      }
+      layerSprites.set(
+        layer.id,
+        this.add.image(state.position.x, state.position.y, textureKey).setOrigin(0.5, 1),
+      );
+    }
+    if (missingLayers.length) {
+      console.warn(`[createFurniture] ${state.id} 跳过缺失贴图层`, {
+        missingLayers,
+        textureState: state.textureState,
+        loadedFurnitureKeys: this.textures.getTextureKeys()
+          .filter((key) => key.startsWith("furniture-")),
+      });
+    }
+    // 一层都没建出来 = 这件家具根本没法显示, 别往 entry 里塞空壳
+    // (后续 furnitureSprites / layout 计算都假设至少有一层存在)。
+    if (layerSprites.size === 0) return null;
+    const interactiveLayerId = state.interactiveLayer ?? state.layers[0].id;
+    const sprite = layerSprites.get(interactiveLayerId)
+      ?? layerSprites.get(state.layers.find((layer) => layerSprites.has(layer.id))?.id);
+    if (!sprite) throw new Error(`Missing interactive Room layer: ${state.id}:${interactiveLayerId}`);
+
+    sprite.setInteractive({
+      useHandCursor: !state.pointerPassthrough,
+      cursor: state.pointerPassthrough ? "default" : "pointer",
+    });
+    sprite.setData("furnitureId", state.id);
+    this.input.setDraggable(sprite, true);
+    sprite.on("pointerdown", (pointer, _localX, _localY, event) => {
+      // 摆位模式跟建造模式一样不弹动作菜单 —— 摆位就是为了抓槽位手柄,
+      // 而菜单正好落在家具身上 (床这种大件上直接压住手柄), 抓不到就调不了 (2026-10-12)。
+      if (this.buildMode || this.poseTuneMode) return;
+      if (state.pointerPassthrough) return;
+      // 2026-10-30 (用户报「宠物屋左上角那一大片空白地板还是无法行走」):
+      // sprite 的命中区是**整个矩形**, 贴图里透明的像素照样点得到这个 sprite。
+      // 于是 pointerdown 里 event.stopPropagation() + clickingFurniture=true
+      // 把这次点击吃掉了 -> endCameraGesture 不再调 handleGroundClick
+      // -> 点空白等于点家具 -> 小人永远走不过去。
+      //
+      // 修法: 落点在贴图的**透明区**时不吃这次点击, 让它落到地板上。
+      // 判据用 solid 遮罩 —— 和「哪里能走」是同一份数据, 保证点击判定与寻路一致。
+      const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      if (!this.furniturePointIsSolid(state, worldPoint)) return;
+      event?.stopPropagation();
+      this.clickingFurniture = true;        // 标记本次 click 是家具, endCameraGesture 别关菜单
+      this.showFurnitureActions(state.id);
+    });
+
+    const entry = {
+      state,
+      sprite,
+      layerSprites,
+      defaultPosition: { ...state.position },
+      defaultFootprint: { ...state.footprint },
+    };
+    this.furniture.set(state.id, entry);
+    this.syncFurnitureSprite(entry);
+    // Step 10 (2026-09-29) 临时工具: ?hideFurniture=1 隐藏家具渲染, 便于目视绘制 room-map。
+    // 只对 sprite setVisible(false); entry.state / footprint / this.furniture 全部不动,
+    // 数据与碰撞完全不变, 去掉 URL 参数即恢复。
+    if (this.hideFurnitureRequested) this.hideFurnitureSprites(entry);
+    // 单件隐藏: state.visible === false 只藏这一件的渲染, 数据/碰撞/寻路完全不变。
+    // 用于「旧家具还占着 scenes 但已经不想要了」的情况, 比删数据安全可逆。
+    if (state.visible === false) this.hideFurnitureSprites(entry);
+  }
+
+  /**
+   * Step 10 临时工具: 隐藏单件家具的所有图层 sprite (纯视觉)。
+   * 不修改 entry.state / footprint / blocking / this.furniture 内容。
+   */
+  hideFurnitureSprites(entry) {
+    for (const sprite of this.furnitureSprites(entry)) sprite.setVisible(false);
+  }
+
+  /** Step 10 临时工具: 隐藏当前房间全部家具 (纯视觉)。 */
+  hideAllFurniture() {
+    this.hideFurnitureRequested = true;
+    for (const entry of this.furniture.values()) this.hideFurnitureSprites(entry);
+  }
+
+  furnitureLayerTextureKey(state, layer) {
+    const alias = state.textureState && layer.textures
+      ? layer.textures[state.textureState]
+      : layer.texture;
+    return `furniture-${alias}`;
+  }
+
+  furnitureLayerTransform(layer) {
+    const transform = layer.transform ?? {};
+    const scale = Number(transform.scale) || 1;
+    return {
+      x: Number(transform.x) || 0,
+      y: Number(transform.y) || 0,
+      scale,
+      // scaleX / scaleY 缺省时跟 scale 走 (老数据只有 scale 字段)。
+      //
+      // ⚠️ 为什么要单独开这两个轴: 原来只写 scale, 渲染走 setScale(transform.scale),
+      // **一个标量同时作用于 X 和 Y** —— 所以 scale=-1 是把贴图**转 180°**,
+      // 不是左右镜像。左右翻会把「近大远小」的纵深排布整个上下颠倒 (2026-10-29 实踩:
+      // 客厅那组三张吧凳被翻成了倒的)。要真正的左右镜像只能写
+      // scaleX=-1 + scaleY=1。
+      scaleX: transform.scaleX === undefined ? scale : (Number(transform.scaleX) || 1),
+      scaleY: transform.scaleY === undefined ? scale : (Number(transform.scaleY) || 1),
+    };
+  }
+
+  furnitureSprites(entry) {
+    return Array.from(entry.layerSprites.values());
+  }
+
+  positionFurnitureLayers(entry, position) {
+    for (const layer of entry.state.layers) {
+      const transform = this.furnitureLayerTransform(layer);
+      entry.layerSprites.get(layer.id)
+        ?.setPosition(position.x + transform.x, position.y + transform.y)
+        // 分轴设置: scaleX=-1 / scaleY=1 才是左右镜像 (见 furnitureLayerTransform 注释)
+        .setScale(transform.scaleX, transform.scaleY);
+    }
+  }
+
+  updateActor(actor, delta) {
+    if (actor.path.length === 0) return;
+
+    const nextTile = actor.path[0];
+    const target = this.tileCenter(nextTile);
+    const dx = target.x - actor.sprite.x;
+    const dy = target.y - actor.sprite.y;
+    const distance = Math.hypot(dx, dy);
+    const arrivalDistance = actor.walkSpeed * WALK_SPEED * (delta / 1000) + 0.5;
+
+    if (distance <= arrivalDistance) {
+      actor.sprite.setVelocity(0, 0);
+      actor.sprite.setPosition(target.x, target.y);
+      actor.state.position = { x: nextTile.x, y: nextTile.y };
+      actor.path.shift();
+      this.publishState();
+
+      if (actor.path.length === 0) this.finishMovement(actor);
+      this.syncActorDecorations(actor);
+      return;
+    }
+
+    const direction = this.directionForDelta(dx, dy);
+    const walkSeq = this.walkPlaySequence(actor.state.id, direction);
+    if (direction !== actor.state.direction) {
+      actor.state.direction = direction;
+      actor.walkFrame = walkSeq.length > 1 ? 1 : 0;  // 起步跳过站立姿势那一帧
+      actor.walkFrameElapsed = 0;
+      // 立即切到走路帧,避免起步瞬间显示站姿
+      this.setActorTexture(actor, this.characterTextureKey(actor.state.id, direction, walkSeq[actor.walkFrame]), true);
+    }
+
+    actor.walkFrameElapsed += delta;
+    if (actor.walkFrameElapsed >= WALK_FRAME_MS) {
+      actor.walkFrameElapsed %= WALK_FRAME_MS;
+      actor.walkFrame = (actor.walkFrame + 1) % walkSeq.length;
+    }
+
+    this.setActorTexture(
+      actor,
+      this.characterTextureKey(
+        actor.state.id,
+        direction,
+        walkSeq[actor.walkFrame],
+      ),
+      true,
+    );
+    actor.sprite.setVelocity((dx / distance) * actor.walkSpeed * WALK_SPEED, (dy / distance) * actor.walkSpeed * WALK_SPEED);
+    this.syncActorDecorations(actor);
+  }
+
+  updateActorAction(actor, delta) {
+    if (actor.activeFurnitureAction?.interaction !== "work") return;
+    actor.actionFrameElapsed += delta;
+    if (actor.actionFrameElapsed < WORK_FRAME_MS) return;
+    actor.actionFrameElapsed %= WORK_FRAME_MS;
+    actor.actionFrame = actor.actionFrame === 0 ? 1 : 0;
+    this.refreshFurnitureActionVisual(actor.activeFurnitureAction.furnitureId);
+  }
+
+  beginCameraGesture(pointer) {
+    if (this.buildMode) return;
+    this.cameraPointers.set(pointer.id, {
+      startX: pointer.x,
+      startY: pointer.y,
+      x: pointer.x,
+      y: pointer.y,
+    });
+    if (this.cameraPointers.size === 1) {
+      this.cameraGestureDragged = false;
+      this.cameraGesturePinched = false;
+      this.pinchDistance = 0;
+    } else if (this.cameraPointers.size === 2) {
+      this.cameraGesturePinched = true;
+      this.cameraGestureDragged = true;
+      this.pinchDistance = this.cameraPointerDistance();
+      this.closeFurnitureActions();
+    }
+  }
+
+  updateCameraGesture(pointer) {
+    if (this.buildMode || !this.cameraPointers.has(pointer.id)) return;
+    const tracked = this.cameraPointers.get(pointer.id);
+    const previousX = tracked.x;
+    const previousY = tracked.y;
+    tracked.x = pointer.x;
+    tracked.y = pointer.y;
+
+    if (this.cameraPointers.size >= 2) {
+      const nextDistance = this.cameraPointerDistance();
+      const midpoint = this.cameraPointerMidpoint();
+      if (this.pinchDistance > 0 && nextDistance > 0) {
+        this.zoomCameraAt(
+          midpoint.x,
+          midpoint.y,
+          this.cameras.main.zoom * (nextDistance / this.pinchDistance),
+        );
+      }
+      this.pinchDistance = nextDistance;
+      this.cameraGesturePinched = true;
+      this.cameraGestureDragged = true;
+      return;
+    }
+
+    const moved = Math.hypot(tracked.x - tracked.startX, tracked.y - tracked.startY);
+    if (!this.cameraGestureDragged && moved < CAMERA_DRAG_THRESHOLD) return;
+    if (!this.cameraGestureDragged) this.closeFurnitureActions();
+    this.cameraGestureDragged = true;
+    const camera = this.cameras.main;
+    camera.scrollX -= (tracked.x - previousX) / camera.zoom;
+    camera.scrollY -= (tracked.y - previousY) / camera.zoom;
+    camera.preRender();
+    this.publishCameraState();
+  }
+
+  endCameraGesture(pointer, cancelled = false) {
+    if (!this.cameraPointers.has(pointer.id)) return;
+    const wasSinglePointer = this.cameraPointers.size === 1;
+    const shouldMove = wasSinglePointer
+      && !cancelled
+      && !this.buildMode
+      && !this.cameraGestureDragged
+      && !this.cameraGesturePinched;
+    this.cameraPointers.delete(pointer.id);
+    if (this.cameraPointers.size < 2) this.pinchDistance = 0;
+    if (shouldMove) {
+      if (this.clickingFurniture
+        || performance.now() - this.lastShowFurnitureActionsAt < 300) {
+        // 家具 sprite 已消费本次点击, 或刚弹过菜单 (<300ms), 别再触发 handleGroundClick 关掉
+        this.clickingFurniture = false;
+      } else {
+        const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+        this.handleGroundClick(worldPoint);
+      }
+    }
+    if (this.cameraPointers.size === 0) {
+      this.cameraGestureDragged = false;
+      this.cameraGesturePinched = false;
+    }
+  }
+
+  handleCameraWheel(pointer, deltaY) {
+    if (this.buildMode || !Number.isFinite(deltaY) || deltaY === 0) return;
+    pointer.event?.preventDefault?.();
+    this.closeFurnitureActions();
+    this.zoomCameraAt(
+      pointer.x,
+      pointer.y,
+      this.cameras.main.zoom * Math.exp(-deltaY * 0.0012),
+    );
+  }
+
+  zoomCameraAt(screenX, screenY, requestedZoom) {
+    const camera = this.cameras.main;
+    const nextZoom = Phaser.Math.Clamp(
+      requestedZoom,
+      this.cameraBaseZoom * MIN_CAMERA_ZOOM_RATIO,
+      this.cameraBaseZoom * MAX_CAMERA_ZOOM_RATIO,
+    );
+    if (Math.abs(nextZoom - camera.zoom) < 0.0001) return;
+    const before = camera.getWorldPoint(screenX, screenY);
+    camera.setZoom(nextZoom);
+    camera.preRender();
+    const after = camera.getWorldPoint(screenX, screenY);
+    camera.scrollX += before.x - after.x;
+    camera.scrollY += before.y - after.y;
+    camera.preRender();
+    this.publishCameraState();
+  }
+
+  cameraBaseZoomFor(width, height) {
+    // 🔴 2026-10-13 取景规则重定 —— 唯一基准是**手机 PWA**。
+    //
+    //   目标平台就那么大一块竖屏。玩家不管进哪个房间, 能看到的永远只是**同一片区域**;
+    //   房间越大, 看到的比例越少, 剩下的靠拖。所以「一片视口 = 多少世界单位」必须是
+    //   **常量**, 与当前房间无关 —— 这才是「所有房间的娃在 PWA 上一样大」的前提。
+    //
+    //   为什么这是地基 (把公式摆出来就清楚):
+    //     屏幕上角色高度 = 角色世界高度 × zoom = 角色世界高度 × 画布宽 / X
+    //   角色世界高度各房间恒定 (owner 320 / companion 336, 见 ROOM_CHARACTER_SCALE),
+    //   唯一变量是 X。只要 X 跟着房间变, 同一块 PWA 屏上不同房间的角色就会差出好几倍:
+    //     X = 房间宽 时, 角色占屏高从 garden 16.8% 到 study 38.9%, 差 2.3 倍。
+    //   X 固定则处处相同, 这就是下面这个返回值的全部意义。
+    //
+    //   864 的来历 —— 按 PWA 定, 不是按「桌面别留边」倒推:
+    //     书房 = 864×1536 = 正好 9:16, 就是 PWA 的竖屏比例。
+    //     取 864 => 手机上书房整间刚好填满, 不裁不压;
+    //     其余房间都比它宽 (bathroom 1200 / bedroom 1345 / home 1600 / garden 2000),
+    //     于是「看到的宽度一样、房间越宽拖得越多」, 正是 PWA 该有的形态。
+    //     附带好处: 桌面端不留边 —— 留边只在 房间宽 < X 时发生, 而最窄的书房正好 = X。
+    //
+    //   要改视口大小只改 PWA_VIEWPORT_WORLD_WIDTH 一个常量, 所有房间所有设备一起变。
+    return Math.max(0.01, width / PWA_VIEWPORT_WORLD_WIDTH);
+  }
+
+  /**
+   * 阶段 6: room-aware camera zoom 计算 (仅 bedroom/study/bathroom)。
+   * 算法: zoom 让 room 横向填满 viewport 宽度,右边空白归 0。
+   * 接受上下裁内容(顶部墙身/窗户 + 底部地板通常不是关键视野)。
+   * 注意:这是 Phaser camera zoom (1.0 = 1 world unit = 1 pixel),不是 CSS scale。
+   */
+  calculateRoomCameraZoom(roomWidth, roomHeight) {
+    const canvasWidth = this.scale.width;
+    if (canvasWidth <= 0 || roomWidth <= 0) {
+      return 1;
+    }
+    return Phaser.Math.Clamp(canvasWidth / roomWidth, 0.05, 2.0);
+  }
+
+  handleViewportResize(gameSize) {
+    const width = Number(gameSize?.width) || this.scale.width;
+    const height = Number(gameSize?.height) || this.scale.height;
+    const camera = this.cameras.main;
+    if (this.currentRoomId === "home") {
+      // home: 保持原 zoom / bounds 行为
+      // 阶段 8 (2026-09-23): fallback centerX 保持 800 (跟 loadRoomData 里的 centerOn(800, 760) 对齐)
+      const centerX = camera.worldView.centerX || 800;
+      const centerY = camera.worldView.centerY || 760;
+      const zoomRatio = this.cameraBaseZoom > 0
+        ? camera.zoom / this.cameraBaseZoom
+        : INITIAL_CAMERA_ZOOM_RATIO;
+      this.cameraBaseZoom = this.cameraBaseZoomFor(width, height);
+      camera.setZoom(this.cameraBaseZoom * Phaser.Math.Clamp(
+        zoomRatio,
+        MIN_CAMERA_ZOOM_RATIO,
+        MAX_CAMERA_ZOOM_RATIO,
+      ));
+      camera.centerOn(centerX, centerY);
+    } else {
+      // 阶段 9 (2026-10-13): 非 home 房间的 base zoom = 画布宽 / 房间宽 (见 cameraBaseZoomFor),
+      //   所以窗口一变 (canvas 宽跟着变) 就必须重算, 否则窗口拉宽后房间填不满、窗口拉窄后被裁掉两侧。
+      //   保留用户当前的 zoom 比例, 只换基准 —— 与上面 home 分支同一套算法, 不重新 centerOn
+      //   (非 home 的相机位置由用户拖动决定, resize 时不该把视角拽回房间中心)。
+      const zoomRatio = this.cameraBaseZoom > 0
+        ? camera.zoom / this.cameraBaseZoom
+        : INITIAL_CAMERA_ZOOM_RATIO;
+      this.cameraBaseZoom = this.cameraBaseZoomFor(width, height);
+      camera.setZoom(this.cameraBaseZoom * Phaser.Math.Clamp(
+        zoomRatio,
+        MIN_CAMERA_ZOOM_RATIO,
+        MAX_CAMERA_ZOOM_RATIO,
+      ));
+    }
+    camera.preRender();
+    this.closeFurnitureActions();
+    this.publishCameraState();
+  }
+
+  cameraPointerDistance() {
+    const [first, second] = Array.from(this.cameraPointers.values());
+    return first && second ? Math.hypot(second.x - first.x, second.y - first.y) : 0;
+  }
+
+  cameraPointerMidpoint() {
+    const [first, second] = Array.from(this.cameraPointers.values());
+    return {
+      x: (first.x + second.x) / 2,
+      y: (first.y + second.y) / 2,
+    };
+  }
+
+  setCameraXRatio(ratio) {
+    if (this.buildMode || !Number.isFinite(ratio)) return;
+    const camera = this.cameras.main;
+    camera.preRender();
+    const worldView = camera.worldView;
+    const maxScroll = Math.max(0, WORLD_WIDTH - worldView.width);
+    camera.scrollX = Phaser.Math.Clamp(ratio, 0, 1) * maxScroll;
+    camera.preRender();
+    this.closeFurnitureActions();
+    this.publishCameraState();
+  }
+
+  publishCameraState() {
+    const camera = this.cameras.main;
+    camera.preRender();
+    const worldView = camera.worldView;
+    const maxScroll = Math.max(0, WORLD_WIDTH - worldView.width);
+    const ratio = maxScroll > 0
+      ? Phaser.Math.Clamp(worldView.x / maxScroll, 0, 1)
+      : 0.5;
+    window.dispatchEvent(new CustomEvent("room:camera", {
+      detail: {
+        ratio,
+        zoom: camera.zoom,
+        zoomRatio: camera.zoom / this.cameraBaseZoom,
+        x: worldView.x,
+        y: worldView.y,
+        width: worldView.width,
+        height: worldView.height,
+        viewportWidth: this.scale.width,
+        viewportHeight: this.scale.height,
+      },
+    }));
+  }
+
+  handleGroundClick(worldPoint) {
+    if (this.buildMode) return;
+    this.closeFurnitureActions();
+    const target = this.map.worldToTileXY(worldPoint.x, worldPoint.y, true);
+
+    if (!target || !this.isWalkable(target.x, target.y)) {
+      const blockedByFurniture = target
+        && this.furnitureTiles.has(this.tileKey(target.x, target.y));
+      this.publishNotice(blockedByFurniture
+          ? "这里摆着家具，角色走不过去"
+          : "这里被墙挡住了，角色走不过去");
+      return;
+    }
+
+    if (this.remoteMode) {
+      window.dispatchEvent(new CustomEvent("room:move-request", {
+        detail: { target: { x: target.x, y: target.y } },
+      }));
+      return;
+    }
+    this.moveCharacter("owner", target, { showTarget: true });
+  }
+
+  moveCharacter(id, target, options = {}) {
+    const actor = this.actors.get(id);
+    if (!actor) return false;
+
+    if (!options.forInteraction) {
+      actor.pendingInteraction = null;
+      this.releaseActorSlot(actor);
+    }
+    this.restoreActorFootAnchor(actor);
+    const current = { ...actor.state.position };
+    const nextPath = this.findPath(current, target);
+
+    if (nextPath.length === 0) {
+      if (id === "owner") this.publishNotice("暂时找不到去那里的路");
+      return false;
+    }
+
+    if (nextPath.length === 1) {
+      const currentCenter = this.tileCenter(current);
+      actor.sprite.setPosition(currentCenter.x, currentCenter.y);
+      actor.state.position = { x: current.x, y: current.y };
+      this.finishMovement(actor);
+      return true;
+    }
+
+    actor.path = nextPath.slice(1);
+    actor.state.action = "walking";
+    this.clearActionFeedback(actor);
+    // 重置 walkFrame,让 updateActor 第一次循环切到走路 frame 1
+    actor.walkFrame = 1;
+    actor.walkFrameElapsed = 0;
+
+    if (options.showTarget) {
+      const targetCenter = this.tileCenter(target);
+      this.targetMarker?.setPosition(targetCenter.x, targetCenter.y).setVisible(true);
+    }
+
+    this.publishState();
+    return true;
+  }
+
+  /**
+   * 从一个被占住的格子向外找**最近**的可走格 (按距离, 不看阻挡)。
+   *
+   * 照搬后端 core.py:1130 `_nearest_walkable_tile` 的语义 ——
+   * 角色站到实心家具上 (或被拖到墙里) 时, 四邻全被占 -> BFS 一步都走不出去
+   * -> 小人彻底卡死, 点哪儿都不动。后端 2026-10-30 补了这个兜底, 前端一直没有。
+   *
+   * 找不到 (整间房都被占满) 时返回 null。
+   */
+  nearestWalkableTile(start) {
+    const seen = new Set([this.tileKey(start.x, start.y)]);
+    const queue = [{ x: start.x, y: start.y }];
+    const neighbors = [
+      { x: 0, y: -1 },
+      { x: -1, y: 0 },
+      { x: 1, y: 0 },
+      { x: 0, y: 1 },
+    ];
+    while (queue.length) {
+      const current = queue.shift();
+      for (const offset of neighbors) {
+        const next = { x: current.x + offset.x, y: current.y + offset.y };
+        const key = this.tileKey(next.x, next.y);
+        if (seen.has(key)) continue;
+        if (next.x < 0 || next.y < 0 || next.x >= this.map.width || next.y >= this.map.height) continue;
+        seen.add(key);
+        if (this.isWalkable(next.x, next.y)) return next;
+        queue.push(next);
+      }
+    }
+    return null;
+  }
+
+  findPath(start, target) {
+    // 起点被占住 (角色站到实心家具上 / 墙里) -> 先挪到最近的可走格, 不然 BFS 一步都走不出去。
+    // ⚠️ 2026-10-31 补: 这是前端唯一缺的一段后端寻路逻辑 (core.py:1174-1178 同一个坑)。
+    const origin = { x: Math.round(start.x), y: Math.round(start.y) };
+    let seed = origin;
+    if (!this.isWalkable(origin.x, origin.y)) {
+      const nearest = this.nearestWalkableTile(origin);
+      if (!nearest) return [];
+      seed = nearest;
+    }
+
+    const startKey = this.tileKey(seed.x, seed.y);
+    const targetKey = this.tileKey(target.x, target.y);
+    const queue = [seed];
+    const parents = new Map([[startKey, null]]);
+    const neighbors = [
+      { x: 0, y: -1 },
+      { x: -1, y: 0 },
+      { x: 1, y: 0 },
+      { x: 0, y: 1 },
+    ];
+
+    for (let index = 0; index < queue.length; index += 1) {
+      const current = queue[index];
+      const currentKey = this.tileKey(current.x, current.y);
+      if (currentKey === targetKey) break;
+
+      for (const offset of neighbors) {
+        const next = { x: current.x + offset.x, y: current.y + offset.y };
+        const nextKey = this.tileKey(next.x, next.y);
+        if (parents.has(nextKey) || !this.isWalkable(next.x, next.y)) continue;
+        parents.set(nextKey, currentKey);
+        queue.push(next);
+      }
+    }
+
+    if (!parents.has(targetKey)) return [];
+
+    const path = [];
+    let cursor = targetKey;
+    while (cursor) {
+      const [x, y] = cursor.split(",").map(Number);
+      path.push({ x, y });
+      cursor = parents.get(cursor);
+    }
+
+    path.reverse();
+    // 起点被占 -> 路径前面补上「脱困那一格」, 让小人先从家具上踩出来再走
+    // (调用方会 slice(1) 去掉起点, 所以这里补的是**起点本身**)。
+    if (seed !== origin) path.unshift(origin);
+    return path;
+  }
+
+  isWalkable(x, y) {
+    if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
+    const wall = this.wallLayer.getTileAt(x, y);
+    return (!wall || wall.index < 0) && !this.furnitureTiles.has(this.tileKey(x, y));
+  }
+
+  finishMovement(actor) {
+    actor.path = [];
+    actor.sprite.setVelocity(0, 0);
+    actor.walkFrame = 0;
+    actor.walkFrameElapsed = 0;
+    actor.state.action = "idle";
+    this.clearActionFeedback(actor);
+    this.setActorTexture(
+      actor,
+      this.characterTextureKey(actor.state.id, actor.state.direction, "idle"),
+      false,
+    );
+    if (actor.state.id === "owner") this.targetMarker?.setVisible(false);
+    const pendingInteraction = actor.pendingInteraction;
+    actor.pendingInteraction = null;
+    if (pendingInteraction) {
+      this.executeFurnitureAction(actor, pendingInteraction);
+      return;
+    }
+    this.publishState();
+    this.syncActorDecorations(actor);
+  }
+
+  publishState() {
+    const characters = Array.from(this.actors.values(), (actor) => (
+      JSON.parse(JSON.stringify(actor.state))
+    ));
+    const furniture = Array.from(this.furniture.values(), (entry) => (
+      JSON.parse(JSON.stringify(entry.state))
+    ));
+    window.dispatchEvent(new CustomEvent("room:state", { detail: { characters, furniture } }));
+  }
+
+  publishNotice(message) {
+    window.dispatchEvent(new CustomEvent("room:notice", { detail: { message } }));
+  }
+
+  syncActorDecorations(actor = null) {
+    const actors = actor ? [actor] : this.actors.values();
+    for (const current of actors) {
+      current.sprite.setDepth(current.actionDepth ?? Math.round(current.sprite.y));
+      current.label.setPosition(current.sprite.x, current.sprite.y - current.sprite.displayHeight - 4);
+      current.actionBadge.setPosition(current.sprite.x, current.sprite.y + 5);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // 头顶气泡 (speech bubble) —— 粉白相间
+  // 2026-12-07
+  //
+  // 谁说话 → 谁头顶冒泡。330 的 AI 说话时走 speakAs()。
+  // 同一个角色再次说话 = 换内容并重新计时 (旧的立刻收掉, 不叠泡)。
+  // ─────────────────────────────────────────────────────────────
+
+  /**
+   * 让某个角色冒一句话气泡。
+   *
+   * @param {string} characterId  角色 id (owner / companion)
+   * @param {string} text         要说的话
+   * @param {{lifeMs?:number}} options  lifeMs = 停留毫秒数 (默认 4.5s)
+   * @returns {boolean} 有没有真的冒出来
+   */
+  showSpeechBubble(characterId, text, options = {}) {
+    const actor = this.actors?.get(characterId);
+    const body = String(text == null ? "" : text).trim();
+    if (!actor || !body) return false;
+
+    this.hideSpeechBubble(characterId);   // 重新说话 = 换内容重计时
+
+    const cfg = SPEECH_BUBBLE;
+    const label = this.add.text(0, 0, body, {
+      fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
+      fontSize: `${cfg.fontSize}px`,
+      color: cfg.text,
+      align: "center",
+      lineSpacing: 4,
+    });
+    label.setWordWrapWidth(cfg.maxTextWidth, true);
+    label.setOrigin(0.5, 0.5);
+
+    const width = Math.max(label.width + cfg.padX * 2, 90);
+    const height = label.height + cfg.padY * 2;
+    // 容器原点落在【尾巴尖】, 整块往上挪 —— 尾巴正好指着角色头顶。
+    const offsetY = -(height / 2 + cfg.tailSize);
+    const top = offsetY - height / 2;
+
+    const graphics = this.add.graphics();
+    // 影子 (往下偏一点, 让气泡有浮起来的感觉)
+    graphics.fillStyle(cfg.shadow, 0.14);
+    graphics.fillRoundedRect(-width / 2 + 3, top + 5, width, height, cfg.radius);
+    // 底色: 淡粉
+    graphics.fillStyle(cfg.fillBottom, 1);
+    graphics.fillRoundedRect(-width / 2, top, width, height, cfg.radius);
+    // 上半盖一层白 (做出「白 → 粉」的过渡)
+    graphics.fillStyle(cfg.fillTop, 0.95);
+    graphics.fillRoundedRect(-width / 2, top, width, height * 0.56, cfg.radius);
+    // 尾巴: 白填充 + 粉边
+    const tailTop = offsetY + height / 2 - 2;
+    const tailTip = offsetY + height / 2 + cfg.tailSize;
+    graphics.fillStyle(cfg.fillTop, 1);
+    graphics.fillTriangle(-cfg.tailSize / 2, tailTop, cfg.tailSize / 2, tailTop, 0, tailTip);
+    // 描边
+    graphics.lineStyle(3, cfg.border, 0.95);
+    graphics.strokeRoundedRect(-width / 2, top, width, height, cfg.radius);
+    graphics.strokeTriangle(-cfg.tailSize / 2, tailTop, cfg.tailSize / 2, tailTop, 0, tailTip);
+
+    label.setPosition(0, offsetY);
+    const container = this.add.container(0, 0, [graphics, label]);
+    container.setDepth(cfg.depth);
+
+    const bubble = { container, timer: null, characterId, totalHeight: height + cfg.tailSize, boxWidth: width };
+    this.speechBubbles.set(characterId, bubble);
+    this.updateSpeechBubble(characterId);
+
+    const life = Number(options.lifeMs) > 0 ? Number(options.lifeMs) : cfg.lifeMs;
+    bubble.timer = this.time.delayedCall(life, () => {
+      this.hideSpeechBubble(characterId, true);
+    });
+    return true;
+  }
+
+  /**
+   * 收掉气泡。animate=true 时淡出上浮, false 时直接销毁。
+   */
+  hideSpeechBubble(characterId, animate = false) {
+    const bubble = this.speechBubbles?.get(characterId);
+    if (!bubble) return false;
+    this.speechBubbles.delete(characterId);
+    if (bubble.timer) {
+      bubble.timer.remove(false);
+      bubble.timer = null;
+    }
+    const container = bubble.container;
+    if (!animate) {
+      container.destroy();
+      return true;
+    }
+    this.tweens.add({
+      targets: container,
+      alpha: 0,
+      y: container.y - 14,
+      duration: SPEECH_BUBBLE.fadeMs,
+      ease: "Quad.easeOut",
+      onComplete: () => container.destroy(),
+    });
+    return true;
+  }
+
+  /**
+   * 每帧把气泡挪到角色头顶 (角色会走动, 气泡要跟着走)。
+   *
+   * ⚠️ 还要做【屏幕边界避让】: 角色站在画面上缘时, 头顶气泡会被屏幕顶裁掉一半
+   *    —— 用户就看不见 AI 说了什么。所以气泡整体往下/往里挪, 保证完整可见。
+   *    (尾巴仍朝下, 气泡在角色正上方, 视觉上还是连着的。)
+   */
+  updateSpeechBubble(characterId) {
+    const bubble = this.speechBubbles?.get(characterId);
+    if (!bubble) return;
+    const actor = this.actors?.get(characterId);
+    if (!actor) return;
+
+    const camera = this.cameras?.main;
+    const view = camera?.worldView;
+    const margin = 22;
+
+    let x = actor.sprite.x;
+    let y = actor.sprite.y - actor.sprite.displayHeight - 4;
+
+    if (view) {
+      const halfW = (bubble.boxWidth || 0) / 2;
+      const minX = view.left + halfW + margin;
+      const maxX = view.right - halfW - margin;
+      if (minX <= maxX) {
+        if (x < minX) x = minX;
+        if (x > maxX) x = maxX;
+      }
+      // 气泡顶边不许高过视野上沿
+      const minY = view.top + (bubble.totalHeight || 0) + margin;
+      if (y < minY) y = minY;
+    }
+
+    bubble.container.setPosition(x, y);
+  }
+
+  /**
+   * 公共入口: 让某个角色说一句话 (冒气泡)。
+   * RoomServiceClient / embed-bridge 都调这个。
+   */
+  sayAs(characterId, text, options = {}) {
+    return this.showSpeechBubble(characterId, text, options);
+  }
+
+  /**
+   * 描述当前房间: 家具 / 门 / 角色。
+   *
+   * 2026-12-07: 330 的 AI 要知道「这屋里有啥」才可能下出有效的指令
+   * (走到沙发 / 坐在床上), 所以把这个信息开放出去。
+   *
+   * @returns {{room:string, furniture:Array, doors:Array}}
+   */
+  describeRoom() {
+    const furniture = [];
+    for (const entry of this.furniture.values()) {
+      const st = entry.state || {};
+      const id = st.id || entry.id || "";
+      // 中文名按【asset】查 (家具类型), 查不到再按 id 查 (老家具 id 直接就是类型名)。
+      // 例: id='home-stool-1' asset='stool' → 「吧凳」, 不是「home-stool-1」。
+      const asset = st.asset || "";
+      const label = (asset && FURNITURE_NAMES[asset]) || FURNITURE_NAMES[id] || id;
+      furniture.push({
+        id: id,
+        label: label,
+        interactions: Array.isArray(st.interactions) ? st.interactions.slice() : [],
+        x: st.x ?? null,
+        y: st.y ?? null,
+      });
+    }
+    const doors = [];
+    for (const door of (this.currentDoors || [])) {
+      doors.push({
+        id: door.id,
+        label: door.label || door.id,
+        targetRoom: door.targetRoom ?? door.to ?? null,
+      });
+    }
+    const characters = [];
+    for (const actor of this.actors.values()) {
+      characters.push({
+        id: actor.state?.id,
+        name: actor.state?.displayName || actor.state?.id,
+        x: actor.sprite?.x ?? null,
+        y: actor.sprite?.y ?? null,
+      });
+    }
+    return {
+      room: this.currentRoomId,
+      furniture: furniture,
+      doors: doors,
+      characters: characters,
+    };
+  }
+
+  showFurnitureActions(furnitureId) {
+    this.lastShowFurnitureActionsAt = performance.now();   // 标记最近弹过菜单, endCameraGesture 短期内不关
+    const entry = this.furniture.get(furnitureId);
+    if (!entry || entry.state.interactions.length === 0) {
+      this.closeFurnitureActions();
+      return;
+    }
+    const camera = this.cameras.main;
+    camera.preRender();
+    // 挂点 = 家具贴图的**视觉顶边**(床头), 而不是 footprint 高度。
+    //
+    // 为什么不用 footprint: footprint 是「地面占用区」, 床只有 8 格(128px),
+    // 943 - 128 = 815 正好落在床中间, 按钮压在躺在床上的角色身上,
+    // 既挡视线又挡住摆位手柄 (2026-10-12)。
+    //
+    // 为什么用 sprite.y - sprite.displayHeight: 层 sprite 的 origin 是 (0.5, 1),
+    // position 已经被 positionFurnitureLayers 加过 layer.transform 的偏移,
+    // 所以 displayHeight 就是这张层在世界里的实际渲染高度, 顶边即床头。
+    // 取所有层的最小值: 床的 blanket-front 层带 y+280 偏移 (顶边 600),
+    // back 层顶边 474 —— 最小值自然落在床头, 不会被 front 层带偏。
+    //
+    // (旧代码担心的「贴图大片透明留白」对这张床不成立: back.png 的 alpha 包围盒
+    //  是 (0,0,1285,1172), 上下左右都没留白, displayHeight 就是视觉高度。)
+    let topWorld = entry.state.position.y
+      - (entry.state.footprint?.height ?? 0) * TILE_SIZE;
+    for (const sprite of this.furnitureSprites(entry)) {
+      if (!sprite.visible) continue;
+      topWorld = Math.min(topWorld, sprite.y - sprite.displayHeight);
+    }
+    // 🔴 2026-10-12 用户实测: 地毯的「坐下」按钮正好压住坐着的人的脸。
+    //
+    // 原因: 地毯是「贴地」家具 (layer.role === "floor"), 它本身没有高度 ——
+    //   它的贴图顶边正是人坐着的地方, 挂点算下来就落在人脸上
+    //   (菜单用 translate(-50%,-100%), 盒子整体悬在挂点之上, 底边贴挂点)。
+    //
+    // 修法: 这类家具只要有动作视觉 (双人合成图 / 坐在上面的角色),
+    //   就把挂点抬到【它们顶边】之上; 没人坐时保持原样 (挂在地毯上沿)。
+    //   只对 floor 层生效 —— 床/沙发这些有高度的家具维持现状, 不动已满意的手感。
+    const floorLevelFurniture = entry.state.layers?.some((layer) => layer.role === "floor");
+    if (floorLevelFurniture) {
+      if (entry.actionSprite?.visible) {
+        topWorld = Math.min(topWorld, entry.actionSprite.y - entry.actionSprite.displayHeight);
+      }
+      for (const actor of this.actors.values()) {
+        if (!actor.sprite?.visible) continue;
+        if (actor.activeFurnitureAction?.furnitureId !== entry.state.id) continue;
+        topWorld = Math.min(topWorld, actor.sprite.y - actor.sprite.displayHeight);
+      }
+    }
+    // 贴地家具比别家多留一段空隙: 动作贴图顶上还有透明留白, 菜单自身也带阴影,
+    // 只留 12px 视觉上仍然"贴着头发" (2026-10-12 用户反馈「还有点挡头」)。
+    const anchorWorld = {
+      x: entry.state.position.x,
+      y: Math.max(24, topWorld - (floorLevelFurniture ? 44 : 12)),
+    };
+    const viewport = { width: this.scale.width, height: this.scale.height };
+    const screenAnchor = {
+      x: (anchorWorld.x - camera.worldView.x) * camera.zoom,
+      y: (anchorWorld.y - camera.worldView.y) * camera.zoom,
+    };
+    window.dispatchEvent(new CustomEvent("room:interaction", {
+      detail: {
+        furniture: JSON.parse(JSON.stringify(entry.state)),
+        anchor: {
+          // clamp 下限 (132, 84) 是刻意避开左上角「返回客厅」浮动按钮的占地。
+          // 旧值 (80, 48) 正好压在它身上, 两个按钮重叠, 点不动。
+          x: Phaser.Math.Clamp(screenAnchor.x, 132, viewport.width - 132),
+          y: Phaser.Math.Clamp(screenAnchor.y, 84, viewport.height - 24),
+        },
+        viewport,
+      },
+    }));
+  }
+
+  closeFurnitureActions() {
+    window.dispatchEvent(new CustomEvent("room:interaction", {
+      detail: { furniture: null, anchor: null },
+    }));
+  }
+
+  performInteraction({ furnitureId, interaction, actorId = "owner", slotId = null }) {
+    const entry = this.furniture.get(furnitureId);
+    const actor = this.actors.get(actorId);
+    const action = INTERACTION_ACTIONS[interaction];
+    if (this.buildMode || !actor || !entry || !action) return false;
+    if (!entry.state.interactions.includes(interaction)) return false;
+
+    this.restoreActorFootAnchor(actor);
+    const slot = this.selectInteractionSlot(entry, interaction, actor, slotId);
+    this.closeFurnitureActions();
+    if (!slot) {
+      this.publishNotice(`${this.furnitureLabel(entry.state)}暂时没有空位`);
+      return false;
+    }
+
+    const approach = this.findNearestFurnitureApproach(actor, entry.state);
+    if (!approach) {
+      this.publishNotice(`${this.furnitureLabel(entry.state)}被挡住了`);
+      return false;
+    }
+
+    this.reserveFurnitureSlot(actor, furnitureId, slot);
+    actor.pendingInteraction = { furnitureId, interaction, slot };
+    const moving = this.moveCharacter(actorId, approach.target, {
+      showTarget: actorId === "owner",
+      forInteraction: true,
+    });
+    if (!moving) this.releaseActorSlot(actor);
+    return moving;
+  }
+
+  selectInteractionSlot(entry, interaction, actor, requestedSlotId) {
+    const configured = entry.state.interactionSlots?.[interaction];
+    if (!Array.isArray(configured) || configured.length === 0) {
+      return {
+        id: interaction,
+        anchor: entry.state.actionAnchors?.[interaction] ?? null,
+        reservable: false,
+      };
+    }
+
+    const available = configured.filter((slot) => {
+      if (requestedSlotId && slot.id !== requestedSlotId) return false;
+      if (Array.isArray(slot.actorIds) && !slot.actorIds.includes(actor.state.id)) return false;
+      const occupant = this.furnitureSlotOccupancy.get(`${entry.state.id}:${slot.id}`);
+      return !occupant || occupant === actor.state.id;
+    });
+    available.sort((first, second) => {
+      const firstX = entry.state.position.x + first.anchor.x;
+      const firstY = entry.state.position.y + first.anchor.y;
+      const secondX = entry.state.position.x + second.anchor.x;
+      const secondY = entry.state.position.y + second.anchor.y;
+      return Math.hypot(actor.sprite.x - firstX, actor.sprite.y - firstY)
+        - Math.hypot(actor.sprite.x - secondX, actor.sprite.y - secondY);
+    });
+    return available[0] ? { ...available[0], reservable: true } : null;
+  }
+
+  reserveFurnitureSlot(actor, furnitureId, slot) {
+    if (!slot.reservable) return;
+    this.releaseActorSlot(actor);
+    const key = `${furnitureId}:${slot.id}`;
+    this.furnitureSlotOccupancy.set(key, actor.state.id);
+    actor.activeFurnitureSlot = key;
+  }
+
+  releaseActorSlot(actor) {
+    const previousFurnitureId = actor.activeFurnitureAction?.furnitureId
+      ?? actor.activeFurnitureSlot?.split(":", 1)[0];
+    if (actor.activeFurnitureSlot
+      && this.furnitureSlotOccupancy.get(actor.activeFurnitureSlot) === actor.state.id) {
+      this.furnitureSlotOccupancy.delete(actor.activeFurnitureSlot);
+    }
+    delete actor.activeFurnitureSlot;
+    delete actor.activeFurnitureAction;
+    this.clearActorActionVisual(actor);
+    if (previousFurnitureId) this.refreshFurnitureActionVisual(previousFurnitureId);
+  }
+
+  findNearestFurnitureApproach(actor, furniture) {
+    const { x, y, width, height } = furniture.footprint;
+    const candidates = [];
+    for (let tileX = x - 1; tileX <= x + width; tileX += 1) {
+      candidates.push({ x: tileX, y: y - 1 }, { x: tileX, y: y + height });
+    }
+    for (let tileY = y; tileY < y + height; tileY += 1) {
+      candidates.push({ x: x - 1, y: tileY }, { x: x + width, y: tileY });
+    }
+
+    const start = { ...actor.state.position };
+    let nearest = null;
+    for (const target of candidates) {
+      if (!this.isWalkable(target.x, target.y)) continue;
+      const path = this.findPath(start, target);
+      if (path.length === 0) continue;
+      if (!nearest || path.length < nearest.path.length) nearest = { target, path };
+    }
+    return nearest;
+  }
+
+  executeFurnitureAction(actor, { furnitureId, interaction, slot }, options = {}) {
+    const entry = this.furniture.get(furnitureId);
+    const action = INTERACTION_ACTIONS[interaction];
+    if (!entry || !action) return;
+
+    actor.state.action = action;
+    // 纯前端化 (2026-12-06): 把「正坐在哪件家具的哪个槽位」写进 actor.state。
+    // 以前这些只存在后端 DB 的 characters.state_json 里, 刷新后靠后端快照还原;
+    // 现在没有后端了, 必须由场景自己带出来 —— RoomScene.publishState 会把
+    // actor.state 整个派发出去, 本地仓库据此记住, 刷新时才能还原「坐着」。
+    actor.state.active_furniture_id = furnitureId;
+    actor.state.interaction = interaction;
+    actor.state.slot_id = slot?.id ?? interaction;
+    actor.actionFrame = 0;
+    actor.actionFrameElapsed = 0;
+    const anchor = slot?.anchor ?? entry.state.actionAnchors?.[interaction];
+    actor.activeFurnitureAction = anchor ? {
+      furnitureId,
+      interaction,
+      slotId: slot?.id ?? interaction,
+      anchor: { ...anchor },
+      scale: Number(slot?.scale) || Number(entry.state.actionScale) || 1,
+      // 摆位工具 (2026-10-11): slot 级深度覆盖。没配就回退 ACTION_POSES 写死的
+      // depthBoost (sleep=0 / rest=5), 老数据不写这个字段也照常工作。
+      depthOffset: optionalNumber(slot?.depthOffset),
+    } : null;
+    if (slot?.facing) {
+      actor.state.direction = slot.facing;
+      this.setActorTexture(actor, this.characterTextureKey(
+        actor.state.id,
+        slot.facing,
+        "idle",
+      ), false);
+    }
+    if (interaction === "toggle_tv" && options.toggleTexture !== false) {
+      this.toggleFurnitureState(entry);
+    }
+    actor.actionDepth = this.actionDepthFor(entry, interaction, slot?.depthOffset);
+    actor.sprite.clearTint();
+    actor.actionBadge.setText(ACTION_BADGES[action]).setVisible(true);
+    this.refreshFurnitureActionVisual(furnitureId);
+    if (!actor.activeFurnitureAction) actor.sprite.setTint(0xffedcf);
+    this.syncActorDecorations(actor);
+    if (options.publish !== false) this.publishState();
+    const style = this.characterPack.roles[actor.state.id];
+    const actorName = actor.state.displayName || style?.displayName || actor.state.id;
+    if (options.notice !== false) {
+      this.publishNotice(`${actorName} 正在使用${this.furnitureLabel(entry.state)}`);
+    }
+  }
+
+  toggleFurnitureState(entry) {
+    const nextState = entry.state.textureState === "on" ? "off" : "on";
+    if (!entry.state.layers.some((layer) => layer.textures?.[nextState])) return false;
+    entry.state.textureState = nextState;
+    for (const layer of entry.state.layers) {
+      if (!layer.textures) continue;
+      entry.layerSprites.get(layer.id)?.setTexture(
+        this.furnitureLayerTextureKey(entry.state, layer),
+      );
+    }
+    return true;
+  }
+
+  restoreActorFootAnchor(actor) {
+    if (actor.state.action === "idle" || actor.state.action === "walking") return;
+    this.releaseActorSlot(actor);
+    delete actor.actionDepth;
+    const foot = this.tileCenter(actor.state.position);
+    actor.sprite.setPosition(foot.x, foot.y);
+    actor.state.action = "idle";
+    // 纯前端化 (2026-12-06): 动作结束 -> 清掉「正坐在哪件家具上」。
+    // 本地仓库靠这三个字段在刷新后还原坐姿, 不清就会一直挂着旧家具。
+    actor.state.active_furniture_id = null;
+    actor.state.interaction = null;
+    actor.state.slot_id = null;
+    this.setActorTexture(actor, this.characterTextureKey(
+      actor.state.id,
+      actor.state.direction,
+      "idle",
+    ), false);
+    actor.sprite.setVisible(true);
+    actor.label.setVisible(false);
+    this.clearActionFeedback(actor);
+    this.syncActorDecorations(actor);
+  }
+
+  clearActionFeedback(actor) {
+    actor.sprite.clearTint();
+    actor.actionBadge.setVisible(false).setText("");
+  }
+
+  clearActorActionVisual(actor) {
+    actor.actionSprite?.destroy();
+    actor.actionSprite = null;
+    actor.sprite.setVisible(true);
+    if (actor.baseDisplay) {
+      actor.sprite.setDisplaySize(actor.baseDisplay.width, actor.baseDisplay.height);
+    } else {
+      actor.sprite.setScale(1);
+    }
+    actor.label.setVisible(false);
+  }
+
+  clearFurnitureActionVisual(entry) {
+    entry.actionSprite?.destroy();
+    entry.actionSprite = null;
+  }
+
+  duoActionDefinition(entry, actors) {
+    if (actors.length !== 2) return null;
+    const ids = new Set(actors.map((actor) => actor.state.id));
+    if (!ids.has("owner") || !ids.has("companion")) return null;
+    const interactions = new Set(
+      actors.map((actor) => actor.activeFurnitureAction?.interaction),
+    );
+    if (interactions.size !== 1) return null;
+    const [interaction] = interactions;
+    return (this.actionPack.duoActions ?? []).find(
+      (item) => item.id === interaction && item.furniture === entry.state.asset,
+    ) ?? null;
+  }
+
+  placeDuoAtFurnitureAction(entry, definition, actors) {
+    const textureKey = this.duoActionTextureKey(definition.furniture, definition.id);
+    if (!entry.actionSprite) {
+      entry.actionSprite = this.add.image(0, 0, textureKey).setOrigin(0.5, 1);
+    } else {
+      entry.actionSprite.setTexture(textureKey);
+    }
+    // 🔴 2026-10-12 用户要求「双人睡觉图要盖在被子上面, 不盖被子」。
+    // 原来这里写死 furnitureSortY(entry) = back 层深度 (sortY-2), 于是床的
+    // blanket-front (front 层 = sortY+2.01) 永远压在这张图上面。
+    // 改成支持 transform.depthOffset 覆盖: 双人图按 sortY + 偏移 落层,
+    // 偏移给够就浮到所有层之上。缺省 0 = 老行为 (地毯那张照旧, 不受影响)。
+    const depthOffset = Number(definition.transform.depthOffset) || 0;
+    entry.actionSprite
+      .setPosition(
+        entry.state.position.x + definition.transform.x,
+        entry.state.position.y + definition.transform.y,
+      )
+      .setScale(definition.transform.scale)
+      .setDepth(this.furnitureSortY(entry) + depthOffset)
+      .setVisible(true);
+    for (const actor of actors) {
+      actor.sprite.setVisible(false);
+      actor.label.setVisible(false);
+      actor.actionBadge.setVisible(false);
+    }
+  }
+
+  placeActorAtFurnitureAction(actor, entry) {
+    const active = actor.activeFurnitureAction;
+    const definition = ACTION_POSES[active?.interaction];
+    if (!active || !definition) return false;
+    const scale = Number(active.scale) || Number(entry.state.actionScale) || 1;
+    // 🔴 2026-10-12 用户指出: 坐在地上和坐在有高度的家具上不是同一个姿势。
+    // 贴在地板层 (地毯) 上时人是直接坐地上的, 用 sit 会看起来像悬在半空的椅子姿势。
+    // 判定沿用 showFurnitureActions 里那套 (layer.role === "floor"), 两处必须一致。
+    // 不改 interaction 名 / 不动 DB —— 只是同一个 sit 在贴地家具上换一张贴图,
+    // 所以后端槽位、菜单文案、双人合成图全都原样工作。
+    const onFloorLayer = entry.state.layers?.some((layer) => layer.role === "floor");
+    const pose = definition.pose === "sit" && onFloorLayer ? "sit_floor" : definition.pose;
+    const frame = definition.pose === "work" ? actor.actionFrame : null;
+    const textureKey = this.characterActionTextureKey(actor.state.id, pose, frame);
+    const target = {
+      x: entry.state.position.x + active.anchor.x,
+      y: entry.state.position.y + active.anchor.y,
+    };
+    actor.sprite.setTexture(textureKey).setScale(scale).clearTint().setVisible(true);
+    if (definition.free) {
+      // 「原图尺寸」姿势: 贴图按【原始像素】画, 不套 canvases/anchors 约定。
+      // 锚点 = 图片底边中点 (角色脚下), 因为 sprite 的 origin 是 (0.5, 1)。
+      // 素材以后是用户上传的原图, 尺寸/比例每次都不同, 所以位置和大小全靠摆位工具拖。
+      actor.sprite.setPosition(target.x, target.y);
+    } else {
+      // 老约定: 仓库里按 character-pack 规格切好的统一画布 (192x280 等) + 固定锚点。
+      const canvas = this.characterPack.canvases[definition.canvas].size;
+      const anchor = this.characterPack.anchors[definition.anchor];
+      actor.sprite.setPosition(
+        target.x + (canvas[0] / 2 - anchor.x) * scale,
+        target.y + (canvas[1] - anchor.y) * scale,
+      );
+    }
+    actor.actionDepth = this.actionDepthFor(entry, active.interaction, active.depthOffset);
+    actor.label.setVisible(false);
+    actor.actionBadge.setVisible(false);
+    this.syncActorDecorations(actor);
+    return true;
+  }
+
+  refreshFurnitureActionVisual(furnitureId) {
+    const entry = this.furniture.get(furnitureId);
+    if (!entry) return;
+
+    const actors = Array.from(this.actors.values()).filter(
+      (actor) => actor.activeFurnitureAction?.furnitureId === furnitureId,
+    );
+    const duoAction = this.duoActionDefinition(entry, actors);
+    if (duoAction) {
+      this.placeDuoAtFurnitureAction(entry, duoAction, actors);
+      return;
+    }
+    this.clearFurnitureActionVisual(entry);
+    for (const actor of actors) {
+      this.placeActorAtFurnitureAction(actor, entry);
+    }
+  }
+
+  refreshAllFurnitureActionVisuals() {
+    for (const furnitureId of this.furniture.keys()) {
+      this.refreshFurnitureActionVisual(furnitureId);
+    }
+  }
+
+  // ==========================================================================
+  // 摆位工具 (pose-tune) —— 2026-10-11
+  //
+  // 用来手动把「角色做动作时的落点」拖到对的位置, 而不是靠猜 anchor 数值。
+  // 可调三项:
+  //   位置  anchor      —— 相对家具 position 的像素偏移, 写回 slot.anchor
+  //   大小  scale       —— 动作贴图缩放, 写回 slot.scale
+  //   深度  depthOffset —— 相对家具 front/back 层的层差, 写回 slot.depthOffset
+  //
+  // 手柄用 add.text 而不是 add.circle / add.rectangle: Phaser 4 里后两者的可用性
+  // 我没验证过, 而 add.text 是项目里确定在用的 (actor.label / actionBadge),
+  // 顺带能把「家具·槽位名」直接标出来, 用户一眼知道哪个手柄是谁的。
+  //
+  // 只改交互槽几何, 不碰家具 position —— 那是建造模式 / PUT /layout 的活。
+  // ==========================================================================
+
+  setPoseTuneMode(enabled) {
+    this.poseTuneMode = Boolean(enabled);
+    if (this.poseTuneMode) {
+      // 两个编辑模式互斥: 建造模式会重置角色动作, 摆位要看到动作落点
+      if (this.buildMode) this.setBuildMode(false);
+      // 先点床弹出过菜单再切摆位的话, 菜单会留在家具上挡住手柄, 直接收掉。
+      this.closeFurnitureActions();
+      this.refreshPoseHandles();
+    } else {
+      this.destroyPoseHandles();
+    }
+    this.publishPoseState();
+  }
+
+  /** 把当前房间所有交互槽摊平成可拖的列表 (含家具 id / 交互名 / 槽 id)。 */
+  poseSlotEntries() {
+    const rows = [];
+    for (const [furnitureId, entry] of this.furniture) {
+      const slots = entry.state.interactionSlots;
+      if (!slots) continue;
+      for (const [interaction, bucket] of Object.entries(slots)) {
+        if (!Array.isArray(bucket)) continue;
+        for (const slot of bucket) {
+          if (!slot || !slot.anchor) continue;
+          rows.push({
+            furnitureId,
+            interaction,
+            slotId: slot.id,
+            // 摆位面板要显示「家具名·槽位名」, 家具显示名只有场景知道 (FURNITURE_NAMES 表),
+            // 所以在这里算好一起报出去, 面板不用再自己猜。
+            label: `${this.furnitureLabel(entry.state)}·${slot.id}`,
+            anchor: { x: Number(slot.anchor.x) || 0, y: Number(slot.anchor.y) || 0 },
+            scale: Number(slot.scale) || Number(entry.state.actionScale) || 1,
+            // 槽位里到底有没有写 scale —— 「显示用的 scale」是回退过 actionScale 的,
+            // 保存时如果把回退值写回去, 就等于给原本没配 scale 的槽位硬塞了一个值。
+            // 所以面板保存时靠这个标志决定要不要带 scale 字段。
+            scaleSet: Number.isFinite(Number(slot.scale)),
+            depthOffset: optionalNumber(slot.depthOffset),
+          });
+        }
+      }
+    }
+    return rows;
+  }
+
+  poseHandleKey(furnitureId, interaction, slotId) {
+    return `${furnitureId}::${interaction}::${slotId}`;
+  }
+
+  /**
+   * 摆位面板点列表时选中某个槽位 (2026-10-30)。
+   * 场景里的手柄是唯一能选中槽位的地方, 但面板上也得能选 —— 否则用户只能
+   * 在画面里去找那个小标签。选中后 publishPoseState 把 selected 报给面板。
+   */
+  selectPoseSlot(detail = {}) {
+    const { furnitureId, interaction, slotId } = detail;
+    if (!furnitureId || !interaction || !slotId) return false;
+    const key = this.poseHandleKey(furnitureId, interaction, slotId);
+    if (!this.poseHandles.has(key)) return false;
+    this.selectedPoseKey = key;
+    this.publishPoseState();
+    return true;
+  }
+
+  refreshPoseHandles() {
+    const rows = this.poseSlotEntries();
+    this.destroyPoseHandles();
+    if (!this.poseTuneMode) return;
+    for (const row of rows) {
+      const entry = this.furniture.get(row.furnitureId);
+      if (!entry) continue;
+      const handle = this.add.text(
+        entry.state.position.x + row.anchor.x,
+        entry.state.position.y + row.anchor.y,
+        `${this.furnitureLabel(entry.state)}·${row.slotId}`,
+        {
+          fontSize: "13px",
+          color: "#ffffff",
+          backgroundColor: "#2a1f3dcc",
+          padding: { x: 5, y: 3 },
+        },
+      ).setOrigin(0.5, 0.5).setDepth(12000);
+      handle.setInteractive({ useHandCursor: true, draggable: true });
+      const key = this.poseHandleKey(row.furnitureId, row.interaction, row.slotId);
+      handle.on("pointerdown", () => {
+        this.selectedPoseKey = key;
+        this.publishPoseState();
+      });
+      handle.on("drag", (_pointer, dragX, dragY) => {
+        this.dragPoseHandle(key, handle, dragX, dragY);
+      });
+      this.poseHandles.set(key, handle);
+    }
+    this.publishPoseState();
+  }
+
+  destroyPoseHandles() {
+    for (const handle of this.poseHandles.values()) {
+      handle.destroy();
+    }
+    this.poseHandles.clear();
+  }
+
+  dragPoseHandle(key, handle, dragX, dragY) {
+    const [furnitureId, interaction, slotId] = key.split("::");
+    const entry = this.furniture.get(furnitureId);
+    if (!entry) return;
+    this.applyPoseSlotPatch({
+      furnitureId,
+      interaction,
+      slotId,
+      anchor: {
+        x: Math.round(dragX - entry.state.position.x),
+        y: Math.round(dragY - entry.state.position.y),
+      },
+    });
+  }
+
+  /**
+   * 应用一次槽位改动。位置 / 大小 / 深度三样都在这里落, 保证:
+   *   1. entry.state.interactionSlots (数据源)
+   *   2. 手柄自身位置
+   *   3. 正在用这个槽的角色的贴图与层深 (否则用户看不到任何变化)
+   * 三者永远同步。depthOffset 传 null = 删除覆盖, 回退 ACTION_POSES 的默认值。
+   */
+  applyPoseSlotPatch(patch) {
+    const entry = this.furniture.get(patch?.furnitureId);
+    const bucket = entry?.state?.interactionSlots?.[patch.interaction];
+    const slot = Array.isArray(bucket) ? bucket.find((item) => item.id === patch.slotId) : null;
+    if (!entry || !slot) return;
+
+    if (patch.anchor) {
+      slot.anchor = {
+        x: Math.round(Number(patch.anchor.x) || 0),
+        y: Math.round(Number(patch.anchor.y) || 0),
+      };
+    }
+    if (Number.isFinite(Number(patch.scale))) slot.scale = Number(patch.scale);
+    if (patch.depthOffset === null) delete slot.depthOffset;
+    else if (Number.isFinite(Number(patch.depthOffset))) {
+      slot.depthOffset = Number(patch.depthOffset);
+    }
+
+    const handle = this.poseHandles.get(
+      this.poseHandleKey(patch.furnitureId, patch.interaction, patch.slotId),
+    );
+    if (handle) {
+      handle.setPosition(entry.state.position.x + slot.anchor.x, entry.state.position.y + slot.anchor.y);
+    }
+    for (const actor of this.actors.values()) {
+      if (actor.activeFurnitureAction?.furnitureId === patch.furnitureId) {
+        this.syncActorActionSlot(actor, entry);
+      }
+    }
+    this.refreshFurnitureActionVisual(patch.furnitureId);
+    this.publishPoseState();
+  }
+
+  /**
+   * 把槽位最新几何同步进角色的 activeFurnitureAction 快照。
+   * 不做这一步的话, placeActorAtFurnitureAction 读的还是旧快照, 拖了没反应。
+   */
+  syncActorActionSlot(actor, entry) {
+    const active = actor.activeFurnitureAction;
+    if (!active || !entry) return;
+    const bucket = entry.state.interactionSlots?.[active.interaction];
+    const slot = Array.isArray(bucket) ? bucket.find((item) => item.id === active.slotId) : null;
+    if (slot?.anchor) active.anchor = { ...slot.anchor };
+    active.scale = Number(slot?.scale) || Number(entry.state.actionScale) || 1;
+    active.depthOffset = optionalNumber(slot?.depthOffset);
+    actor.actionDepth = this.actionDepthFor(entry, active.interaction, active.depthOffset);
+  }
+
+  /** 摆位工具要提交的载荷: 只带改过的字段, 没设过的 scale / depthOffset 不提交,
+   *  后端收到就不动那两个键, 保留 ACTION_POSES 的默认行为。 */
+  poseSlotPayload() {
+    const payload = {};
+    for (const [furnitureId, entry] of this.furniture) {
+      const slots = entry.state.interactionSlots;
+      if (!slots || !Object.keys(slots).length) continue;
+      const perFurniture = {};
+      for (const [interaction, bucket] of Object.entries(slots)) {
+        if (!Array.isArray(bucket)) continue;
+        perFurniture[interaction] = bucket.filter((slot) => slot?.anchor).map((slot) => {
+          const row = { id: slot.id, anchor: { ...slot.anchor } };
+          if (Number.isFinite(Number(slot.scale))) row.scale = Number(slot.scale);
+          const depthOffset = optionalNumber(slot.depthOffset);
+          if (depthOffset !== null) row.depthOffset = depthOffset;
+          return row;
+        });
+      }
+      if (Object.keys(perFurniture).length) payload[furnitureId] = perFurniture;
+    }
+    return payload;
+  }
+
+  publishPoseState() {
+    window.dispatchEvent(new CustomEvent("room:pose-state", {
+      detail: {
+        enabled: Boolean(this.poseTuneMode),
+        roomId: this.currentRoomId,
+        rows: this.poseSlotEntries(),
+        selected: this.selectedPoseKey ?? null,
+      },
+    }));
+  }
+
+  setBuildMode(enabled) {
+    this.buildMode = Boolean(enabled);
+    this.targetMarker?.setVisible(false);
+
+    if (this.buildMode) {
+      for (const actor of this.actors.values()) {
+        actor.pendingInteraction = null;
+        this.releaseActorSlot(actor);
+        this.restoreActorFootAnchor(actor);
+        this.stopActorForBuilding(actor);
+      }
+      this.publishState();
+    }
+
+    for (const { state, sprite } of this.furniture.values()) {
+      if (sprite.input) {
+        sprite.input.cursor = this.buildMode
+          ? "grab"
+          : (state.pointerPassthrough ? "default" : "pointer");
+      }
+    }
+
+    this.closeFurnitureActions();
+    this.publishNotice(this.buildMode
+      ? "建造模式已开启：拖动家具来重新布置房间"
+      : "布局已经保存，可以继续和房间互动了");
+  }
+
+  stopActorForBuilding(actor) {
+    if (actor.path.length === 0) return;
+    const tile = this.map.worldToTileXY(actor.sprite.x, actor.sprite.y, true);
+    const center = this.tileCenter(tile);
+    actor.path = [];
+    actor.sprite.setVelocity(0, 0).setPosition(center.x, center.y);
+    actor.state.position = { x: tile.x, y: tile.y };
+    actor.state.action = "idle";
+    actor.state.active_furniture_id = null;
+    actor.state.interaction = null;
+    actor.state.slot_id = null;
+    this.setActorTexture(actor, this.characterTextureKey(
+      actor.state.id,
+      actor.state.direction,
+      "idle",
+    ), false);
+    this.clearActionFeedback(actor);
+    this.syncActorDecorations(actor);
+    this.publishState();
+  }
+
+  /**
+   * 公开入口: 让某个角色停下 (取消走动 / 取消动作 / 释放家具槽位 / 回到 idle)。
+   *
+   * 纯前端化 (2026-12-06): 代替以前后端的 POST /characters/{actor}/stop。
+   * 建造模式那套清理逻辑 (stopActorForBuilding) 只管「走动中」的角色,
+   * 坐在家具上的角色得另外处理 —— 所以这里两种都收。
+   */
+  stopActor(characterId) {
+    const actor = this.actors.get(characterId);
+    if (!actor) return false;
+    actor.pendingInteraction = null;
+    this.releaseActorSlot(actor);
+    delete actor.actionDepth;
+    actor.path = [];
+    actor.sprite.setVelocity(0, 0);
+    if (actor.state.action === "idle" || actor.state.action === "walking") {
+      // 站着或走着: 位置归到当前所在的格 (可能停在两格中间)。
+      const tile = this.map.worldToTileXY(actor.sprite.x, actor.sprite.y, true);
+      const center = this.tileCenter(tile);
+      actor.sprite.setPosition(center.x, center.y);
+      actor.state.position = { x: tile.x, y: tile.y };
+      actor.state.action = "idle";
+    } else {
+      // 坐着 / 躺着: 脚要归到格子上, 否则小人停在半空。
+      this.restoreActorFootAnchor(actor);
+    }
+    actor.walkFrame = 0;
+    actor.walkFrameElapsed = 0;
+    actor.state.active_furniture_id = null;
+    actor.state.interaction = null;
+    actor.state.slot_id = null;
+    this.setActorTexture(actor, this.characterTextureKey(
+      actor.state.id,
+      actor.state.direction,
+      "idle",
+    ), false);
+    actor.sprite.setVisible(true);
+    actor.label.setVisible(false);
+    this.clearActionFeedback(actor);
+    this.syncActorDecorations(actor);
+    this.publishState();
+    return true;
+  }
+
+  startFurnitureDrag(gameObject) {
+    if (!this.buildMode) return;
+    const entry = this.furniture.get(gameObject.getData("furnitureId"));
+    if (!entry) return;
+    this.draggedFurniture = entry;
+    entry.dragStart = {
+      position: { ...entry.state.position },
+      footprint: { ...entry.state.footprint },
+    };
+    this.furnitureSprites(entry).forEach((sprite, index) => {
+      sprite.setDepth(9000 + index).setTint(0xfff0d2);
+    });
+    this.showFootprintPreview(entry.state.footprint, true);
+  }
+
+  dragFurniture(gameObject, dragX, dragY) {
+    if (!this.buildMode || this.draggedFurniture?.sprite !== gameObject) return;
+    const entry = this.draggedFurniture;
+    const interactiveLayer = entry.state.layers.find(
+      (layer) => layer.id === entry.state.interactiveLayer,
+    ) ?? entry.state.layers[0];
+    const transform = this.furnitureLayerTransform(interactiveLayer);
+    entry.dragPosition = { x: dragX - transform.x, y: dragY - transform.y };
+    this.positionFurnitureLayers(entry, entry.dragPosition);
+    const footprint = this.dragFootprint(entry, entry.dragPosition.x, entry.dragPosition.y);
+    this.showFootprintPreview(
+      footprint,
+      this.canPlaceFurniture(this.draggedFurniture, footprint),
+    );
+  }
+
+  finishFurnitureDrag(gameObject) {
+    if (!this.buildMode || this.draggedFurniture?.sprite !== gameObject) return;
+    const entry = this.draggedFurniture;
+    const position = entry.dragPosition ?? { x: gameObject.x, y: gameObject.y };
+    const footprint = this.dragFootprint(entry, position.x, position.y);
+    this.furnitureSprites(entry).forEach((sprite) => sprite.clearTint());
+
+    if (this.canPlaceFurniture(entry, footprint)) {
+      entry.state.position = { x: Math.round(position.x), y: Math.round(position.y) };
+      entry.state.footprint = { ...footprint };
+      this.syncFurnitureSprite(entry);
+      this.rebuildFurnitureTiles();
+      const saved = this.saveFurnitureLayout();
+      this.publishState();
+      this.publishNotice(saved
+        ? `${this.furnitureLabel(entry.state)}已摆好并保存`
+        : `${this.furnitureLabel(entry.state)}已摆好，但浏览器没有允许本地保存`);
+    } else {
+      entry.state.position = { ...entry.dragStart.position };
+      entry.state.footprint = { ...entry.dragStart.footprint };
+      this.syncFurnitureSprite(entry);
+      this.publishNotice("这里放不下：请避开墙壁、角色和其他家具");
+    }
+
+    delete entry.dragStart;
+    delete entry.dragPosition;
+    this.draggedFurniture = null;
+    this.footprintPreview?.clear().setVisible(false);
+  }
+
+  dragFootprint(entry, x, y) {
+    const deltaX = x - entry.dragStart.position.x;
+    const deltaY = y - entry.dragStart.position.y;
+    return {
+      ...entry.dragStart.footprint,
+      x: entry.dragStart.footprint.x + Math.round(deltaX / TILE_SIZE),
+      y: entry.dragStart.footprint.y + Math.round(deltaY / TILE_SIZE),
+    };
+  }
+
+  canPlaceFurniture(entry, footprint) {
+    return this.isFurniturePlacementValid(entry, footprint, this.currentActorTiles());
+  }
+
+  isFurniturePlacementValid(entry, footprint, actorTiles = []) {
+    if (!footprint
+      || ![footprint.x, footprint.y, footprint.width, footprint.height].every(Number.isInteger)
+      || footprint.width < 1
+      || footprint.height < 1) {
+      return false;
+    }
+
+    if (entry.state.layer === "wall") {
+      return footprint.x >= 0
+        && footprint.y >= 0
+        && footprint.x + footprint.width <= this.map.width
+        && footprint.y + footprint.height <= this.map.height;
+    }
+
+    const actors = new Set(actorTiles.map(({ x, y }) => this.tileKey(x, y)));
+    // 2026-10-30 (用户要求「这些家具都不能完全靠边摆放」): footprint 允许压到房间
+    // **四周的墙带**上, 但整体不能出界, 且至少要有一格落在地板上。
+    //
+    // 为什么必须放开: room-map 的四周是 2~3 格厚的墙带 (home 是左 2 列 / 右 2 列 /
+    // 底 2 行 + 顶部一整条), 而地面美术 (floor 1600x981 铺在 y=619) 是铺到房间边缘的。
+    // 旧规则要求 footprint 每一格都是地板, 于是家具永远离房间边缘差 16~32px ——
+    // 拖到底就是「差一点点靠不上去」。
+    //
+    // 压墙不是无限的: 出界 (房间外面) 仍然禁止; 整块 footprint 都落在墙带上也不允许
+    // (那不是「摆进房间」, 是浮在墙里)。
+    if (footprint.x < 0
+      || footprint.y < 0
+      || footprint.x + footprint.width > this.map.width
+      || footprint.y + footprint.height > this.map.height) {
+      return false;
+    }
+    let floorTiles = 0;
+    // 只有「实心」格才算被家具占住 —— 角色站在贴图的透明区里是可以的
+    // (见 furnitureSolidOffsets 的注释: 以前整块矩形都算占位, 角色会被埋进去卡死)。
+    const solidKeys = new Set(this.furnitureSolidOffsets(entry.state)
+      .map((offset) => this.tileKey(footprint.x + offset.x, footprint.y + offset.y)));
+    for (let y = footprint.y; y < footprint.y + footprint.height; y += 1) {
+      for (let x = footprint.x; x < footprint.x + footprint.width; x += 1) {
+        if (this.isFloorTile(x, y)) floorTiles += 1;
+        if (entry.state.blocking !== false
+          && solidKeys.has(this.tileKey(x, y))
+          && actors.has(this.tileKey(x, y))) return false;
+      }
+    }
+    if (floorTiles === 0) return false;
+
+    // 2026-10-22: 家具与家具之间**允许** footprint 重叠, 只保留「不能穿墙 / 不能压角色」。
+    // 原来这里还有一段遍历 this.furniture 做 footprintsOverlap 的排斥, 用户在建造模式
+    // 想把橱柜和吧台紧挨着摆, 结果永远被标红弹回去。三个原因让它显得很荒谬:
+    //   1. footprint 是 16px 格的**矩形**碰撞盒, 不看家具实际轮廓。斜 45° 视角画的
+    //      吧台轮廓是不规则梯形, 矩形外接框必然比家具本身大, 于是视觉上还没碰到也判重叠;
+    //   2. 这条规则跟后端 update_layout 已经不一致了 (后端 2026-10-22 同样放开了重叠),
+    //      两边判定不同, 用户看到的就是「能拖回来却被拒」;
+    //   3. 家具挨着、前后摆开本来就是正常摆法, 硬约束只有墙。
+    // 墙和角色仍然拦: 墙是走不过去的, 角色不能被埋进家具里。
+    return true;
+  }
+
+  footprintsOverlap(first, second) {
+    return first.x < second.x + second.width
+      && first.x + first.width > second.x
+      && first.y < second.y + second.height
+      && first.y + first.height > second.y;
+  }
+
+  isLayoutValid(layouts, actorTiles = []) {
+    const occupied = new Map();
+    const actors = new Set(actorTiles.map(({ x, y }) => this.tileKey(x, y)));
+    for (const [id, entry] of this.furniture) {
+      const layout = layouts.get(id);
+      const footprint = layout?.footprint;
+      if (!layout || !Number.isFinite(layout.position?.x) || !Number.isFinite(layout.position?.y)
+        || !footprint || ![footprint.x, footprint.y, footprint.width, footprint.height].every(Number.isInteger)
+        || footprint.width < 1 || footprint.height < 1) {
+        return false;
+      }
+      if (entry.state.layer === "wall") {
+        if (footprint.x < 0 || footprint.y < 0
+          || footprint.x + footprint.width > this.map.width
+          || footprint.y + footprint.height > this.map.height) {
+          return false;
+        }
+        continue;
+      }
+      // 与 isFurniturePlacementValid 同一套规则 (2026-10-30 放开四周墙带):
+      // 不能出界, 但允许压墙; 整块浮在墙上不行。
+      if (footprint.x < 0 || footprint.y < 0
+        || footprint.x + footprint.width > this.map.width
+        || footprint.y + footprint.height > this.map.height) {
+        return false;
+      }
+      let floorTiles = 0;
+      // 与 isFurniturePlacementValid 一致: 只有实心格才算被家具占住。
+      const solidKeys = new Set(this.furnitureSolidOffsets(entry.state)
+        .map((offset) => this.tileKey(footprint.x + offset.x, footprint.y + offset.y)));
+      for (let y = footprint.y; y < footprint.y + footprint.height; y += 1) {
+        for (let x = footprint.x; x < footprint.x + footprint.width; x += 1) {
+          if (this.isFloorTile(x, y)) floorTiles += 1;
+          if (entry.state.blocking === false) continue;
+          if (solidKeys.has(this.tileKey(x, y)) && actors.has(this.tileKey(x, y))) return false;
+          // 同上: 家具互相重叠不再判失败, 与 isFurniturePlacementValid 和后端保持一致。
+        }
+      }
+      if (floorTiles === 0) return false;
+    }
+
+    return true;
+  }
+
+  showFootprintPreview(footprint, valid) {
+    if (!this.footprintPreview) this.footprintPreview = this.add.graphics().setDepth(10000);
+    const graphics = this.footprintPreview.setVisible(true).clear();
+    const color = valid ? 0x86b69a : 0xd98282;
+    const x = footprint.x * TILE_SIZE;
+    const y = footprint.y * TILE_SIZE;
+    const width = footprint.width * TILE_SIZE;
+    const height = footprint.height * TILE_SIZE;
+    graphics.fillStyle(color, 0.22).fillRect(x, y, width, height);
+    graphics.lineStyle(1, color, 0.78).strokeRect(x, y, width, height);
+    for (let column = 1; column < footprint.width; column += 1) {
+      graphics.lineBetween(x + column * TILE_SIZE, y, x + column * TILE_SIZE, y + height);
+    }
+    for (let row = 1; row < footprint.height; row += 1) {
+      graphics.lineBetween(x, y + row * TILE_SIZE, x + width, y + row * TILE_SIZE);
+    }
+  }
+
+  isFloorTile(x, y) {
+    if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
+    const wall = this.wallLayer.getTileAt(x, y);
+    return !wall || wall.index < 0;
+  }
+
+  currentActorTiles() {
+    return Array.from(this.actors.values(), (actor) => {
+      return { ...actor.state.position };
+    });
+  }
+
+  syncFurnitureSprite(entry) {
+    const sortY = this.furnitureSortY(entry);
+    this.positionFurnitureLayers(entry, entry.state.position);
+    for (const [index, layer] of entry.state.layers.entries()) {
+      const sprite = entry.layerSprites.get(layer.id);
+      if (!sprite) continue;
+      if (entry.state.layer === "wall" || layer.role === "wall") {
+        sprite.setDepth(1 + index * 0.01);
+      } else if (entry.state.layer === "floor" || layer.role === "floor") {
+        sprite.setDepth(2 + index * 0.01);
+      } else if (layer.role === "front") {
+        sprite.setDepth(sortY + 2 + index * 0.01);
+      } else {
+        sprite.setDepth(sortY - 2 + index * 0.01);
+      }
+    }
+  }
+
+  furnitureSortY(entry) {
+    return (entry.state.footprint.y + entry.state.footprint.height) * TILE_SIZE;
+  }
+
+  /**
+   * 角色做动作时的渲染深度 (2026-10-11)。
+   *
+   * 优先级: 槽位自带 depthOffset > ACTION_POSES 写死的 depthBoost > 0。
+   * 床有两层 (back = sortY-2, blanket-front = sortY+2), 而旧写法让 sleep 的
+   * 角色正好落在 sortY, 被夹在两层中间, 位置不对时就表现成「人消失」。
+   * 摆位工具正是靠这个值把角色抬到被子之上 / 压到被子之下。
+   */
+  actionDepthFor(entry, interaction, depthOffset) {
+    const offset = optionalNumber(depthOffset);
+    const base = offset === null
+      ? (ACTION_POSES[interaction]?.depthBoost || 0)
+      : offset;
+    return this.furnitureSortY(entry) + base;
+  }
+
+  rebuildFurnitureTiles() {
+    this.furnitureTiles.clear();
+    for (const { state } of this.furniture.values()) {
+      if (state.blocking === false) continue;
+      const footprint = state.footprint;
+      for (const offset of this.furnitureSolidOffsets(state)) {
+        this.furnitureTiles.add(this.tileKey(footprint.x + offset.x, footprint.y + offset.y));
+      }
+    }
+  }
+
+  /**
+   * 家具「实心格」在 **footprint 局部坐标**里的偏移集合。
+   *
+   * 2026-10-30 (用户提出「人物踩在家具上也没问题, 除非是实心家具,
+   * 只给素材视觉范围算占地」): 以前所有家具的占地都是**贴图外接矩形**,
+   * 于是贴图里透明的地方也算占位, 出了两个问题:
+   *   1. 看着是空地却点不了, 人走不过去 (宠物区左上那一大片空白);
+   *   2. 角色一旦站进透明区, 那一格被算成「被家具占住」-> 四邻也全在矩形里
+   *      -> BFS 一步都走不出去 -> **小人彻底卡死**
+   *      (2026-10-30 实测 owner 卡在咖啡台里, move 直接 target_unreachable)。
+   *
+   * 现在每件家具带一张 `solid` 遮罩 (tools/build_solid_grids.py 按贴图不透明度
+   * 逐格算的, footprint 局部坐标系的 0/1 网格), 只有「实心」格才挡路。
+   * 没有 solid 的老数据一律按「整块占地都挡」处理 (行为不变)。
+   */
+  furnitureSolidOffsets(state) {
+    const offsets = [];
+    const solid = state?.solid;
+    if (typeof solid === "string" && solid.length) {
+      const rows = solid.split("/");
+      for (let i = 0; i < rows.length; i += 1) {
+        for (let j = 0; j < rows[i].length; j += 1) {
+          if (rows[i][j] === "1") offsets.push({ x: j, y: i });
+        }
+      }
+      return offsets;
+    }
+    const footprint = state?.footprint ?? {};
+    for (let y = 0; y < (footprint.height ?? 0); y += 1) {
+      for (let x = 0; x < (footprint.width ?? 0); x += 1) offsets.push({ x, y });
+    }
+    return offsets;
+  }
+
+  /**
+   * 落点在这件家具的「实心」部分吗?
+   *
+   * 2026-10-30 (用户报「宠物屋左上角那一大片空白地板还是无法行走」):
+   * 家具 sprite 的命中区是**整个矩形**, 贴图里透明的像素照样点得到 sprite。
+   * 所以点击处理里必须自己再判一次「落点是不是实心的」, 否则点空白会弹出
+   * 家具动作菜单、小人走不过去 (点空白 = 点家具)。
+   *
+   * 判据用 solid 遮罩 (footprint 局部坐标系的 0/1 网格) —— 和 rebuildFurnitureTiles
+   * 用的是同一份数据, 所以「点得到家具」与「走得过去」永远一致。
+   * 没有 solid 的老数据一律整块都算实心 (行为不变)。
+   */
+  furniturePointIsSolid(state, worldPoint) {
+    const solid = state?.solid;
+    if (typeof solid !== "string" || !solid.length) return true;
+    if (!worldPoint) return true;
+    const footprint = state?.footprint ?? {};
+    const tile = this.map.worldToTileXY(worldPoint.x, worldPoint.y, true);
+    if (!tile) return true;
+    const column = tile.x - (footprint.x ?? 0);
+    const row = tile.y - (footprint.y ?? 0);
+    if (column < 0 || row < 0
+      || column >= (footprint.width ?? 0) || row >= (footprint.height ?? 0)) {
+      return true;    // 落在 footprint 之外 -> 不属于这件家具
+    }
+    const rows = solid.split("/");
+    const cell = rows[row]?.[column];
+    if (cell === undefined) return true;
+    return cell === "1";
+  }
+
+  loadSavedLayout() {
+    if (!this.currentRoomId) return null;
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.layoutStorageKey()));
+      if (saved?.sceneId !== this.currentRoomId) return null;
+      if (saved.positions) return saved.positions;
+      if (!saved.items) return null;
+      return Object.fromEntries(Object.entries(saved.items).flatMap(([id, item]) => {
+        const position = item?.position ?? item;
+        return this.isVisualPosition(position) ? [[id, position]] : [];
+      }));
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  applySavedLayout() {
+    const saved = this.loadSavedLayout();
+    if (!saved) return;
+    const layouts = new Map(Array.from(this.furniture.entries(), ([id, entry]) => (
+      [id, this.layoutFromDefinition(
+        entry.defaultPosition,
+        entry.defaultFootprint,
+        this.isVisualPosition(saved[id]) ? saved[id] : entry.defaultPosition,
+      )]
+    )));
+
+    for (const [id, layout] of layouts) {
+      const entry = this.furniture.get(id);
+      entry.state.position = { ...layout.position };
+      entry.state.footprint = { ...layout.footprint };
+      this.syncFurnitureSprite(entry);
+    }
+  }
+
+  /**
+   * 重建「建造模式新增」的家具实例 (纯前端化, 2026-11)。
+   *
+   * 种子 initial-state.json 里放的是**家具定义**, 实例(实例 id + 落点)是用户
+   * 在这间房里加出来的 —— 所以实例必须存在浏览器本地, 否则刷新就没了。
+   * 以前实例落在后端 SQLite, 于是加一件家具要先停服 → 写库 → 起服。
+   */
+  applyLocalInstances(roomId = this.currentRoomId) {
+    const instances = this.loadLocalEdit(roomId)?.instances ?? {};
+    let created = 0;
+    for (const [id, record] of Object.entries(instances)) {
+      if (!record?.definition || this.furniture.has(id)) continue;
+      const definition = record.definition;
+      const position = record.position ?? definition.position;
+      const footprint = record.footprint ?? definition.footprint;
+      if (!this.isVisualPosition(position)) continue;
+      let state = null;
+      try {
+        state = this.furnitureStateFrom(definition, {
+          id,
+          runtime_id: id,
+          position,
+          footprint,
+          default_position: position,
+          default_footprint: footprint,
+        });
+      } catch (_error) {
+        continue;
+      }
+      // 贴图必须真的在 (换素材后老实例的贴图可能没了) —— 建不出来就跳过, 别留空壳。
+      if (!state.layers.some((layer) => this.textures.exists(
+        this.furnitureLayerTextureKey(state, layer),
+      ))) continue;
+      this.createFurniture(state);
+      created += 1;
+    }
+    return created;
+  }
+
+  /** 套用本地保存的摆位槽位 (anchor / scale / depthOffset)。 */
+  applyLocalSlots(roomId = this.currentRoomId) {
+    const slots = this.loadLocalEdit(roomId)?.slots ?? {};
+    let applied = 0;
+    for (const [id, record] of Object.entries(slots)) {
+      const entry = this.furniture.get(id);
+      if (!entry || !record) continue;
+      if (record.interactionSlots) {
+        entry.state.interactionSlots = JSON.parse(JSON.stringify(record.interactionSlots));
+        applied += 1;
+      }
+      if (record.actionAnchors) {
+        entry.state.actionAnchors = JSON.parse(JSON.stringify(record.actionAnchors));
+      }
+      if (Number.isFinite(Number(record.actionScale))) {
+        entry.state.actionScale = Number(record.actionScale);
+      }
+    }
+    return applied;
+  }
+
+  /**
+   * 摆位面板「保存」的唯一入口 (纯前端化, 2026-11): 只写本地, 不问后端。
+   *
+   * record 形如 { interactionSlots: { "<interaction>": [{id, anchor, scale, depthOffset}] } }。
+   */
+  saveFurnitureSlots(furnitureId, record) {
+    if (!furnitureId || !record) return false;
+    const slots = { [furnitureId]: JSON.parse(JSON.stringify(record)) };
+    const ok = this.saveLocalEdit({ slots });
+    // 立刻套用, 免得面板关了画面还没跟上。
+    if (ok) this.applyLocalSlots();
+    return ok;
+  }
+
+  /**
+   * 某件家具当前的**完整**槽位快照 (纯前端化, 2026-11)。
+   *
+   * 摆位面板的「保存」必须存这一份, 不能从面板行重新拼 ——
+   * 面板行是显示用的视图, 重建会丢字段 (scale / scaleSet),
+   * 存回去等于把槽位改残 (实测: 主人坐姿贴图直接坏掉)。
+   */
+  furnitureSlotsSnapshot(furnitureId) {
+    const entry = this.furniture.get(furnitureId);
+    const slots = entry?.state?.interactionSlots;
+    if (!slots || typeof slots !== "object") return null;
+    return JSON.parse(JSON.stringify(slots));
+  }
+
+  /** 本地新增实例的 id 分配 (纯前端化, 2026-11): 同一房间内不重名即可。 */
+  allocateLocalFurnitureId(definition, roomId = this.currentRoomId) {
+    const base = String(definition?.id ?? "furniture").trim() || "furniture";
+    const used = new Set(this.furniture.keys());
+    for (const id of Object.keys(this.loadLocalEdit(roomId)?.instances ?? {})) used.add(id);
+    let n = 1;
+    let candidate = `${base}-local-${n}`;
+    while (used.has(candidate)) {
+      n += 1;
+      candidate = `${base}-local-${n}`;
+    }
+    return candidate;
+  }
+
+  /**
+   * 本地已经接管编辑的家具 id 集合 (纯前端化, 2026-11)。
+   *
+   * 判定 = localStorage 里存过它的位置 / 槽位 / 实例。
+   * 这类家具的 position / footprint / solid / interactionSlots 一律以本地为准:
+   * 后端那份是旧快照, 覆盖回来等于「用户刚拖完, 画面自己跳回去」。
+   */
+  localEditedFurnitureIds(roomId = this.currentRoomId) {
+    const ids = new Set();
+    for (const id of Object.keys(this.loadSavedLayout() ?? {})) ids.add(id);
+    const edit = this.loadLocalEdit(roomId) ?? {};
+    for (const id of Object.keys(edit.slots ?? {})) ids.add(id);
+    for (const id of Object.keys(edit.instances ?? {})) ids.add(id);
+    return ids;
+  }
+
+  saveFurnitureLayout() {
+    if (!this.currentRoomId) return false;
+    const positions = Object.fromEntries(Array.from(this.furniture.entries(), ([id, entry]) => (
+      [id, { ...entry.state.position }]
+    )));
+    try {
+      localStorage.setItem(this.layoutStorageKey(), JSON.stringify({ sceneId: this.currentRoomId, positions }));
+      this.publishLayoutSnapshot("saved", positions);
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  publishLayoutSnapshot(reason, positions = null) {
+    const sceneId = this.currentRoomId ?? "home";
+    const current = positions ?? Object.fromEntries(Array.from(this.furniture.entries(), ([id, entry]) => (
+      [id, { ...entry.state.position }]
+    )));
+    window.dispatchEvent(new CustomEvent("room:layout-snapshot", {
+      detail: { sceneId, reason, positions: current },
+    }));
+  }
+
+  runtimeFurnitureId(serviceFurniture) {
+    return serviceFurniture?.runtime_id
+      ?? (serviceFurniture?.id === "workstation" ? "computer" : serviceFurniture?.id);
+  }
+
+  visualActionForActivity(activity) {
+    if (activity === "moving") return "walking";
+    if (activity === "watch_tv") return "watching_tv";
+    if (String(activity).startsWith("sleep")) return "sleeping";
+    if (String(activity).startsWith("rest")) return "resting";
+    if (String(activity).startsWith("sit")) return "sitting";
+    if (String(activity).startsWith("work")) return "working";
+    if (String(activity).startsWith("read")) return "reading";
+    return "idle";
+  }
+
+  /**
+   * 页面首次加载时, 从 backend 的 runtime_current_scene 决定起始房间。
+   *
+   * 2026-09-29 产品规则: scene.id **就是用户当前视野**, 不做任何一致性回落。
+   * 上一版这里有个 resolveConsistentSceneId 兜底 (「scene 里没角色就回落到角色
+   * 所在房间」), 它建立在已废弃的 split-room 假设上, 现在必须去掉:
+   *   - scene=home / owner.current_room=bedroom 时, 那个兜底会把用户视野强行拉到
+   *     bedroom, 违反「用户看到 home, 糖糖就必须�� home」;
+   *   - owner 是用户化身, 它的 current_room 落后时该被**纠正**, 而不是让视野迁就它。
+   * 糖糖的显示由 loadRoomData / applyAuthorityState 里「owner 不参与 current_room
+   * 过滤」保证, 不需要在这里换房间。
+   *
+   * @returns {string|null} 房间 id; backend 尚未连接 / snapshot 不可用时返回 null
+   */
+  initialRoomFromAuthority() {
+    // 纯前端化 (2026-12-06): 后端没了, runtime_current_scene 也没了。
+    // 起始房间改成「本地仓库里 owner 所在的那间房」——
+    // 这样刷新页面后糖糖还在卧室, 而不是被硬拉回 home。
+    //
+    // 两个来源依次问:
+    //   1. latestAuthorityState  —— 已经在跑的权威快照 (切房后再刷新时用得上)
+    //   2. 本地仓库的 owner.room —— 浏览器本地记着的「上次在哪间房」
+    const candidates = [
+      this.latestAuthorityState?.scene?.id,
+      globalThis.__roomServiceClient?.startRoomId,
+    ];
+    for (const sceneId of candidates) {
+      if (!sceneId) continue;
+      const known = this.roomBundle?.rooms?.some((room) => room.roomId === sceneId);
+      if (known) return sceneId;
+    }
+    return null;
+  }
+
+  /**
+   * v3 Step 8: 取 backend authority 告诉我们的「角色真实所在房间」。
+   * 返回 null 表示 authority 还没给出该角色的 current_room（此时用 seed 兜底）。
+   *
+   * 2026-09-29 产品规则修正 —— **只对 companion 有意义**:
+   *   companion 是独立 NPC, current_room 是 MCP 权威位置, 用它决定显示/销毁。
+   *   owner 是用户化身, 它的房间恒等于 currentRoomId, 所以 loadRoomData 与
+   *   applyAuthorityState 都对 owner 跳过这个判断, 不会调用到 owner 的分支。
+   *   这里保留 owner 的读数只是为了让调试/日志能看到, 不参与决策。
+   */
+  authorityCharacterRoom(characterId) {
+    const cached = this.authorityCharacterRooms?.[characterId];
+    if (cached) return cached;
+    // fallback: 最近一次 authority snapshot 里直接找 (覆盖 scene 刚建好还没跑过 applyAuthorityState 的窗口)
+    const fromSnapshot = this.latestAuthorityState?.characters
+      ?.find((c) => c.id === characterId)?.current_room;
+    return fromSnapshot || null;
+  }
+
+  /**
+   * 从当前房间返回 home —— 与「点门进房」对称的 owner 状态迁移。
+   *
+   * 复用同一套能力, 不重复实现:
+   *   - ownerEnterDoor  -> backend RoomStore.owner_enter_door
+   *   - _roomSwitchInProgress 切房门闩 (authority 只缓存不应用)
+   *   - replayLatestAuthority 切完补应用
+   *
+   * 回程 door 由当前房间决定 (bedroom -> bedroom-home-door ...),
+   * 数据来自 Step 9 已 seed 进 scenes 的 doors_json。
+   *
+   * 失败时不切房、不动 owner 本地位置, 只 console.error。
+   */
+  async returnOwnerToHome() {
+    const roomService = globalThis.__roomServiceClient;
+    const fromRoom = this.currentRoomId;
+    if (fromRoom === "home") return false;
+    if (!roomService?.ownerEnterDoor) {
+      // 没有 service (未连接) 时退化: 只切房, 不改权威状态。
+      this.switchRoom("home");
+      return false;
+    }
+    // 从当前房间的 initial-state.doors 里找指向 home 的那一扇。
+    // 这里读 currentDoors 而不是硬编码 door_id, 房间增删门时无需改这里。
+    const backDoor = (this.currentDoors ?? []).find(
+      (door) => (door.to ?? door.targetRoom) === "home",
+    );
+    if (!backDoor?.id) {
+      console.error(`No return door from ${fromRoom} to home`);
+      return false;
+    }
+    if (this._returnDoorPending) return false;   // 防重复点击
+    this._returnDoorPending = true;
+    try {
+      await roomService.ownerEnterDoor(backDoor.id, this.currentRoomId);
+      this._userSwitchedRoom = true;
+      this._roomSwitchInProgress = true;
+      try {
+        this.switchRoom("home");
+      } finally {
+        this._roomSwitchInProgress = false;
+      }
+      this.replayLatestAuthority();
+      // 纯前端化 (2026-12-06): 同 enterDoorAsOwner —— 还原完落点要广播一次,
+      // 本地仓库才知道 owner 现在站在哪 (否则记住的还是旧房间的种子位置)。
+      this.publishState();
+      return true;
+    } catch (error) {
+      console.error(`Failed to return ${fromRoom} to home via ${backDoor.id}`, error);
+      return false;
+    } finally {
+      this._returnDoorPending = false;
+    }
+  }
+
+  /**
+   * 页面刚加载完、authority 首次到达时, 若 backend 的 runtime_current_scene
+   * 与前端当前显示的房间不同, 就切过去。
+   *
+   * 目的: owner 点门进房后 runtime_current_scene 会变成目标房间, 用户刷新页面时
+   * 不应该又被拉回 defaultRoom (那会导致点门被后端拒绝 owner_not_in_scene)。
+   *
+   * 只在「还没有任何用户主动切房」时执行 —— 用 _userSwitchedRoom 标记,
+   * 用户一旦自己点过门/点过返回, 就不再被 backend 拉着切。
+   *
+   * 2026-09-29: scene.id 就是用户视野, 直接跟随, 不做一致性回落
+   * (详见 initialRoomFromAuthority 的说明)。
+   */
+  syncRoomToAuthority(snapshot) {
+    if (this._userSwitchedRoom) return false;
+    if (this._roomSwitchInProgress) return false;
+    const target = snapshot?.scene?.id;
+    if (!target || target === this.currentRoomId) return false;
+    if (!this.roomBundle?.rooms?.some((room) => room.roomId === target)) return false;
+    this._roomSwitchInProgress = true;
+    try {
+      this.switchRoom(target);
+    } catch (error) {
+      console.error(`Failed to follow backend scene ${target}`, error);
+      return false;
+    } finally {
+      this._roomSwitchInProgress = false;
+    }
+    return true;
+  }
+
+  /**
+   * v3 Step 8: 用最近一次 authority snapshot 重新校正当前场景的角色显示。
+   * 幂等: 已在位的角色原地更新, 不在当前房间的销毁, 缺的补建。
+   */
+  replayLatestAuthority() {
+    if (!this.latestAuthorityState) return false;
+    this.applyAuthorityState(this.latestAuthorityState);
+    return true;
+  }
+
+  applyAuthorityState(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.characters)) return;
+    // v3 Step 8: 缓存最近一次 authority snapshot。
+    // 时序原因: RoomServiceClient.connect() 可能在 Phaser scene 建好 actor 之前就 applyState,
+    // 那时 this.actors 还是空的, 销毁/补建都作用不到; 之后 scene 用 seed 建完 actor 没人纠正。
+    // 缓存让后续 loadRoomData 建 actor 时也能读到真实 current_room。
+    this.latestAuthorityState = snapshot;
+    // 切房进行中 (owner 点门 -> owner_enter_door 成功 -> switchRoom 尚未完成):
+    // 此时 this.currentRoomId 还是旧房间, 若继续按 current_room 过滤就会把
+    // 「刚进新房间的 owner」当成在别处而销毁, 破坏随后的 loadRoomData。
+    // 所以这里只缓存 (上面已存), 切房完成后由 enterDoorAsOwner 调 replayLatestAuthority 补应用。
+    if (this._roomSwitchInProgress) return;
+    // 页面刷新后跟随 backend 当前房间。
+    // 只在「还没进入过任何切房流程」且房间确实不同时才切, 避免和用户主动切房打架。
+    // runtime_current_scene 只用于决定「该显示哪间房」, 不参与下面的角色归属判断。
+    this.syncRoomToAuthority(snapshot);
+    // v3 Step 8 (2026-09-27): 删掉「snapshot.scene.id !== currentRoomId 就整段 return」的 guard。
+    // 那个 guard 属于 Phase 1 单场景时代(backend 只有 home),在多房间下会误伤:
+    // 前端切到 bedroom、backend 仍是 home 时,整份 snapshot 被丢弃,
+    // 导致 companion 进了 bedroom 也无法在 bedroom 显示。
+    //
+    // 现在的判据是**角色自己的 current_room**,与 snapshot.scene.id 无关:
+    //   current_room === currentRoomId -> 该角色属于当前场景,应用状态
+    //   current_room !== currentRoomId -> 该角色在别处,当前场景不显示
+    //
+    // snapshot.scene.id 只表示 backend 当前服务的 scene(runtime_current_scene),
+    // 与「角色在哪」是两件事,两者绝不能混用。
+    this.authorityCharacterRooms = {};
+    for (const remoteCharacter of snapshot.characters) {
+      if (remoteCharacter?.id && remoteCharacter.current_room) {
+        this.authorityCharacterRooms[remoteCharacter.id] = remoteCharacter.current_room;
+      }
+    }
+    this.remoteMode = true;
+    // v3 Step 11 (2026-10-01): snapshot.furniture 属于 **backend 当前 scene**
+    // (runtime_current_scene), 不一定是用户视野房间 —— 上面的 v3 Step 8 已经
+    // 刻意删掉了 scene.id !== currentRoomId 的整段拦截。所以只有在两者一致时
+    // 才允许「按后端状态补建家具」, 否则会把别的房间的家具画进当前房间。
+    const snapshotRoom = snapshot.scene?.id ?? null;
+    const canMaterialise = snapshotRoom === this.currentRoomId;
+    // 纯前端化 (2026-11): 本地接管过编辑的家具, 后端那份旧快照不许覆盖回来。
+    const locallyOwnedIds = this.localEditedFurnitureIds();
+    for (const remoteFurniture of snapshot.furniture ?? []) {
+      let entry = this.furniture.get(this.runtimeFurnitureId(remoteFurniture));
+      if (!entry) {
+        // 运行时新增的家具不在任何 initial-state.json 里, 前端没有 seed。
+        // 以前这里直接 continue, 结果是「后端有、浏览器刷新后消失」的双状态。
+        // 现在按后端权威 payload 补建 —— 与 addFurniture 共用 furnitureStateFrom。
+        if (!canMaterialise) continue;
+        if (!Array.isArray(remoteFurniture.layers) || !remoteFurniture.layers.length) continue;
+        const state = this.furnitureStateFrom(remoteFurniture);
+        // 至少要有一层贴图真的在, 否则 createFurniture() 建不出东西。
+        // 以前是 every() 全有才建 —— 一层缺失就整件消失, 连带角色没法上床,
+        // 症状是「休息模式切换不了」(2026-10-12)。createFurniture 现在会自己跳缺失层。
+        if (!state.layers.some((layer) => this.textures.exists(
+          this.furnitureLayerTextureKey(state, layer),
+        ))) continue;
+        this.createFurniture(state);
+        entry = this.furniture.get(state.id);
+      }
+      if (!entry) continue;
+      // 纯前端化 (2026-11): 本地存过位置/槽位/实例的家具, 编辑权归本地 ——
+      // 后端那份是旧快照, 覆盖回来等于「用户刚拖完, 画面自己跳回去」。
+      const locallyOwned = locallyOwnedIds.has(this.runtimeFurnitureId(remoteFurniture));
+      const remotePosition = locallyOwned ? null : remoteFurniture.position;
+      const remoteFootprint = locallyOwned ? null : remoteFurniture.footprint;
+      if (remotePosition) entry.state.position = { ...remotePosition };
+      if (remoteFootprint) entry.state.footprint = { ...remoteFootprint };
+      // solid (2026-10-30): 实心遮罩必须跟着后端走。
+      //
+      // 之前只同步了 position / footprint, 漏了 solid, 于是:
+      //   - 运行时新增的家具 (不在 initial-state.json 里) 走 createFurniture 分支,
+      //     furnitureStateFrom 会把 payload 里的 solid 整份复制过来 -> 有遮罩;
+      //   - 种子家具 (sofa / coffee-table) 是从 initial-state.json 建的, entry 已存在,
+      //     走的是上面这个「补字段」分支 -> solid 永远补不上 -> 前端退回「整块矩形都挡」,
+      //     而后端按遮罩只挡实心格 -> **两边判定不一致** (看着是空地, 点不了也走不过去)。
+      // 后端 payload 才是权威: 有就覆盖, 没有就删掉 (让它退回整块, 和后端一致)。
+      if (!locallyOwned) {
+        if (typeof remoteFurniture.solid === "string" && remoteFurniture.solid.length) {
+          entry.state.solid = remoteFurniture.solid;
+        } else {
+          delete entry.state.solid;
+        }
+      }
+      // blocking 同理: 是否挡路也是权威字段, 不跟着后端走就会出现
+      // 「后端不挡 / 前端挡」的反向不一致。
+      if (!locallyOwned) {
+        if (typeof remoteFurniture.blocking === "boolean") {
+          entry.state.blocking = remoteFurniture.blocking;
+        }
+      }
+      // interactionSlots / actionAnchors / actionScale (2026-10-30): 摆位槽位也是权威字段。
+      //
+      // 不跟着后端走会出双向不一致:
+      //   前端显示/使用的是种子 initial-state.json 里的槽位值, 后端权威(DB)里可能是用户
+      //   在 App 里调过的另一个值 —— 实测沙发 seatLeft: DB 1.45 / 种子 1.4。
+      //   而摆位面板的「保存」是**把前端手里的值整份写回后端** ->
+      //   用户调好的数值一保存就被种子的旧值覆盖掉 (而且界面上看不出任何异常)。
+      //
+      // ⚠️ 但摆位模式开着的时候**不能**同步: 用户正在拖手柄, 本地值是「还没保存的
+      //    草稿」, 被权威状态冲掉就等于拖一下白拖。所以只在没在摆位时跟随后端。
+      //
+      // ⚠️ 纯前端化 (2026-11): 还要排除「本地接管过编辑」的家具 ——
+      //    槽位现在存在浏览器本地, 后端那份是旧快照, 覆盖回来等于「刚调完, 自己跳回去」。
+      if (!this.poseTuneMode && !locallyOwned) {
+        if (remoteFurniture.interactionSlots
+          && typeof remoteFurniture.interactionSlots === "object") {
+          entry.state.interactionSlots = JSON.parse(
+            JSON.stringify(remoteFurniture.interactionSlots),
+          );
+        }
+        if (remoteFurniture.actionAnchors
+          && typeof remoteFurniture.actionAnchors === "object") {
+          entry.state.actionAnchors = JSON.parse(
+            JSON.stringify(remoteFurniture.actionAnchors),
+          );
+        }
+        if (Number.isFinite(Number(remoteFurniture.actionScale))) {
+          entry.state.actionScale = Number(remoteFurniture.actionScale);
+        }
+        if (Array.isArray(remoteFurniture.interactions)) {
+          entry.state.interactions = [...remoteFurniture.interactions];
+        }
+      }
+      // visible 也要同步 —— 否则「initial-state 里本来就有的家具」走的是上面 entry 已存在的
+      // 分支, createFurniture 的隐藏逻辑不会再跑, 后端改 visible 前端永远收不到。
+      // 2026-10-10: 客厅旧床就是卡在这儿, DB 写了 visible=false 但画面不变。
+      if (remoteFurniture.visible === false) {
+        entry.state.visible = false;
+        this.hideFurnitureSprites(entry);
+      } else if (entry.state.visible === false) {
+        entry.state.visible = true;
+        if (!this.hideFurnitureRequested) {
+          this.furnitureSprites(entry).forEach((sprite) => sprite.setVisible(true));
+        }
+      }
+      if (remoteFurniture.textureState) {
+        entry.state.textureState = remoteFurniture.textureState;
+        for (const layer of entry.state.layers) {
+          if (!layer.textures) continue;
+          entry.layerSprites.get(layer.id)?.setTexture(
+            this.furnitureLayerTextureKey(entry.state, layer),
+          );
+        }
+      }
+      this.syncFurnitureSprite(entry);
+    }
+    this.rebuildFurnitureTiles();
+    for (const remoteCharacter of snapshot.characters) {
+      // 2026-09-29 产品规则: owner 与 companion 的归属判定不对称。
+      //
+      //   owner (糖糖) 是用户化身, 它的房间恒等于 currentRoomId (用户视野),
+      //   所以**不按 current_room 销毁**。否则每来一次 SSE 推送就会因为
+      //   owner.current_room 落后于用户视野而把糖糖删掉 (表现为「糖糖消失」)。
+      //
+      //   companion (屌哥) 是独立 NPC, current_room 是 MCP 权威位置,
+      //   继续按它决定显示/销毁 (人在卧室时客厅不留分身)。
+      const roleRoom = remoteCharacter.current_room;
+      const isOwnerAvatar = remoteCharacter.id === "owner";
+      if (!isOwnerAvatar && roleRoom && roleRoom !== this.currentRoomId) {
+        this.destroyActorIfPresent(remoteCharacter.id);
+        continue;
+      }
+      // 角色属于本房间但还没有 actor(切房时因 authority 未到而没建) -> 现在补建。
+      // seed 来自 initial-state 的同名角色,位置随后会被 authority 覆盖。
+      if (!this.actors.has(remoteCharacter.id)) {
+        this.ensureActorFromSeed(remoteCharacter);
+      }
+      this.applyAuthorityCharacter(remoteCharacter);
+    }
+    this.refreshAllFurnitureActionVisuals();
+    this.syncActorDecorations();
+  }
+
+  /**
+   * v3 Step 8: authority 说角色属于当前房间但 Phaser 里没有 actor 时,补建一个。
+   * 位置先用 initial-state 的 seed,紧接着 applyAuthorityCharacter 会用 backend 真实坐标覆盖。
+   * 找不到 seed 就跳过(不凭空造角色, 角色只能来自 initial-state + backend 两个来源)。
+   */
+  ensureActorFromSeed(remoteCharacter) {
+    const seed = this.actorSeedById?.get(remoteCharacter.id);
+    if (!seed || !seed.position) return false;
+    this.createActor(JSON.parse(JSON.stringify(seed)));
+    return this.actors.has(remoteCharacter.id);
+  }
+
+  /**
+   * v3 Step 8: 销毁不在当前场景的 actor。
+   * 复用 cleanupRoom 里同一套销毁步骤(collider -> sprite -> label -> actionBadge),
+   * 并从 this.actors 里删除,避免出现幽灵角色。
+   */
+  destroyActorIfPresent(characterId) {
+    const actor = this.actors.get(characterId);
+    if (!actor) return false;
+    if (actor.wallCollider) {
+      try { actor.wallCollider.destroy(); } catch (_e) { /* ignore */ }
+      actor.wallCollider = null;
+    }
+    if (actor.sprite) actor.sprite.destroy();
+    if (actor.label) actor.label.destroy();
+    if (actor.actionBadge) actor.actionBadge.destroy();
+    this.actors.delete(characterId);
+    // targetMarker 是 owner 专属 (loadRoomData 里只给 owner 建),owner 离开本房间时一并清掉。
+    if (characterId === "owner" && this.targetMarker) {
+      this.targetMarker.destroy();
+      this.targetMarker = null;
+    }
+    return true;
+  }
+
+  applyAuthorityCharacter(remote) {
+    const actor = this.actors.get(remote.id);
+    if (!actor || !remote.position) return;
+    // 权威状态随时可能改步速, 每次快照都同步, 避免前端留着旧速度
+    if (remote.speed != null) actor.walkSpeed = Number(remote.speed) || 1;
+    const movement = remote.movement;
+    if (movement?.target) {
+      const movementKey = `${movement.started_at}:${movement.target.x},${movement.target.y}`;
+      if (actor.remoteMovementKey === movementKey && actor.path.length > 0) return;
+      actor.remoteMovementKey = movementKey;
+      this.releaseActorSlot(actor);
+      actor.path = [];
+      actor.sprite.setVelocity(0, 0);
+      actor.state.position = { ...remote.position };
+      actor.state.direction = remote.direction ?? actor.state.direction;
+      const center = this.tileCenter(actor.state.position);
+      actor.sprite.setPosition(center.x, center.y);
+      const pending = movement.pending;
+      actor.pendingInteraction = null;
+      if (pending?.kind === "use") {
+        const entry = this.furniture.get(
+          pending.furniture_id === "workstation" ? "computer" : pending.furniture_id,
+        );
+        const slots = entry?.state.interactionSlots?.[pending.interaction] ?? [];
+        const configured = slots.find((slot) => slot.id === pending.slot_id);
+        const slot = configured
+          ? { ...configured, reservable: true }
+          : {
+              id: pending.slot_id ?? pending.interaction,
+              anchor: entry?.state.actionAnchors?.[pending.interaction] ?? null,
+              reservable: false,
+            };
+        if (entry) {
+          this.reserveFurnitureSlot(actor, entry.state.id, slot);
+          actor.pendingInteraction = {
+            furnitureId: entry.state.id,
+            interaction: pending.interaction,
+            slot,
+          };
+        }
+      }
+      this.moveCharacter(remote.id, movement.target, {
+        showTarget: remote.id === "owner",
+        forInteraction: true,
+      });
+      // backend enter_door 完成时 movement.path 已走完,这里检测 pending.kind === "enter"
+      // + path 已尽。movement.path 未尽时只走 moveCharacter,等下一次 SSE 再判断。
+      //
+      // 2026-10-01 房间权威规则: **scene 是用户视野, companion 过门不得把用户带走。**
+      //
+      // 完整链路 (改之前):
+      //   MCP room_enter_door(companion)
+      //     → backend enter_door: companion 走到门前, pending.kind="enter"
+      //     → 走完 → _finish_character_movement 产出 door_crossed
+      //          {actor_id, door_id, from_room, to_room, spawn}
+      //     → snapshot() 发 SSE "door_crossed"
+      //     → RoomServiceClient.addEventListener("door_crossed") → scheduleRefresh
+      //     → applyAuthorityState → applyAuthorityCharacter ← 这里原来无条件 switchRoom
+      //   结果: 用户正看着 home, 屌哥自己走进 bedroom, 视野被强行带到 bedroom。
+      //
+      // 现在按 actor 区分:
+      //   owner      —— 用户化身。他过门 = 用户进房, 才切视野。
+      //                 (注: owner 实际走 owner_enter_door 瞬移, movement 为空,
+      //                  根本到不了这个分支; 这里保留是为将来 owner 也走
+      //                  「走到门前再进」时行为正确, 不要因为现在不触发就删掉。)
+      //   companion  —— 独立 NPC, 只更新它自己的房间, 用户视野保持不变。
+      //                 「屌哥从旧房间消失」由 applyAuthorityState 里
+      //                 roleRoom !== currentRoomId → destroyActorIfPresent 完成,
+      //                 不需要靠切房间来实现。
+      const enterPending = movement.pending;
+      const pathDone = Array.isArray(movement.path) && movement.path.length <= 1;
+      const crossedIntoRoom = enterPending?.kind === "enter"
+        && enterPending.target_room
+        && pathDone;
+      if (crossedIntoRoom && !actor.pendingEnterDoor) {
+        if (remote.id === "owner") {
+          actor.pendingEnterDoor = enterPending;
+          try {
+            this.switchRoom(enterPending.target_room);
+          } catch (error) {
+            console.error(`Failed to enter ${enterPending.target_room}`, error);
+          }
+        } else {
+          // 独立 NPC 换房: 刻意不动 currentRoomId / runtime scene / owner。
+          console.info(
+            `[room] ${remote.id} 进入 ${enterPending.target_room} (独立 NPC), `
+            + `用户视野保持 ${this.currentRoomId}`,
+          );
+        }
+      }
+      return;
+    }
+
+    delete actor.remoteMovementKey;
+    actor.pendingInteraction = null;
+    actor.path = [];
+    actor.sprite.setVelocity(0, 0);
+    this.releaseActorSlot(actor);
+    actor.state.position = { ...remote.position };
+    actor.state.direction = remote.direction ?? actor.state.direction;
+    const center = this.tileCenter(actor.state.position);
+    actor.sprite.setPosition(center.x, center.y);
+    // 阶段 9 (2026-09-23): enter 分支检测已搬到 main 分支 (movement?.target 为真时也覆盖 enter),
+    // 这里不再重复 switchRoom。
+    const serviceFurnitureId = remote.active_furniture_id;
+    if (serviceFurnitureId && remote.interaction) {
+      const runtimeId = serviceFurnitureId === "workstation" ? "computer" : serviceFurnitureId;
+      const entry = this.furniture.get(runtimeId);
+      if (entry) {
+        const configured = (entry.state.interactionSlots?.[remote.interaction] ?? [])
+          .find((slot) => slot.id === remote.slot_id);
+        const slot = configured
+          ? { ...configured, reservable: true }
+          : {
+              id: remote.slot_id ?? remote.interaction,
+              anchor: entry.state.actionAnchors?.[remote.interaction] ?? null,
+              reservable: false,
+            };
+        this.reserveFurnitureSlot(actor, runtimeId, slot);
+        this.executeFurnitureAction(actor, {
+          furnitureId: runtimeId,
+          interaction: remote.interaction,
+          slot,
+        }, { publish: false, notice: false, toggleTexture: false });
+        return;
+      }
+    }
+    actor.state.action = this.visualActionForActivity(remote.activity);
+    this.setActorTexture(actor, this.characterTextureKey(
+      actor.state.id,
+      actor.state.direction,
+      "idle",
+    ), false);
+    actor.sprite.setVisible(true).clearTint();
+    actor.label.setVisible(false);
+    this.clearActionFeedback(actor);
+  }
+
+  layoutFromDefinition(defaultPosition, defaultFootprint, position) {
+    return {
+      position: { x: position.x, y: position.y },
+      footprint: {
+        ...defaultFootprint,
+        x: defaultFootprint.x + Math.round((position.x - defaultPosition.x) / TILE_SIZE),
+        y: defaultFootprint.y + Math.round((position.y - defaultPosition.y) / TILE_SIZE),
+      },
+    };
+  }
+
+  isVisualPosition(position) {
+    return Number.isFinite(position?.x) && Number.isFinite(position?.y);
+  }
+
+  async refreshFurnitureDefinitions() {
+    if (this.refreshingDefinitions) return;
+    this.refreshingDefinitions = true;
+    try {
+      // 阶段 11 (2026-10-01): 家具定义源必须按房间读**当前房间自己的** initial-state。
+      //
+      // 为什么不能读旧的单房间遗留文件 `room/data/initial-state.json`:
+      // 那是 home 时代的 5 件家具快照。把它当全房间定义源, layoutFromDefinition()
+      // 就会用 **home 的** defaultFootprint/defaultPosition 去反推当前房间的 footprint:
+      //   bedroom bed: x = 8 + round((240-288)/16) = 5   ← 每次刷新 x 漂 3 格
+      //               y = 36 + round((830-832)/16) = 36 ← y 锁死在 home 的地板线,
+      //                                                    而 bedroom 地板线是 y=47
+      // 结果 bedroom 的家具占地整片压进手绘墙面上。
+      //
+      // 与后端 _get_room_map() 的规则一致: **绝不 fallback 到 home**。
+      // 拿不到当前房间的定义就直接抛错, 让布局保持原样, 而不是拿别家的几何来覆盖。
+      const roomId = this.currentRoomId;
+      if (!roomId) throw new Error("Room definition refresh requires a current room");
+      const response = await fetch(
+        `room/data/rooms/${roomId}/initial-state.json?refresh=${Date.now()}`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) {
+        throw new Error(`Room definition refresh failed for ${roomId}: ${response.status}`);
+      }
+      const freshState = await response.json();
+      const definitions = new Map(
+        (Array.isArray(freshState.furniture) ? freshState.furniture : []).map((item) => [item.id, item]),
+      );
+      const layouts = new Map();
+
+      for (const [id, entry] of this.furniture) {
+        const definition = definitions.get(id);
+        if (!definition?.footprint || !this.isVisualPosition(definition.position)) {
+          layouts.set(id, {
+            position: { ...entry.state.position },
+            footprint: { ...entry.state.footprint },
+          });
+          continue;
+        }
+
+        const position = { ...entry.state.position };
+        const layout = this.layoutFromDefinition(
+          definition.position,
+          definition.footprint,
+          position,
+        );
+        entry.state = {
+          ...JSON.parse(JSON.stringify(definition)),
+          position,
+          footprint: { ...layout.footprint },
+        };
+        entry.defaultPosition = { ...definition.position };
+        entry.defaultFootprint = { ...definition.footprint };
+        for (const layer of entry.state.layers) {
+          const sprite = entry.layerSprites.get(layer.id);
+          const textureKey = this.furnitureLayerTextureKey(entry.state, layer);
+          if (sprite && this.textures.exists(textureKey)) sprite.setTexture(textureKey);
+        }
+        this.syncFurnitureSprite(entry);
+        layouts.set(id, layout);
+      }
+
+      // 纯前端化 (2026-11): 上面把 entry.state 整份换成了种子定义 ——
+      // 本地保存的摆位槽位会被冲掉, 必须重新套一遍。
+      this.applyLocalSlots();
+      this.rebuildFurnitureTiles();
+      this.refreshAllFurnitureActionVisuals();
+      const layoutValid = this.isLayoutValid(layouts, this.currentActorTiles());
+      const saved = this.saveFurnitureLayout();
+      this.publishState();
+      if (!layoutValid) {
+        this.publishNotice("房间已刷新并保留位置；发现占地冲突，请继续调整家具");
+      } else if (!saved) {
+        this.publishNotice("房间已刷新，但浏览器没有允许保存当前位置");
+      } else {
+        this.publishNotice("房间已刷新：位置保留，占地与动作锚点已更新");
+      }
+      window.dispatchEvent(new CustomEvent("room:layout-refreshed", {
+        detail: { ok: true, layoutValid, saved },
+      }));
+    } catch (_error) {
+      this.publishNotice("房间刷新失败，当前布局已保留");
+      window.dispatchEvent(new CustomEvent("room:layout-refreshed", {
+        detail: { ok: false },
+      }));
+    } finally {
+      this.refreshingDefinitions = false;
+    }
+  }
+
+  directionForDelta(dx, dy) {
+    if (Math.abs(dx) >= Math.abs(dy)) return dx < 0 ? "left" : "right";
+    return dy < 0 ? "up" : "down";
+  }
+
+  tileCenter(tile) {
+    return {
+      x: tile.x * TILE_SIZE + TILE_SIZE / 2,
+      y: tile.y * TILE_SIZE + TILE_SIZE / 2,
+    };
+  }
+
+  tileKey(x, y) {
+    return `${x},${y}`;
+  }
+
+  characterClothes(state) {
+    const role = this.characterPack.roles[state.id];
+    if (role?.outfits?.[state.clothes]) return state.clothes;
+    return role?.defaultOutfit || Object.keys(role?.outfits ?? {})[0];
+  }
+
+  characterOutfitId(id, requested = null) {
+    const role = this.characterPack.roles[id];
+    const active = requested || this.actors.get(id)?.state?.clothes;
+    if (role?.outfits?.[active]) return active;
+    return role?.defaultOutfit || Object.keys(role?.outfits ?? {})[0];
+  }
+
+  characterTextureKey(id, direction, frame, outfitId = null) {
+    const outfit = this.characterOutfitId(id, outfitId);
+    return `character-${id}-${outfit}-${direction}-${frame}`;
+  }
+
+  characterActionTextureKey(id, pose, frame = null, outfitId = null) {
+    const outfit = this.characterOutfitId(id, outfitId);
+    return `character-${id}-${outfit}-${pose}${frame === null ? "" : `-${frame}`}`;
+  }
+
+  /**
+   * 双人动作贴图键。
+   *
+   * ⚠️ 必须带 furniture —— 只用 interaction 名会撞车:
+   * 卧室地毯 (asset=carpet) 和客厅沙发 (asset=sofa) 的 interaction 都是 "sit",
+   * 两张完全不同的双人图会抢同一个 `duo-action-sit` 键, 后加载的覆盖先加载的,
+   * 而且 Phaser 不报错, 只是画面悄悄串了图。
+   *
+   * 注意这跟角色姿势的 `sit` / `sit_floor` 是**两套东西**:
+   *   - 姿势区分: placeActorAtFurnitureAction 按 layer.role === "floor" 换贴图
+   *   - 双人图区分: 本函数的键
+   */
+  duoActionTextureKey(furniture, id) {
+    return `duo-action-${furniture}-${id}`;
+  }
+
+  characterFramePath(role, family, direction, frame = null) {
+    const configured = role.frames?.[family];
+    if (typeof configured === "string") return configured;
+    const directional = configured?.[direction];
+    const path = frame === null ? directional : directional?.[frame];
+    if (path) return path;
+    // fallback: frame 缺失时回落到 frame "0" 或 idle 同方向
+    if (frame && directional && typeof directional === "object") {
+      const fallback = directional["0"] ?? Object.values(directional)[0];
+      if (fallback) return fallback;
+    }
+    throw new Error(`Missing ${family} path for ${direction}${frame === null ? "" : `:${frame}`}`);
+    return path;
+  }
+
+  /**
+   * 走路帧「有哪些」= character-pack.json 里
+   * roles.<role>.outfits.<outfit>.frames.walk.<direction> 的键。
+   *
+   * pack 是唯一事实源: 2026-10-27 起素材只保留每方向实际播放的 3 帧,
+   * 所以 preload / configureCharacterTextures 都按 pack 的键走, 没有第二份帧号表。
+   */
+  walkFrameKeysOf(outfit, direction) {
+    const walk = outfit?.frames?.walk;
+    if (typeof walk === "string") return ["0"];   // 单张图走所有方向的旧写法
+    const directional = walk?.[direction];
+    return directional && typeof directional === "object" ? Object.keys(directional) : [];
+  }
+
+  /**
+   * 实际播放的走路帧顺序 = WALK_PLAY_SEQUENCE_BY_ROLE 过滤掉 pack 里不存在的帧。
+   *
+   * 这个过滤不能省: characterFramePath 对缺帧会**静默回落到 frame "0"**,
+   * 那 preload 会把同一张图当成好几个帧加载, 画面悄悄串帧而且不报错。
+   * 一帧都匹配不上时退回 pack 的全部键 (至少能动)。
+   */
+  walkPlaySequence(roleId, direction) {
+    const outfitId = this.characterOutfitId(roleId);
+    const outfit = this.characterPack.roles?.[roleId]?.outfits?.[outfitId];
+    const available = this.walkFrameKeysOf(outfit, direction);
+    const preferred = (WALK_PLAY_SEQUENCE_BY_ROLE[roleId]?.[direction] ?? [])
+      .filter((frame) => available.includes(frame));
+    return preferred.length ? preferred : available;
+  }
+
+  characterActionPath(role, pose, frame = null) {
+    const configured = role.frames?.actions;
+    if (typeof configured === "string") return configured;
+    const action = configured?.[pose];
+    const path = frame === null ? action : action?.[frame];
+    if (!path) throw new Error(`Missing action path for ${pose}${frame === null ? "" : `:${frame}`}`);
+    return path;
+  }
+
+  createPlaceholderTileset() {
+    const texture = this.textures.createCanvas("room-placeholder-tiles", TILE_SIZE * 3, TILE_SIZE);
+    texture.context.clearRect(0, 0, TILE_SIZE * 3, TILE_SIZE);
+    texture.refresh();
+  }
+
+  configureCharacterTextures() {
+    // 2026-10-12: 像素风全关, 角色一律 LINEAR。
+    // 原注释「owner 用 LINEAR (手绘非像素), companion 用 NEAREST (像素 SVG)」
+    // 是按素材来源分的, 用户不要像素风了, 所以不再区分。
+    // 备份在 RoomScene.js.bak_nopixel。
+    for (const [id, role] of Object.entries(this.characterPack.roles)) {
+      for (const outfitId of Object.keys(role.outfits)) {
+        const outfit = role.outfits[outfitId];
+        for (const direction of DIRECTIONS) {
+          for (const frame of this.walkFrameKeysOf(outfit, direction)) {
+            const key = this.characterTextureKey(id, direction, frame, outfitId);
+            if (this.textures.exists(key)) {
+              this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+            }
+          }
+        }
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read"]) {
+          const key = this.characterActionTextureKey(id, pose, null, outfitId);
+          if (!this.textures.exists(key)) throw new Error(`Missing Room action pose: ${key}`);
+          this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+        }
+        for (const frame of [0, 1]) {
+          const key = this.characterActionTextureKey(id, "work", frame, outfitId);
+          if (!this.textures.exists(key)) throw new Error(`Missing Room work pose: ${key}`);
+          this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+        }
+      }
+    }
+  }
+
+  configureFurnitureTextures() {
+    for (const key of Object.keys(this.furnitureManifest.textures)) {
+      const textureKey = `furniture-${key}`;
+      if (!this.textures.exists(textureKey)) {
+        throw new Error(`Missing Room furniture texture: ${textureKey}`);
+      }
+      // 2026-10-12: NEAREST -> LINEAR。手绘家具图缩放时最近邻会丢细节。
+      this.textures.get(textureKey).setFilter(Phaser.Textures.FilterMode.LINEAR);
+    }
+  }
+
+  configureDuoActionTextures() {
+    for (const item of this.actionPack.duoActions ?? []) {
+      const textureKey = this.duoActionTextureKey(item.furniture, item.id);
+      if (!this.textures.exists(textureKey)) {
+        throw new Error(`Missing Room duo action texture: ${textureKey}`);
+      }
+      this.textures.get(textureKey).setFilter(Phaser.Textures.FilterMode.LINEAR);
+    }
+  }
+
+}

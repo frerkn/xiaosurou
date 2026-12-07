@@ -108,7 +108,15 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
   <script src="https://unpkg.com/dexie/dist/dexie.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
-  <script src="https://phoebeboo.github.io/mewoooo/pp.js" defer></script>
+  <!-- 🔴 2026-12-07 X 功能已下线: 这里原来加载 phoebeboo.github.io/mewoooo/pp.js
+       (5MB 混淆包, 「X 社交 App」子系统 —— 自己注入 35 个 x-* DOM + 531 个 window 全局)。
+       X 的 UI 早就删干净了, 但这行外部 script 一直留着 → 它还在跑。
+       ⚠️ 它是 defer 链第 3 个脚本: 网络一挂 → 后面 126 个模块脚本【全部不执行】
+          → 整页所有全局消失 + 控制台一条错都不报 (全新环境/清缓存必踩)。
+       已核对 330 活代码对它的全局零依赖 (submitComment / switchProfileTab /
+       addNewCategory / deleteCategory 四处同名命中全是别的功能, 自己有定义)。
+       以后要接回来: GitHub Pages 上文件还在, 加回一行 script + sw.js 预缓存即可。
+       ⚠️ 同域的 1-second-of-silence.mp3 保留 (modules/tts-audio.js 在用)。 -->
   <script src="https://cdn.jsdelivr.net/npm/streamsaver@2.0.6/StreamSaver.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.2/dist/browser-image-compression.js"></script>
@@ -176,7 +184,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="js/custom-music-cover.js?v=0.0.37" defer></script>
   <script src="modules/qzone.js?v=0.0.38" defer></script>
   <script src="modules/sticker-manager.js?v=0.0.36" defer></script>
-  <script src="modules/memory-summary.js?v=0.0.45" defer></script>
+  <script src="modules/memory-summary.js?v=0.0.46" defer></script>
   <script src="modules/live2d-loader.js?v=0.4.0" defer></script>
   <!-- v0.5.0 P12/P13: 视频通话 AI 说话口型 + 元音嘴型 (独立模块, 无外部依赖; 必须在 tts-audio.js 之前加载) -->
   <script src="modules/call-lip-sync.js?v=0.0.2" defer></script>
@@ -207,6 +215,28 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 云中漫步 (2026-12-01): 免卡街景，宿主桥接。2026-12-02 改成走【主 API】——
        街景对话由宿主直接发多模态请求（主聊天/影院同一套，含谷歌 Key 池轮询）。 -->
   <script src="modules/cove-walk-host.js?v=0.1.12" defer></script>
+  <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
+       (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
+       2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
+  <script src="modules/room-host.js?v=0.2.0" defer></script>
+  <!-- AI 的话 → 花园小屋指令 (2026-12-07):
+       AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
+       这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
+       同时把标记从台词里剥掉 (气泡上不该露出指令)。
+       跟宠物屋的 pet-action-directive.js 一个套路。 -->
+  <script src="modules/room-action-directive.js?v=0.1.0" defer></script>
+  <!-- 花园小屋 · AI 自主生活巡视 (2026-12-07):
+       每 10 分钟问 LLM 一次"你在屋里要干什么", 然后真的让它走/坐/说话。
+       跟现有的应用内主动消息巡视 (in-app-proactive-patrol.js) 一个套路。 -->
+  <script src="modules/room-proactive.js?v=0.1.0" defer></script>
+  <!-- 我的人物 (2026-12-07): 花园小屋的人物素材上传页。
+       别的玩家可以在这一页上传自己的人物图 —— 不用打包、不用起文件名,
+       选完自动缩放到房间规定的画布并压缩。
+       规格从房间的角色包推导 (room-character-spec.js), 存在独立 IndexedDB。 -->
+  <link rel="stylesheet" href="css/room-character.css?v=0.1.0">
+  <script src="modules/room-character-spec.js?v=0.1.0" defer></script>
+  <script src="modules/room-character-store.js?v=0.1.0" defer></script>
+  <script src="modules/room-character-ui.js?v=0.1.0" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -775,12 +805,16 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
           </div>
           <span class="label" data-lang-key="homeAppApiSettings">API设置</span>
         </div>
-        <div class="desktop-app-icon glass-dock-item" onclick="showScreen('font-settings-screen')">
+        <!-- 花园小屋 (2026-12-07): 这个位置原来放的是「字体」。
+             字体设置已搬进首页的「外观设置」页 (见 wallpaper-screen 里的「字体设置」),
+             桌面这个位置腾给花园小屋 —— 房间本体在 room-sandbox/ 沙盒里,
+             由 modules/room-host.js 全屏 iframe 打开。 -->
+        <div class="desktop-app-icon glass-dock-item" onclick="openGardenRoom()">
           <div class="icon-bg-desktop">
-            <img id="icon-img-font" src="" alt="字体">
-            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l5-14 5 14"/><path d="M6 14h6"/></svg>
+            <img id="icon-img-room" src="" alt="花园小屋">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.8V21h14V9.8"/><path d="M9.5 21v-5.5h5V21"/><path d="M17 6.2V4h2.5"/></svg>
           </div>
-          <span class="label" data-lang-key="homeAppFont">字体</span>
+          <span class="label" data-lang-key="homeAppRoom">花园小屋</span>
         </div>
         <div class="desktop-app-icon glass-dock-item" onclick="openCharacterSelector()">
           <div class="icon-bg-desktop">
@@ -4346,6 +4380,31 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                     <span class="slider"></span>
                 </label>
             </div>
+        <!-- 字体设置 (2026-12-07): 原来「字体」是桌面 dock 上的独立图标,
+                 搬进「外观设置」这一页了 —— 桌面那个位置腾给了「花园小屋」。
+                 字体设置本身还是原来那整页 (字体预设 / 字号 / 应用范围),
+                 只是入口从桌面挪到了这里, 返回键也改成回这一页。 -->
+            <div class="settings-item">
+                <div>
+                    <label>字体设置</label>
+                    <div class="settings-desc">字体预设、字号与应用范围</div>
+                </div>
+                <div class="settings-right">
+                    <button id="open-font-settings-btn" class="settings-mini-btn" onclick="showScreen('font-settings-screen')">前往设置 ›</button>
+                </div>
+            </div>
+            <!-- 我的人物 (2026-12-07): 花园小屋的人物素材。
+                 别的玩家在这里上传自己的人物图 —— 不用打包、不用起文件名,
+                 选完自动缩放到房间规定的画布并压缩。 -->
+            <div class="settings-item">
+                <div>
+                    <label>我的人物</label>
+                    <div class="settings-desc">上传花园小屋里的自己的人物图</div>
+                </div>
+                <div class="settings-right">
+                    <button id="open-room-character-btn" class="settings-mini-btn" onclick="showScreen('room-character-screen')">前往设置 ›</button>
+                </div>
+            </div>
         </div>
 
         <!-- 3. 锁屏设置 -->
@@ -4505,8 +4564,56 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
       <div class="header"> <span class="back-btn" id="browser-back-btn">‹</span> <span id="browser-title"></span> <span style="width: 30px;"></span> </div>
       <div id="browser-content" class="list-container"> </div>
     </div>
+    <div id="room-character-screen" class="screen ios-settings-screen">
+      <!-- 我的人物 (2026-12-07): 花园小屋的人物素材设置页。
+           清单从房间的角色包推导 (modules/room-character-spec.js), 每个格子写清楚
+           「这是哪一张、要多大」; 上传自动缩放到规定画布 + 压缩 (room-character-store.js)。
+           角色名填在这里 = 房间里头顶显示的名字 = AI 那边叫你的名字。 -->
+      <div class="header">
+        <span class="back-btn" onclick="showScreen('wallpaper-screen')">‹</span>
+        <span data-lang-key="roomCharTitle">我的人物</span>
+        <span style="width: 30px;"></span>
+      </div>
+      <div class="settings-container ios-scroll-container">
+        <div class="settings-section">
+          <div class="settings-item" style="display:block;">
+            <div class="room-char-tabs" id="room-char-tabs"></div>
+          </div>
+          <div class="settings-item">
+            <div>
+              <label>角色名</label>
+              <div class="settings-desc">房间里头顶显示的名字</div>
+            </div>
+            <div class="settings-right">
+              <input id="room-char-name-input" type="text" placeholder=""
+                     style="width:150px;padding:8px 10px;border:1px solid var(--border-color,#e0e0e0);border-radius:8px;background:var(--secondary-bg,#fff);color:var(--text-primary,#1f1f1f);">
+            </div>
+          </div>
+          <div class="settings-item">
+            <div>
+              <label>素材</label>
+              <div class="settings-desc">点格子换图; 不想一张张点就用「批量填充」</div>
+            </div>
+            <div class="settings-right">
+              <button id="room-char-batch-btn" class="settings-mini-btn">批量填充</button>
+              <button id="room-char-reset-btn" class="settings-mini-btn">恢复内置</button>
+            </div>
+          </div>
+          <input type="file" id="room-char-file-input" accept="image/*" class="hidden-input">
+          <input type="file" id="room-char-batch-input" accept="image/*" multiple class="hidden-input">
+        </div>
+        <div class="settings-section">
+          <div id="room-char-grid" class="room-char-grid"></div>
+          <p id="room-char-hint" class="settings-desc" style="margin-top:10px;"></p>
+        </div>
+        <div style="height: 40px;"></div>
+      </div>
+      <div id="room-char-toast" class="room-char-toast"></div>
+    </div>
     <div id="font-settings-screen" class="screen">
-      <div class="header"> <span class="back-btn" onclick="showScreen('home-screen')">‹</span> <span data-lang-key="fontSettingsTitle">字体设置</span> <span style="width: 30px;"></span> </div>
+      <!-- 返回键: 2026-12-07 字体设置从桌面图标搬进「外观设置」页后,
+           返回应该回外观设置 (原来回的是首页)。 -->
+      <div class="header"> <span class="back-btn" onclick="showScreen('wallpaper-screen')">‹</span> <span data-lang-key="fontSettingsTitle">字体设置</span> <span style="width: 30px;"></span> </div>
       <div class="form-container">
         <h3 style="margin-top:0; border-bottom: 1px solid #eee; padding-bottom: 10px;"data-lang-key="fontPresetManagement">字体预设管理</h3>
         <div class="form-group"> <label for="font-preset-select"data-lang-key="apiPresetSelectLabel">选择或切换预设</label>

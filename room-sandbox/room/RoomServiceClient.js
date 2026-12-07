@@ -1,0 +1,731 @@
+/**
+ * 花园小屋 —— 本地状态仓库 (纯前端化, 2026-12-06)
+ * ============================================================================
+ *
+ * ⚠️ 这个文件以前是「后端 REST / SSE 客户端」。现在**不再发任何网络请求**。
+ *    文件名和类名保持不变是刻意的: RoomScene.js 和 main.js 依赖它的
+ *    11 个方法名 + 8 个 `room:*` 事件契约, 契约不变才能让下游几乎不用改。
+ *    等前端化彻底完工 (切片 D) 再考虑改名, 现在改名纯属无谓的 diff。
+ *
+ * ── 现在它管三件事 ──────────────────────────────────────────────────────
+ *
+ * 1) 角色状态 (owner / companion): 位置、所在房间、当前动作、坐着哪件家具。
+ *    以前这些只存在后端 SQLite 的 `characters` 表里, 刷新就没了 (或者要
+ *    停服才能存)。现在存在浏览器本地:
+ *        localStorage["room-mcp-kit:characters:v1"]
+ *    结构:
+ *        {
+ *          version: 1,
+ *          characters: [{
+ *            id, display_name,
+ *            room,                        // 这个角色现在在哪间房
+ *            positions: { <roomId>: {x,y} },   // 每间房各记一个落点
+ *            direction, activity,
+ *            active_furniture_id, interaction, slot_id,
+ *            mood,
+ *          }]
+ *        }
+ *
+ *    ⚠️ 为什么位置要**按房间分开记**: 角色从客厅走进卧室, 卧室的落点和
+ *    客厅的落点是两个不同的坐标。记成一份的话, 切房时会把上一个房间的
+ *    坐标搬过来, 小人就站在新房间的墙里。
+ *
+ * 2) 家具: **不归这里管**。
+ *    纯前端化之后家具的唯一权威是
+ *        「各房 initial-state.json 种子 + 浏览器本地的布局/槽位/实例」
+ *    RoomScene.loadRoomData() 加载房间时就已经全量套好了
+ *    (createFurniture → applyLocalInstances → applySavedLayout → applyLocalSlots),
+ *    所以这里**不需要**再下发一份家具快照覆盖回去 ——
+ *    以前后端那份快照覆盖回来, 正是「用户刚拖完家具, 画面自己跳回去」的
+ *    根源 (RoomScene.applyAuthorityState 里的 locallyOwned 保护就是在挡这个)。
+ *
+ * 3) 对外提供 330 可以直接调的 JS 接口 (companion 的移动 / 坐下 / 进房),
+ *    代替以前那 5 个 MCP 工具 (room_get_state / room_move / room_use_furniture
+ *    / room_stop / room_enter_door)。见本文件底部「companion 控制层」。
+ *
+ * ── 事件契约 (不变) ─────────────────────────────────────────────────────
+ *    room:authority-state  本地权威快照 (替代后端 SSE 推送)
+ *    room:service          服务状态 (纯前端下恒为 connected=true)
+ *    room:state            场景实时状态 (由 RoomScene.publishState 派发)
+ *    room:interact / room:notice / room:pose-state / room:layout-snapshot ...
+ *                          这些本来就由 RoomScene / main.js 派发, 不变。
+ * ============================================================================
+ */
+
+const CHARACTERS_STORAGE_KEY = "room-mcp-kit:characters:v1";
+const CHARACTERS_STORAGE_VERSION = 1;
+const SAVE_DEBOUNCE_MS = 250;
+const WALK_TIMEOUT_MS = 15000;
+const WALK_POLL_MS = 60;
+
+/**
+ * 场景动作 -> 对外活动名。
+ *
+ * 以前活动名是后端发的 ("sit" / "sleep" / "moving"), 界面上按这套词翻译
+ * (main.js 的 ACTIVITY_LABELS)。现在活动名由前端自己定, 必须在场景动作
+ * ("sitting" / "sleeping" / "walking") 和界面词表之间做一次翻译,
+ * 否则角色卡上会直接显示英文 "sitting"。
+ */
+const ACTIVITY_BY_ACTION = {
+  idle: "idle",
+  walking: "moving",
+  sitting: "sit",
+  sleeping: "sleep",
+  resting: "rest",
+  working: "work",
+  reading: "read",
+  watching_tv: "watch_tv",
+};
+
+export class RoomServiceClient {
+  constructor() {
+    // 纯前端: 没有后端可连, 永远是「已连接」的本地模式。
+    this.connected = true;
+    this._currentRoomId = null;
+    this.revision = 0;
+    this.eventCursor = 0;
+    this.refreshTimer = null;
+    this.saveTimer = null;
+    this.characterRecords = new Map();
+    this.lastSceneState = null;
+    this.closed = false;
+    // ⚠️ 关键: 连上场景之前**不许**采集位置。
+    // 场景建好角色时用的是 initial-state 里的**种子位置**, 那一次 publishState
+    // 如果被采下来, 就会把浏览器本地记着的「上次站的位置」覆盖掉 ——
+    // 于是「刷新后回到上次的位置」永远不成立 (刷新->种子->写回种子->死循环)。
+    // connect() 里先把种子位置还原成上次的位置, 然后才打开采集。
+    this.capturing = false;
+
+    // 把单例挂到 globalThis, 让 RoomScene 能拿到同一个 client 实例。
+    globalThis.__roomServiceClient = this;
+
+    // 场景状态 -> 本地仓库 (角色位置/动作的来源)。
+    this.roomStateHandler = (event) => this.captureSceneState(event.detail);
+    window.addEventListener("room:state", this.roomStateHandler);
+
+    this.loadCharacters();
+  }
+
+  /**
+   * 当前视野房间。
+   *
+   * 优先问场景: 切房是场景干的 (RoomScene.loadRoomData 设 currentRoomId),
+   * 仓库自己记一份反而会跟场景走散。场景还没建好时退回仓库记的值。
+   */
+  get currentRoomId() {
+    return globalThis.__roomScene?.currentRoomId ?? this._currentRoomId ?? null;
+  }
+
+  set currentRoomId(value) {
+    this._currentRoomId = value ?? null;
+  }
+
+  // ==========================================================================
+  // 持久化
+  // ==========================================================================
+
+  loadCharacters() {
+    try {
+      const raw = localStorage.getItem(CHARACTERS_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || saved.version !== CHARACTERS_STORAGE_VERSION) return;
+      for (const record of saved.characters ?? []) {
+        if (!record?.id) continue;
+        this.characterRecords.set(record.id, {
+          id: record.id,
+          display_name: record.display_name ?? record.id,
+          room: record.room ?? null,
+          positions: { ...(record.positions ?? {}) },
+          direction: record.direction ?? "up",
+          activity: record.activity ?? "idle",
+          active_furniture_id: record.active_furniture_id ?? null,
+          interaction: record.interaction ?? null,
+          slot_id: record.slot_id ?? null,
+          mood: record.mood ?? null,
+        });
+      }
+    } catch (_error) {
+      // 本地数据坏了就当没有, 别让房间整个起不来。
+    }
+  }
+
+  saveCharacters() {
+    if (this.closed) return false;
+    try {
+      localStorage.setItem(CHARACTERS_STORAGE_KEY, JSON.stringify({
+        version: CHARACTERS_STORAGE_VERSION,
+        characters: Array.from(this.characterRecords.values()),
+      }));
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  scheduleSave() {
+    if (this.closed) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.saveCharacters(), SAVE_DEBOUNCE_MS);
+  }
+
+  // ==========================================================================
+  // 角色记录
+  // ==========================================================================
+
+  characterRecord(id) {
+    return this.characterRecords.get(id) ?? null;
+  }
+
+  ensureCharacterRecord(id, seed = null) {
+    let record = this.characterRecords.get(id);
+    if (!record) {
+      record = {
+        id,
+        display_name: seed?.displayName ?? seed?.display_name ?? id,
+        room: null,
+        positions: {},
+        direction: seed?.direction ?? "up",
+        activity: "idle",
+        active_furniture_id: null,
+        interaction: null,
+        slot_id: null,
+        mood: null,
+      };
+      this.characterRecords.set(id, record);
+    }
+    return record;
+  }
+
+  ownerRecord() {
+    return this.characterRecord("owner");
+  }
+
+  /** 刷新页面后从哪间房开始 —— owner 在哪间就从哪间开始。 */
+  get startRoomId() {
+    return this.ownerRecord()?.room ?? null;
+  }
+
+  // ==========================================================================
+  // 场景 -> 仓库 (RoomScene.publishState 的监听)
+  // ==========================================================================
+
+  captureSceneState(detail) {
+    if (!detail) return;
+    this.lastSceneState = detail;
+    const roomId = this.currentRoomId;
+    let changed = false;
+
+    for (const character of detail.characters ?? []) {
+      if (!character?.id) continue;
+      const record = this.ensureCharacterRecord(character.id, character);
+      if (character.displayName && record.display_name !== character.displayName) {
+        record.display_name = character.displayName;
+        changed = true;
+      }
+      if (roomId && this.capturing) {
+        if (record.room !== roomId) {
+          record.room = roomId;
+          changed = true;
+        }
+        const position = character.position;
+        if (position
+          && Number.isFinite(Number(position.x))
+          && Number.isFinite(Number(position.y))) {
+          const x = Number(position.x);
+          const y = Number(position.y);
+          const previous = record.positions[roomId];
+          if (!previous || previous.x !== x || previous.y !== y) {
+            record.positions[roomId] = { x, y };
+            changed = true;
+          }
+        }
+      }
+      if (character.direction && record.direction !== character.direction) {
+        record.direction = character.direction;
+        changed = true;
+      }
+      const activity = ACTIVITY_BY_ACTION[character.action] ?? character.action ?? "idle";
+      if (record.activity !== activity) {
+        record.activity = activity;
+        changed = true;
+      }
+      // 角色正坐在哪件家具上 (RoomScene.executeFurnitureAction 写进 actor.state)。
+      // 刷新后要靠它把「坐着」这个动作还原出来。
+      const furnitureId = character.active_furniture_id ?? null;
+      const interaction = character.interaction ?? null;
+      const slotId = character.slot_id ?? null;
+      if (furnitureId !== record.active_furniture_id
+        || interaction !== record.interaction
+        || slotId !== record.slot_id) {
+        record.active_furniture_id = furnitureId;
+        record.interaction = interaction;
+        record.slot_id = slotId;
+        changed = true;
+      }
+    }
+
+    if (changed) this.scheduleSave();
+  }
+
+  /**
+   * 直接从场景里读**活着的**角色位置, 写回本地。
+   *
+   * 为什么不能只靠 captureSceneState: 场景刚建好时角色站在种子位置,
+   * 那次 publishState 会把「上次站的位置」覆盖掉。正确的顺序是
+   *   1) connect() 把种子位置还原成本地记着的上次位置 (applyAuthorityCharacter)
+   *   2) 再把还原后的真实位置采集下来 (就是这个方法)
+   */
+  captureLivePositions() {
+    if (!this.capturing) return;
+    const scene = this.scene();
+    const roomId = this.currentRoomId;
+    if (!scene?.actors || !roomId) return;
+    let changed = false;
+    for (const actor of scene.actors.values()) {
+      const id = actor.state?.id;
+      const position = actor.state?.position;
+      if (!id || !position) continue;
+      const record = this.ensureCharacterRecord(id, actor.state);
+      if (record.room !== roomId) {
+        record.room = roomId;
+        changed = true;
+      }
+      const x = Number(position.x);
+      const y = Number(position.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const previous = record.positions[roomId];
+      if (!previous || previous.x !== x || previous.y !== y) {
+        record.positions[roomId] = { x, y };
+        changed = true;
+      }
+    }
+    if (changed) this.scheduleSave();
+  }
+
+  // ==========================================================================
+  // 仓库 -> 场景 (权威快照)
+  // ==========================================================================
+
+  /**
+   * 拼一份「后端形状」的快照。
+   *
+   * furniture 故意是空数组: 家具的权威是「种子 + 本地布局」, RoomScene
+   * 加载房间时已经全量套好, 这里再下发一份只会把用户刚拖的位置盖回去。
+   */
+  buildSnapshot() {
+    const roomId = this.currentRoomId;
+    const characters = [];
+
+    for (const record of this.characterRecords.values()) {
+      const position = record.room ? (record.positions[record.room] ?? null) : null;
+      characters.push({
+        id: record.id,
+        display_name: record.display_name,
+        current_room: record.room,
+        // null = 这间房还没记过落点 -> RoomScene.applyAuthorityCharacter 会
+        // 直接 return, 保留种子里的初始位置 (不强行摆到别处)。
+        position: position ? { ...position } : null,
+        direction: record.direction,
+        activity: record.activity,
+        active_furniture_id: record.active_furniture_id,
+        interaction: record.interaction,
+        slot_id: record.slot_id,
+        mood: record.mood,
+        // 步速以前由后端下发 (owner 1.0 / companion 0.5), 现在前端自己定。
+        speed: record.id === "companion" ? 0.5 : 1,
+      });
+    }
+
+    this.revision += 1;
+    return {
+      scene: { id: roomId },
+      characters,
+      furniture: [],
+      revision: this.revision,
+      event_cursor: this.eventCursor,
+      local: true,
+    };
+  }
+
+  /** 派发权威快照 (替代后端 SSE 推送)。 */
+  applyState(snapshot, options = {}) {
+    window.dispatchEvent(new CustomEvent("room:authority-state", { detail: snapshot }));
+    // 快照应用完, 场景里的角色位置可能已经被还原/改过 -> 采集一次。
+    // capture=false 用于「切房前的那一次下发」: 那时候场景还没切房,
+    // 采到的是旧房间的坐标, 写进去会污染旧房间的落点。
+    if (options.capture !== false) this.captureLivePositions();
+  }
+
+  async connect() {
+    // 打开采集 —— 从这一刻起, 场景里的一切位置变化都会被记下来。
+    // 顺序很关键: 先 capturing=true, 再下发快照 (快照会把种子位置还原成
+    // 上次的位置), 快照应用完立刻采集, 于是本地记的就是「还原后的位置」。
+    this.capturing = true;
+    const snapshot = this.buildSnapshot();
+    this.applyState(snapshot);
+    window.dispatchEvent(new CustomEvent("room:service", {
+      detail: { connected: true, local: true },
+    }));
+    return snapshot;
+  }
+
+  async refresh() {
+    if (!this.connected) return null;
+    const snapshot = this.buildSnapshot();
+    this.applyState(snapshot);
+    return snapshot;
+  }
+
+  // ==========================================================================
+  // owner 操作
+  // ==========================================================================
+
+  /**
+   * owner 走到某个格子。
+   * 以前是 POST /characters/owner/move, 后端 BFS 算完路径再回快照,
+   * 前端把后端的路径插值播放。现在寻路在前端 (RoomScene.findPath),
+   * 这里直接调它 —— 少一次往返, 也不会出现「后端先走完、前端瞬移」。
+   */
+  async moveOwner(target) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const tile = this.resolveTileTarget(target);
+    if (!tile) throw new Error("invalid_move_target");
+    const moved = scene.moveCharacter("owner", tile, { showTarget: true });
+    if (!moved) throw new Error("这里暂时走不过去");
+    return this.buildSnapshot();
+  }
+
+  /** owner 使用家具 (坐下 / 睡觉 / 开关电视 ...)。 */
+  async useFurniture(furnitureId, interaction) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const ok = scene.performInteraction({
+      furnitureId,
+      interaction,
+      actorId: "owner",
+    });
+    if (!ok) throw new Error("家具暂时不能使用");
+    return this.buildSnapshot();
+  }
+
+  async stopOwner() {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    scene.stopActor?.("owner");
+    return this.buildSnapshot();
+  }
+
+  /**
+   * 摆位面板保存。
+   * 布局/槽位早就写进浏览器本地了 (RoomScene.saveFurnitureSlots /
+   * saveFurnitureLayout), 这里只是**契约占位**: main.js 旧代码会调它,
+   * 纯前端下不需要任何后端往返。
+   */
+  async updateFurnitureSlots(room, furnitureId, slots) {
+    const scene = this.scene();
+    if (scene?.saveFurnitureSlots) {
+      scene.saveFurnitureSlots(furnitureId, { interactionSlots: slots });
+    }
+    return this.buildSnapshot();
+  }
+
+  /** 布局保存 —— 同样已经在本地做完了, 这里只回一个快照。 */
+  async saveLayout(positions) {
+    return this.buildSnapshot();
+  }
+
+  /**
+   * 新增家具实例。
+   * RoomScene.addFurniture() 自己就完成了「分配 id + 存本地 + 建出来」,
+   * 所以这里只做转发, 不重复实现 (重复实现就会出现两份实例)。
+   */
+  async addFurniture(room, furniture, position) {
+    const scene = this.scene();
+    if (!scene?.addFurniture) throw new Error("room_scene_not_ready");
+    return scene.addFurniture(furniture, room, position);
+  }
+
+  /**
+   * owner 点门进房。
+   *
+   * 以前是 POST /owner_enter_door: 后端瞬移 owner, 更新 owner.current_room
+   * 和 runtime_current_scene, 前端再据此切房。
+   * 现在没有后端, 由本仓库改 owner 的房间, RoomScene.enterDoorAsOwner
+   * 照旧负责「切房」那一步 (顺序很重要: 先改房间, 再切, 否则新房间读不到
+   * owner, 表现为「糖糖不见了」)。
+   */
+  async ownerEnterDoor(doorId, roomId = "") {
+    const scene = this.scene();
+    const door = this.findDoor(doorId);
+    if (!door) throw new Error(`door_not_found: ${doorId}`);
+    const targetRoom = door.targetRoom ?? door.to ?? null;
+    if (!targetRoom) throw new Error(`door_missing_target: ${doorId}`);
+
+    const record = this.ensureCharacterRecord("owner");
+    record.room = targetRoom;
+    // 门定义里的 spawn = 目标房间里 owner 该出现的位置。
+    if (door.spawn) {
+      record.positions[targetRoom] = {
+        x: Number(door.spawn.x),
+        y: Number(door.spawn.y),
+      };
+    } else {
+      delete record.positions[targetRoom];
+    }
+    // 出门 = 离开家具, 别把「正坐在沙发上」带到新房间去。
+    record.active_furniture_id = null;
+    record.interaction = null;
+    record.slot_id = null;
+    this.scheduleSave();
+
+    const snapshot = this.buildSnapshot();
+    // capture=false: 现在场景还站在**旧房间**里, 采到的是旧坐标,
+    // 写进旧房间的落点会污染它。等场景切完房, replayLatestAuthority
+    // 还原完位置, 场景那边会再 publishState 一次 (RoomScene.enterDoorAsOwner)。
+    this.applyState(snapshot, { capture: false });
+    return {
+      ok: true,
+      actor: "owner",
+      door_id: doorId,
+      from_room: roomId || scene?.currentRoomId || null,
+      to_room: targetRoom,
+      spawn: door.spawn ?? null,
+      revision: snapshot.revision,
+    };
+  }
+
+  // ==========================================================================
+  // companion 控制层 (替代 5 个 MCP 工具)
+  // --------------------------------------------------------------------------
+  // 以前这些能力全靠 MCP: room_get_state / room_move / room_use_furniture
+  // / room_stop / room_enter_door。纯前端化后 MCP 整套删掉, 改成前端 JS
+  // 接口, 由 330 那一侧直接调 (globalThis.__roomServiceClient)。
+  // ==========================================================================
+
+  /** room_get_state 的替代: 拿当前角色的紧凑状态。 */
+  getState() {
+    const characters = [];
+    for (const record of this.characterRecords.values()) {
+      const position = record.room ? (record.positions[record.room] ?? null) : null;
+      characters.push({
+        id: record.id,
+        display_name: record.display_name,
+        current_room: record.room,
+        position: position ? { ...position } : null,
+        direction: record.direction,
+        activity: record.activity,
+        active_furniture_id: record.active_furniture_id,
+        interaction: record.interaction,
+        slot_id: record.slot_id,
+        mood: record.mood,
+      });
+    }
+    return {
+      scene: { id: this.currentRoomId },
+      characters,
+      revision: this.revision,
+      local: true,
+    };
+  }
+
+  /**
+   * room_move 的替代。
+   * target 形状沿用以前的 MCP 约定:
+   *   { kind: "tile",      x, y }
+   *   { kind: "furniture", furniture_id, interaction? }
+   *   { kind: "character", character_id }
+   */
+  async moveCompanion(target) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const kind = target?.kind ?? "tile";
+
+    if (kind === "furniture") {
+      const furnitureId = target.furniture_id;
+      const interaction = target.interaction ?? null;
+      return this.useCompanionFurniture(furnitureId, interaction);
+    }
+
+    if (kind === "character") {
+      const other = scene.actors?.get(target.character_id);
+      const position = other?.state?.position;
+      if (!position) throw new Error("character_not_found");
+      return this.walkCompanionTo({ x: position.x, y: position.y });
+    }
+
+    const tile = this.resolveTileTarget(target);
+    if (!tile) throw new Error("invalid_move_target");
+    return this.walkCompanionTo(tile);
+  }
+
+  /** room_use_furniture 的替代。 */
+  async useCompanionFurniture(furnitureId, interaction) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const entry = scene.furniture?.get(furnitureId);
+    if (!entry) throw new Error(`furniture_not_found: ${furnitureId}`);
+    const actions = entry.state.interactions ?? [];
+    const action = interaction ?? (actions.length === 1 ? actions[0] : null);
+    if (!action) throw new Error("interaction_not_supported");
+    if (!actions.includes(action)) throw new Error("interaction_not_supported");
+
+    const ok = scene.performInteraction({
+      furnitureId,
+      interaction: action,
+      actorId: "companion",
+    });
+    if (!ok) throw new Error("furniture_no_available_slot");
+    return this.buildSnapshot();
+  }
+
+  /** room_stop 的替代: 取消移动/动作, 释放槽位, 回到 idle。 */
+  async stopCompanion() {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    scene.stopActor?.("companion");
+    return this.buildSnapshot();
+  }
+
+  /**
+   * 让 companion 说一句话 (头顶冒气泡)。
+   * 2026-12-07: 330 的 AI 在小屋里说话走这条路 —— 气泡由 RoomScene.sayAs 画。
+   */
+  async sayCompanion(text, options = {}) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const body = String(text == null ? "" : text).trim();
+    if (!body) throw new Error("empty_text");
+    if (typeof scene.sayAs !== "function") throw new Error("speech_unsupported");
+    const ok = scene.sayAs("companion", body, options);
+    if (!ok) throw new Error("speech_failed");
+    return { ok: true, actor: "companion", text: body };
+  }
+
+  /**
+   * 描述当前房间 (家具 / 门 / 角色)。
+   * 2026-12-07: 330 的 AI 要靠它才知道「这屋里有啥」→ 才下得出有效指令。
+   */
+  async describeRoom() {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    if (typeof scene.describeRoom !== "function") throw new Error("describe_unsupported");
+    return scene.describeRoom();
+  }
+
+  /**
+   * room_enter_door 的替代。
+   *
+   * 语义跟以前一致: companion 自己走到门边, 到了才跨房; **不带走用户视野**
+   * (用户在客厅看着, companion 进了卧室, 画面必须留在客厅)。
+   */
+  async enterDoor(doorId, roomId = "") {
+    const scene = this.scene();
+    const door = this.findDoor(doorId);
+    if (!door) throw new Error(`door_not_found: ${doorId}`);
+    const targetRoom = door.targetRoom ?? door.to ?? null;
+    if (!targetRoom) throw new Error(`door_missing_target: ${doorId}`);
+
+    if (door.approach) {
+      await this.walkCompanionTo({ x: door.approach.x, y: door.approach.y });
+    }
+
+    const record = this.ensureCharacterRecord("companion");
+    record.room = targetRoom;
+    if (door.spawn) {
+      record.positions[targetRoom] = {
+        x: Number(door.spawn.x),
+        y: Number(door.spawn.y),
+      };
+    } else {
+      delete record.positions[targetRoom];
+    }
+    record.active_furniture_id = null;
+    record.interaction = null;
+    record.slot_id = null;
+    this.scheduleSave();
+
+    // 只改 companion 自己的房间, 不动用户视野。
+    const snapshot = this.buildSnapshot();
+    this.applyState(snapshot);
+    return {
+      ok: true,
+      actor: "companion",
+      door_id: doorId,
+      from_room: roomId || scene?.currentRoomId || null,
+      to_room: targetRoom,
+      spawn: door.spawn ?? null,
+      revision: snapshot.revision,
+    };
+  }
+
+  // ==========================================================================
+  // 内部工具
+  // ==========================================================================
+
+  scene() {
+    return globalThis.__roomScene ?? null;
+  }
+
+  findDoor(doorId) {
+    const scene = this.scene();
+    const doors = scene?.currentDoors ?? [];
+    return doors.find((door) => door.id === doorId) ?? null;
+  }
+
+  /** 把 {kind:"tile",x,y} 之类的目标规整成 {x,y} 格子坐标。 */
+  resolveTileTarget(target) {
+    if (!target) return null;
+    const x = Math.round(Number(target.x));
+    const y = Math.round(Number(target.y));
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return { x, y };
+  }
+
+  /** 让 companion 走到目标格, 并等它真的走到 (前端的路径是逐帧跑的)。 */
+  async walkCompanionTo(tile) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const moved = scene.moveCharacter("companion", tile, {});
+    if (!moved) throw new Error("这里暂时走不过去");
+    await this.waitForCharacterIdle("companion");
+    return this.buildSnapshot();
+  }
+
+  /** 等角色走完 (path 空 + 动作不是 walking)。 */
+  waitForCharacterIdle(characterId, timeoutMs = WALK_TIMEOUT_MS) {
+    const scene = this.scene();
+    if (!scene) return Promise.resolve(false);
+    const startedAt = Date.now();
+    return new Promise((resolve) => {
+      const tick = () => {
+        const actor = scene.actors?.get(characterId);
+        if (!actor) {
+          resolve(false);
+          return;
+        }
+        const walking = (actor.path?.length ?? 0) > 0
+          || actor.state?.action === "walking";
+        if (!walking) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() - startedAt > timeoutMs) {
+          resolve(false);
+          return;
+        }
+        setTimeout(tick, WALK_POLL_MS);
+      };
+      tick();
+    });
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.refreshTimer);
+    clearTimeout(this.saveTimer);
+    window.removeEventListener("room:state", this.roomStateHandler);
+    this.saveCharacters();
+  }
+}

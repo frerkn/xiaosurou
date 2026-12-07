@@ -49,6 +49,10 @@ const translations = {
     homeAppRenderer: '渲染器',
     homeAppApiSettings: '设置',
     homeAppFont: '字体',
+    // 2026-12-07: 桌面 dock 上「字体」的位置换成了「花园小屋」
+    homeAppRoom: '花园小屋',
+    // 2026-12-07: 「我的人物」设置页 (花园小屋的人物素材上传)
+    roomCharTitle: '我的人物',
     homeAppCPhone: 'CPhone',
     homeAppHotNews: '热点日报',
     homeAppPreset: '预设',
@@ -282,6 +286,10 @@ const translations = {
     homeAppRenderer: 'Renderer',
     homeAppApiSettings: 'Settings',
     homeAppFont: 'Fonts',
+    // 2026-12-07: the dock slot that used to hold "Fonts" now holds "Garden Room"
+    homeAppRoom: 'Garden Room',
+    // 2026-12-07: character-art upload screen for the Garden Room
+    roomCharTitle: 'My Character',
     homeAppCPhone: 'CPhone',
     homeAppHotNews: 'Hot News',
     homeAppPreset: 'Presets',

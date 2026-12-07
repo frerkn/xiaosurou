@@ -1,0 +1,53 @@
+{
+  "roomId": "garden",
+  "scene": {
+    "id": "garden",
+    "revision": 1,
+    "name": "Garden",
+    "background": ""
+  },
+  "characters": [
+    {
+      "id": "owner",
+      "displayName": "糖糖",
+      "position": {
+        "x": 62,
+        "y": 50
+      },
+      "direction": "up",
+      "clothes": "default",
+      "emotion": "happy",
+      "action": "idle"
+    },
+    {
+      "id": "companion",
+      "displayName": "Companion",
+      "position": {
+        "x": 65,
+        "y": 50
+      },
+      "direction": "up",
+      "clothes": "default",
+      "emotion": "calm",
+      "action": "idle"
+    }
+  ],
+  "furniture": [],
+  "doors": [
+    {
+      "id": "garden-home-door",
+      "from": "garden",
+      "to": "home",
+      "targetRoom": "home",
+      "approach": {
+        "x": 5,
+        "y": 55
+      },
+      "spawn": {
+        "x": 93,
+        "y": 53
+      },
+      "facing": "down"
+    }
+  ]
+}

@@ -1650,6 +1650,90 @@ ${interjectionList}
     return out;
   }
 
+  /**
+   * 把 AI 文本里【内嵌的小屋指令】提出来, 变成真的执行, 同时把原文剥干净。
+   *
+   * 【为什么需要】2026-12-07
+   *   「AI 说一句话 → 自动变成 gardenRoomCommand」= 就是这件事。
+   *   AI 不能直接调 JS 函数, 它只能输出**文本**; 所以它把指令写成一段
+   *   JSON 标记, 这里认出这段标记 → 转成命令 → 发给小屋执行,
+   *   同时把标记从台词里剥掉 (气泡上不该露出指令)。
+   *
+   *   跟宠物屋的 applyEmbeddedPetActions 一个套路。
+   *
+   * 【台词同步冒泡】
+   *   用户正站在小屋里时, AI 在 330 聊天里说的话会同步冒到 companion 头顶
+   *   (粉白气泡)。用户不在小屋里时不冒 —— 冒了也看不见, 那种情况下的话
+   *   由 room-proactive.js 写进 330 聊天历史。
+   */
+  function applyEmbeddedRoomActions(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return messages;
+
+    const directive = (typeof window !== 'undefined') ? window.RoomActionDirective : null;
+    if (!directive || typeof directive.extract !== 'function') {
+      // room-action-directive.js 没加载上 → 原样保留 (至少不吞掉用户的话)
+      return messages;
+    }
+
+    const out = [];
+    const collected = [];
+
+    for (const msg of messages) {
+      if (!msg || typeof msg !== 'object') { out.push(msg); continue; }
+
+      // 形态 A: 独立数组元素 {"type":"room_action", ...}
+      //   AI 按提示词写出来的就是这种 (跟 330 的输出格式一样)。
+      //   → 执行它, 并且【把它从消息数组里拿掉】——
+      //     留着的话落库会渲染成一个 JSON 文本气泡, 用户看到一串乱码。
+      if (msg.type === 'room_action') {
+        let one = null;
+        try { one = directive.parseFragment(JSON.stringify(msg)); }
+        catch (e) { one = null; }
+        if (one) collected.push(one);
+        else console.warn('[小屋指令] 认不出 action, 已丢弃:', JSON.stringify(msg).substring(0, 120));
+        continue;
+      }
+
+      // 形态 B: 台词里内嵌的指令 (模型偶尔不按 JSON 写)
+      //   → 剥出来执行, 同时把原文剥干净 (气泡上不该露出指令)。
+      const isTextual = (msg.type === 'text' || msg.type === 'voice_message');
+      const content = (typeof msg.content === 'string') ? msg.content : '';
+      if (isTextual && content && content.toLowerCase().indexOf('room_action') >= 0) {
+        let result;
+        try {
+          result = directive.extract(content);
+        } catch (e) {
+          console.warn('[小屋指令] 解析失败, 原样保留:', e);
+          out.push(msg);
+          continue;
+        }
+        const cleaned = (result && typeof result.text === 'string') ? result.text : content;
+        out.push(cleaned === content ? msg : Object.assign({}, msg, { content: cleaned }));
+        const actions = (result && result.actions) || [];
+        for (const a of actions) collected.push(a);
+        continue;
+      }
+
+      out.push(msg);
+    }
+
+    if (collected.length && typeof window.gardenRoomRunActions === 'function') {
+      try { window.gardenRoomRunActions(collected); }
+      catch (e) { console.warn('[小屋指令] 执行失败:', e); }
+    }
+
+    // 台词同步冒泡 (只有用户正在小屋里时才真发出去)
+    if (typeof window.gardenRoomSpeak === 'function') {
+      for (const msg of out) {
+        if (msg && (msg.type === 'text' || msg.type === 'voice_message')
+          && typeof msg.content === 'string' && msg.content.trim()) {
+          try { window.gardenRoomSpeak(msg.content); } catch (e) { /* noop */ }
+        }
+      }
+    }
+    return out;
+  }
+
   function parseAiResponseRaw(content) {
     if (!content) return [{
       type: 'text',
@@ -1739,12 +1823,15 @@ ${interjectionList}
    * 2026-12-05: 原 parseAiResponse 改名 parseAiResponseRaw, 这里加一层包装。
    *   包装做一件事: 把文本里内嵌的 pet_action 指令提成独立消息 (见 applyEmbeddedPetActions)。
    *
+   * 2026-12-07: 再包一层 room_action —— AI 写的花园小屋指令在这里被剥出来执行
+   *   (见 applyEmbeddedRoomActions), 同时把 AI 的台词同步到小屋头顶气泡。
+   *
    * ⚠️ 本函数是顶层声明 → 全局作用域 → init-features / cphone / message-actions /
    *    video-voice-call / ai-group / proactive-wake 等模块调的都是这个包装版,
    *    所以【一处改, 全部受益】, 不用逐个文件去改。
    */
   function parseAiResponse(content) {
-    return applyEmbeddedPetActions(parseAiResponseRaw(content));
+    return applyEmbeddedRoomActions(applyEmbeddedPetActions(parseAiResponseRaw(content)));
   }
 
   function isOfficialMinimaxProviderInfo(providerInfo = {}) {
@@ -4854,6 +4941,16 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             //   就会把聊天里的人当成宠物, 乱发 pet_action 指令 (实测截图就是这种)。
             'petNestContext': (window.PetNest && typeof window.PetNest.getCachedContext === 'function')
               ? window.PetNest.getCachedContext()
+              : '',
+            // 花园小屋 (2026-12-07): 让 AI 知道自己住在花园小屋里、屋里有啥家具、
+            // 以及能用什么指令指挥自己走动/坐下/说话。
+            // ⚠️ 小屋从没被打开过时这段是空的 —— AI 就不会乱发指令。
+            'gardenRoomContext': (typeof window.gardenRoomContext === 'function')
+              ? window.gardenRoomContext()
+              : '',
+            // 花园小屋的指令语法 → 放在 Part 3「行为与指令系统」里。
+            'gardenRoomActionRules': (typeof window.gardenRoomActionRules === 'function')
+              ? window.gardenRoomActionRules()
               : '',
             'bilingualModeContext': bilingualModeContext,
             'thoughtsPrompt': thoughtsPrompt,

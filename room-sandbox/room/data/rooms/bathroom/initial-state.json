@@ -1,0 +1,53 @@
+{
+  "roomId": "bathroom",
+  "scene": {
+    "id": "bathroom",
+    "revision": 1,
+    "name": "Bathroom",
+    "background": ""
+  },
+  "characters": [
+    {
+      "id": "owner",
+      "displayName": "糖糖",
+      "position": {
+        "x": 20,
+        "y": 55
+      },
+      "direction": "up",
+      "clothes": "default",
+      "emotion": "happy",
+      "action": "idle"
+    },
+    {
+      "id": "companion",
+      "displayName": "Companion",
+      "position": {
+        "x": 22,
+        "y": 55
+      },
+      "direction": "up",
+      "clothes": "default",
+      "emotion": "calm",
+      "action": "idle"
+    }
+  ],
+  "furniture": [],
+  "doors": [
+    {
+      "id": "bathroom-home-door",
+      "from": "bathroom",
+      "to": "home",
+      "targetRoom": "home",
+      "approach": {
+        "x": 12,
+        "y": 60
+      },
+      "spawn": {
+        "x": 12,
+        "y": 55
+      },
+      "facing": "down"
+    }
+  ]
+}

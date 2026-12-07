@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "room-bundle-v1",
+  "defaultRoom": "home",
+  "rooms": [
+    {
+      "roomId": "home",
+      "name": "Living Room",
+      "initialState": "rooms/home/initial-state.json",
+      "roomMap": "rooms/home/room-map.json"
+    },
+    {
+      "roomId": "bedroom",
+      "name": "Bedroom",
+      "initialState": "rooms/bedroom/initial-state.json",
+      "roomMap": "rooms/bedroom/room-map.json"
+    },
+    {
+      "roomId": "study",
+      "name": "Study",
+      "initialState": "rooms/study/initial-state.json",
+      "roomMap": "rooms/study/room-map.json"
+    },
+    {
+      "roomId": "bathroom",
+      "name": "Bathroom",
+      "initialState": "rooms/bathroom/initial-state.json",
+      "roomMap": "rooms/bathroom/room-map.json"
+    },
+    {
+      "roomId": "garden",
+      "name": "Garden",
+      "initialState": "rooms/garden/initial-state.json",
+      "roomMap": "rooms/garden/room-map.json"
+    }
+  ]
+}

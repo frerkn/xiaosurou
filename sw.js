@@ -2794,7 +2794,46 @@
 //     不 bump 就一直发旧 index.html, 宿主那个新 ?v= 根本到不了手机。
 //
 //
-const CACHE_VERSION = 'v0.2.173.0';
+// v0.2.174.0 (2026-12-07): 花园小屋接入 330 首页 (room-mcp-kit 纯前端化后并入 330 主线)。
+//   · index.html:
+//     - 首页 dock 原「字体」图标位 → 改成「花园小屋」(onclick=openGardenRoom())。
+//     - 「字体设置」整页搬到【外观设置】(#wallpaper-screen) 里, 字体设置页自己的返回键
+//       从 showScreen('home-screen') 改成 showScreen('wallpaper-screen')。字体设置页本身没动。
+//     - 新增 <script src="modules/room-host.js?v=0.1.0" defer> —— 宿主桥接。
+//   · modules/room-host.js (新建): 全屏 iframe 打开 room-sandbox/, 再点一次退出;
+//     暴露 window.gardenRoomCommand(cmd) 给 330 的 AI 指挥 companion
+//     (取代以前那套 room-mcp-kit MCP 工具 —— MCP 注册已删, 不再有 18452 服务)。
+//   · room-sandbox/ (新建, 28.8MB): 小屋本体。room/embed-bridge.js 是 330 专属桥接
+//     (沙盒里点左上角 ⌂ HOME = 退出回 330 首页; 宿主命令转给沙盒自己的 __roomServiceClient)。
+//   · translations.js: 加 homeAppRoom (中/英)。
+//
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first ——
+//     不 bump 就一直发旧 index.html, 那个新加的 room-host.js script 标签根本到不了手机,
+//     表现是「首页没有花园小屋图标」而不是「图标点了没反应」。
+//
+//   · 预缓存只放【壳】(~1.7MB): 小屋页面 + 三个 js + room.css + phaser + 5 个房间种子。
+//     那些大 PNG (garden/ground.png 6MB 等) 不进预缓存 —— SW install 期拉 28MB 会拖垮安装。
+//     它们靠下面 fetch 拦截里的 '/room-sandbox/' 走 cache-first, 第一次进小屋之后自动进缓存,
+//     之后断网也能开 (跟 cove-walk / reading-sandbox 一个套路)。
+//   · fetch 拦截加 '/room-sandbox/': 带 ?v= 的走 network-first (改了立刻生效),
+//     不带 ?v= 的走 cache-first + 后台更新 (资源/种子/大图)。
+//     ⚠️ room-sandbox/index.html?v=0.1.0 自带 ?v= → network-first, 不会被旧缓存卡住。
+//
+//   · 顺手清掉 X 功能的最后残留: index.html 里那行 pp.js (5MB 混淆的「X 社交 App」
+//     子系统) 的 script 标签 + sw.js 里它的两处引用 (预缓存 + fetch 拦截)。
+//     X 的 UI 早就删干净了, 但这行外部 script 一直留着 → 它每次都在跑,
+//     自己注入 35 个 x-* DOM + 往 window 挂 531 个全局。
+//     ⚠️ 它是 defer 链第 3 个脚本 —— 网络一挂, 后面 126 个模块脚本【全部不执行】,
+//        症状是整页所有全局消失 + 控制台零报错 (全新环境/清缓存必踩)。
+//     已核对活代码对它的全局零依赖 (submitComment / switchProfileTab /
+//     addNewCategory / deleteCategory 四处同名命中全是别的功能, 自己有定义)。
+//     ⚠️ 同域的 1-second-of-silence.mp3 保留 —— modules/tts-audio.js 在用。
+// v0.2.176.0 (2026-12-07): 精炼长期记忆的【观影剧情段】补字数下限 + 必须写明看到第几集。
+//   · modules/memory-summary.js 规则 6/7: 剧情段【至少 200 字】(原来只有上限 500、没有下限 ——
+//     模型最省力又全合规的写法就是"剧名 + 一句概括", 用户实测就是这样被压成一句);
+//     剧情段必须写清"看到第 N 集 / 第 N 段"; 剧情段完全不占总字数额度。
+//   · ?v= bump: memory-summary.js 0.0.45→0.0.46。
+const CACHE_VERSION = 'v0.2.178.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -2841,7 +2880,8 @@ const URLS_TO_CACHE = [
   './modules/call-lip-sync.js',
   'https://unpkg.com/dexie/dist/dexie.js',
   'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
-  'https://phoebeboo.github.io/mewoooo/pp.js',
+  // 2026-12-07 删掉 pp.js (X 社交 App 那个 5MB 混淆包) —— X 已下线, 活代码零依赖。
+  // ⚠️ 同域的 1-second-of-silence.mp3 没动 —— modules/tts-audio.js 的 playSilentAudio() 在用。
   'https://cdn.jsdelivr.net/npm/streamsaver@2.0.6/StreamSaver.min.js',
   './assets/icon-192.png',
   // v0.2.15.1 新增: �?ByteString 涉及�?3 �?modules (之前漏了, 现在加进白名�? SW 主动缓存)
@@ -2962,7 +3002,37 @@ const URLS_TO_CACHE = [
   './assets/cove-walk/ai-sprite/walk/up-3.png',
   './assets/cove-walk/ai-sprite/walk/right-1.png',
   './assets/cove-walk/ai-sprite/walk/right-2.png',
-  './assets/cove-walk/ai-sprite/walk/right-3.png'
+  './assets/cove-walk/ai-sprite/walk/right-3.png',
+  // v0.2.174.0 花园小屋 (room-sandbox/) —— 只预缓存【壳】, 大 PNG 不进 (install 期拉 28MB 会拖垮安装)。
+  //   大图/贴图靠下面 fetch 拦截里的 '/room-sandbox/' 走 cache-first, 第一次进小屋后自动进缓存。
+  './modules/room-host.js',
+  './modules/room-action-directive.js',
+  './modules/room-proactive.js',
+  './room-sandbox/index.html',
+  './room-sandbox/room/main.js',
+  './room-sandbox/room/RoomServiceClient.js',
+  './room-sandbox/room/scenes/RoomScene.js',
+  './room-sandbox/room/embed-bridge.js',
+  './modules/room-character-spec.js',
+  './modules/room-character-store.js',
+  './modules/room-character-ui.js',
+  './css/room-character.css',
+  './room-sandbox/room/room-character-store.js',
+  './room-sandbox/room/room.css',
+  './room-sandbox/vendor/phaser/phaser.min.js',
+  './room-sandbox/room/data/bundle.json',
+  './room-sandbox/room/assets/room-v2/config/action-pack.json',
+  './room-sandbox/room/assets/room-v2/config/character-pack.json',
+  './room-sandbox/room/data/rooms/home/initial-state.json',
+  './room-sandbox/room/data/rooms/home/room-map.json',
+  './room-sandbox/room/data/rooms/bedroom/initial-state.json',
+  './room-sandbox/room/data/rooms/bedroom/room-map.json',
+  './room-sandbox/room/data/rooms/study/initial-state.json',
+  './room-sandbox/room/data/rooms/study/room-map.json',
+  './room-sandbox/room/data/rooms/bathroom/initial-state.json',
+  './room-sandbox/room/data/rooms/bathroom/room-map.json',
+  './room-sandbox/room/data/rooms/garden/initial-state.json',
+  './room-sandbox/room/data/rooms/garden/room-map.json'
 ];
 
 self.addEventListener('install', event => {
@@ -3078,13 +3148,23 @@ self.addEventListener('fetch', event => {
      url.includes('/modules/cove-walk-sprite-store.js') ||
      url.includes('/modules/cove-walk-host.js') ||
      url.includes('/modules/cove-walk-host.css') ||
-     url.includes('/assets/cove-walk/'));
+     url.includes('/assets/cove-walk/') ||
+    // v0.2.175.0: 「我的人物」设置页 (2026-12-07)。
+//   别的玩家可以在「外观设置 → 我的人物」上传自己的人物图 → 花园小屋直接用。
+//   清单从房间的角色包推导 (modules/room-character-spec.js), 上传自动缩放到规定画布
+//   并压缩 (modules/room-character-store.js), 存在独立 IndexedDB RoomCharacterDB
+//   (不碰 GeminiChatDB 的版本号)。小屋侧 room-sandbox/room/room-character-store.js
+//   读同一份库, 把角色包里的贴图换成用户的 blob: URL —— RoomScene 一行都不用改。
+// v0.2.174.0: 花园小屋 (room-sandbox/)。
+    //   带 ?v= 的走 network-first (改了立刻生效); 不带 ?v= 的走 cache-first + 后台更新。
+    //   ⚠️ room-sandbox/index.html 也会被上面 '/index.html' 那条命中 → 缓存优先,
+    //     但它自己带 ?v=0.1.0 → 实际是 network-first, 改了立刻生效, 断网回落预缓存那份。
+    url.includes('/room-sandbox/'));
 
   const isKnownCDN =
     url.includes('unpkg.com/dexie') ||
     url.includes('cdnjs.cloudflare.com/ajax/libs/html2canvas') ||
     url.includes('cdn.jsdelivr.net/npm/streamsaver') ||
-    url.includes('phoebeboo.github.io/mewoooo/pp.js') ||
     url.includes('i.postimg.cc/') ||
     // v0.3.0 回退：Live2D 引擎 (PIXI v6 + pixi-live2d-display 0.4.0 + Cubism 4 core 本地, 330 v0.1.30 旧栈)
     url.includes('cdn.jsdelivr.net/npm/pixi.js@6.5.0') ||
