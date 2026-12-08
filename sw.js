@@ -2833,15 +2833,20 @@
 //     模型最省力又全合规的写法就是"剧名 + 一句概括", 用户实测就是这样被压成一句);
 //     剧情段必须写清"看到第 N 集 / 第 N 段"; 剧情段完全不占总字数额度。
 //   · ?v= bump: memory-summary.js 0.0.45→0.0.46。
-// v0.2.179.0 (2026-12-08): 花园小屋·聊天面板 + 后台巡视改走【后台活动 API】。
-//   · room-sandbox/room/room-chat.js (新建): 小屋里的聊天面板 (输入框 / 消息列表 /
-//     "对方正在输入")。消息走 parent.postMessage 给 330 宿主 → 宿主写进【330 主聊天框的
-//     同一个会话】→ 调 triggerAiResponse() (主聊天框那条完整链路)。
+// v0.2.179.0 (2026-12-08): 花园小屋·聊天 (窄输入条 + 头顶气泡) + 后台巡视改走【后台活动 API】。
+//   · room-sandbox/room/room-chat.js (新建): 小屋里的聊天【输入条】—— 屋里不再有浮层面板,
+//     只剩卡片最底下一条窄输入框。消息走 parent.postMessage 给 330 宿主 → 宿主写进
+//     【330 主聊天框的同一个会话】→ 调 triggerAiResponse() (主聊天框那条完整链路)。
 //     所以人设 / 预置提示词 / 记忆 / 世界书 / 历史 一个字没少 —— 因为那就是同一套。
-//   · room-sandbox/index.html: 顶栏加「聊天」按钮 + #room-chat-panel + room-chat.js 标签。
-//   · room-sandbox/room/room.css: .room-topbar-right / 按钮不换行 / 面板 max-height 62%。
-//   · modules/room-host.js: 新增 handleRoomChat() —— 小屋消息写进主聊天历史 + 自动叫 AI;
-//     speakInRoom() 改成【聊天面板收全文 + 头顶气泡收 60 字摘要】。
+//   · room-sandbox/index.html: 顶栏「聊天」按钮和 #room-chat-panel 整个删掉,
+//     换成 #room-chat-form (输入框 + 发送按钮) + room-chat.js 标签。
+//   · room-sandbox/room/room.css: 面板那一整段样式删掉, 换成 .room-chat-bar (胶囊条)。
+//   · room-sandbox/room/RoomServiceClient.js: 新增 sayOwner() —— 【用户自己】头顶冒泡。
+//   · room-sandbox/room/embed-bridge.js: kind:'say' 支持 who:'owner' (默认 companion)。
+//   · room-sandbox/room/scenes/RoomScene.js: 长气泡按字数自动降字号 (26→21→18px)
+//     + 多停一会儿 (4.5s~12s), 上限 80 字 —— 不然长回复能盖住半个屏幕。
+//   · modules/room-host.js: handleRoomChat() 里给【owner】也冒一个泡;
+//     speakInRoom() 改成【只冒头顶气泡, 全文留 330 主聊天框】。
 //   · modules/ai-response.js: 一次 AI 回复只冒一个气泡 (多段合并 / say 台词并进去),
 //     修掉"后一个气泡把前一个盖掉"。
 //   · modules/room-proactive.js: 后台自主巡视改走【后台活动槽位】
@@ -2851,7 +2856,7 @@
 //     (用户 2026-12-08 原话:「巡视也给全套, 我只是换API, 不是要精简内容」)
 //
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first ——
-//     不 bump 手机上还是旧版, 表现是"小屋聊天面板没有 / 巡视还在烧主 API"。
+//     不 bump 手机上还是旧版, 表现是"小屋还弹那个旧面板 / 巡视还在烧主 API"。
 //   · 预缓存加 './room-sandbox/room/room-chat.js' (共 137 项)。
 const CACHE_VERSION = 'v0.2.179.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
