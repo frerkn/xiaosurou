@@ -61,15 +61,6 @@ button {
   margin-bottom: 14px;
 }
 
-/* 顶栏右侧: 聊天开关 + LOCAL 徽章 (2026-12-08 补上聊天 UI 时加的) */
-.room-topbar-right {
-  justify-self: end;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .room-back {
   justify-self: start;
   display: inline-flex;
@@ -110,29 +101,8 @@ button {
   letter-spacing: 0.14em;
 }
 
-.room-chat-toggle {
-  justify-self: end;
-  flex-shrink: 0;
-  white-space: nowrap;
-  min-height: 42px;
-  padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 999px;
-  color: #76565f;
-  background: rgba(255, 252, 247, 0.62);
-  box-shadow: 0 8px 24px rgba(77, 57, 46, 0.08);
-  cursor: pointer;
-  backdrop-filter: blur(14px);
-}
-
-.room-chat-toggle[aria-expanded="true"] {
-  color: #fffaf1;
-  background: #9a747d;
-}
-
-.room-chat-toggle:focus-visible,
-.room-chat-close:focus-visible,
-.room-chat-compose button:focus-visible {
+.room-chat-input:focus-visible,
+.room-chat-send:focus-visible {
   outline: 3px solid rgba(120, 153, 154, 0.42);
   outline-offset: 2px;
 }
@@ -151,198 +121,53 @@ button {
   backdrop-filter: blur(20px);
 }
 
-.room-chat-panel {
-  position: absolute;
-  z-index: 8;
-  inset: 84px 20px 20px auto;
-  display: flex;
-  flex-direction: column;
-  width: min(390px, calc(100% - 40px));
-  min-height: 0;
-  /* 2026-12-08: 别把整个画面盖死 —— 留一半给房间, 边聊边看得到人 */
-  max-height: 62%;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.88);
-  border-radius: 22px;
-  color: var(--room-ink);
-  background: rgba(248, 241, 231, 0.96);
-  box-shadow: 0 22px 70px rgba(53, 40, 34, 0.28);
-  backdrop-filter: blur(20px);
-}
-
-.room-chat-panel[hidden] {
-  display: none;
-}
-
-.room-chat-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 14px 10px;
-  border-bottom: 1px solid var(--room-line);
-}
-
-.room-chat-head h2 {
-  margin: 0 0 3px;
-  font-size: 16px;
-}
-
-.room-chat-head p {
-  margin: 0;
-  color: var(--room-muted);
-  font: 10px/1.4 system-ui, "PingFang SC", sans-serif;
-}
-
-.room-chat-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.room-chat-session {
-  max-width: 108px;
-  padding: 5px 8px;
-  overflow: hidden;
-  border-radius: 999px;
-  color: #536f70;
-  background: rgba(120, 153, 154, 0.12);
-  font: 9px/1.2 ui-monospace, "SFMono-Regular", monospace;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.room-chat-close {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  color: var(--room-muted);
-  background: rgba(255, 255, 255, 0.58);
-  cursor: pointer;
-  font-size: 20px;
-}
-
-.room-chat-log {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  padding: 12px 12px 9px;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.room-chat-empty {
-  margin: auto;
-  color: var(--room-muted);
-  font: 12px/1.7 system-ui, "PingFang SC", sans-serif;
-  text-align: center;
-  white-space: pre-line;
-}
-
-.room-chat-row {
-  display: flex;
-  flex-direction: column;
-  max-width: 88%;
-}
-
-.room-chat-row.human {
-  align-self: flex-end;
-  align-items: flex-end;
-}
-
-.room-chat-row.ai {
-  align-self: flex-start;
-  align-items: flex-start;
-}
-
-.room-chat-row.status-event {
-  align-self: center;
-  align-items: center;
-  max-width: 96%;
-  color: var(--room-muted);
-  font-size: 10px;
-}
-
-.room-chat-row.status-event .room-chat-bubble {
-  padding: 0;
-  background: transparent;
-}
-
-.room-chat-bubble {
-  padding: 8px 11px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.76);
-  font: 13px/1.5 system-ui, "PingFang SC", sans-serif;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.room-chat-row.human .room-chat-bubble {
-  border-bottom-right-radius: 6px;
-  background: rgba(201, 148, 157, 0.22);
-}
-
-.room-chat-row.ai .room-chat-bubble {
-  border-bottom-left-radius: 6px;
-}
-
-.room-chat-row.voice-message .room-chat-bubble {
-  min-width: min(72vw, 290px);
-}
-
-.room-chat-time {
-  margin: 3px 5px 0;
-  color: var(--room-muted);
-  font: 9px ui-monospace, "SFMono-Regular", monospace;
-}
-
-.room-chat-state {
-  min-height: 17px;
-  padding: 0 13px 3px;
-  color: var(--room-muted);
-  font: 10px/1.4 system-ui, "PingFang SC", sans-serif;
-}
-
-.room-chat-compose {
+/* ============================================================
+   小屋聊天: 2026-12-08 改成【一条窄窄的输入条】
+   用户原话:「那个聊天你只需要给我一个窄窄的输入框就行了啊？
+   打好发出的字从女娃的头顶冒出来……不要那个多余的面板」
+   → 面板那套 (.room-chat-panel / head / log / row / bubble / compose) 全删了,
+     说话靠头顶气泡 (Phaser 画的), 这里只留一条输入条。
+   ============================================================ */
+.room-chat-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 7px;
-  padding: 8px 10px 10px;
-  border-top: 1px solid var(--room-line);
-  background: rgba(248, 241, 231, 0.92);
-}
-
-.room-chat-compose textarea {
-  width: 100%;
-  min-height: 40px;
-  max-height: 100px;
-  resize: none;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 5px 6px 5px 12px;
   border: 1px solid var(--room-line);
-  border-radius: 15px;
-  color: var(--room-ink);
-  background: rgba(255, 255, 255, 0.84);
-  padding: 9px 11px;
-  font: 13px/1.45 system-ui, "PingFang SC", sans-serif;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
 }
 
-.room-chat-compose button {
-  height: 40px;
+.room-chat-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  color: var(--room-ink);
+  background: transparent;
+  font: 13px/1.4 system-ui, "PingFang SC", sans-serif;
+}
+
+.room-chat-input::placeholder {
+  color: var(--room-muted);
+}
+
+.room-chat-send {
+  min-height: 30px;
   padding: 0 14px;
   border: 0;
-  border-radius: 14px;
+  border-radius: 999px;
   color: #fff;
   background: var(--room-ink);
   cursor: pointer;
+  font: 12px/1 system-ui, "PingFang SC", sans-serif;
 }
 
-.room-chat-compose button:disabled {
-  opacity: 0.48;
+.room-chat-send:disabled {
+  opacity: 0.42;
+  cursor: default;
 }
 
 .room-chat-voice {
@@ -848,12 +673,6 @@ button {
     width: auto;
   }
 
-  .room-chat-toggle {
-    min-height: 36px;
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-
   .room-main {
     height: 100%;
     overflow: hidden;
@@ -872,32 +691,9 @@ button {
     border-radius: 18px;
   }
 
-  .room-chat-panel {
-    position: relative;
-    inset: auto;
+  .room-chat-bar {
     grid-column: 1 / -1;
-    grid-row: 1;
-    justify-self: stretch;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    border-radius: 11px;
-  }
-
-  .room-chat-head {
-    padding: 10px 10px 8px;
-  }
-
-  .room-chat-head p {
-    display: none;
-  }
-
-  .room-chat-log {
-    padding: 9px;
-  }
-
-  .room-chat-compose {
-    padding-bottom: 8px;
+    margin-top: 0;
   }
 
   .room-card-copy,

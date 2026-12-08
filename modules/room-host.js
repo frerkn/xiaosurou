@@ -428,6 +428,10 @@
       if (typeof global.renderChatList === 'function') global.renderChatList();
     } catch (e) { /* noop */ }
 
+    // 2026-12-08: 用户自己打的字 → 从【owner (女娃)】头顶冒泡。
+    // 屋里没有消息面板了, 气泡就是唯一的即时反馈。
+    requestCommand({ kind: 'say', who: 'owner', text: body }, 8000).catch(function () { /* ignore */ });
+
     // 告诉小屋"正在输入"
     postToFrame({ type: 'room:chat', state: 'typing' });
 
@@ -504,11 +508,10 @@
   /**
    * 把 AI 在 330 聊天里说的话同步到小屋里。
    *
-   * 两处都到, 但内容不同:
-   *   ① 聊天面板的消息记录 (room-chat.js 渲染) —— **全文**
-   *   ② companion 头顶的粉白气泡 (kind:'say') —— **摘要**
-   *      ⚠️ 气泡是世界坐标里的方块, 一段长回复能把它撑到屏幕外,
-   *         所以气泡只放前面一小截, 全文去聊天面板看。
+   * 2026-12-08 起屋里没有消息面板了, 只剩头顶气泡:
+   *   ① companion (男娃) 头顶的粉白气泡 —— 放得下的那部分
+   *      (长回复会自动缩字号 + 多停一会儿, 见 RoomScene.showSpeechBubble)
+   *   ② 全文留在 330 主聊天框里 (退出小屋回 330 能接着看)
    *
    * 只在【用户正在小屋里】时同步 —— 用户不在屋里时冒了也看不见,
    * 那种情况下的话会写进 330 聊天历史 (见 room-proactive.js)。
@@ -516,11 +519,11 @@
   function speakInRoom(text) {
     var body = String(text == null ? '' : text).trim();
     if (!body || !frame || !visible) return Promise.resolve({ ok: false, error: 'room_not_visible' });
-    // ① 聊天记录: 全文
+    // 全文回传一份, 让小屋里那条输入框把「对方正在输入…」的提示收掉
     postToFrame({ type: 'room:chat', role: 'ai', text: body });
-    // ② 头顶气泡: 摘要
-    var brief = body.length > 60 ? body.slice(0, 60) + '…' : body;
-    return requestCommand({ kind: 'say', text: brief }, 8000);
+    // 头顶气泡: 屋里唯一能看到的内容, 上限放宽到 80 字 (气泡会自动缩字号)
+    var brief = body.length > 80 ? body.slice(0, 80) + '…' : body;
+    return requestCommand({ kind: 'say', who: 'companion', text: brief }, 8000);
   }
 
   /**

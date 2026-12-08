@@ -16,11 +16,7 @@
         <h1>Room</h1>
         <p>LOCAL PIXEL PROTOTYPE</p>
       </div>
-      <div class="room-topbar-right">
-        <!-- 2026-12-08: 聊天开关。聊天面板是 room-card 里的右侧浮层 (样式早写好了, UI 这次补上)。 -->
-        <button id="room-chat-toggle" class="room-chat-toggle" type="button" aria-expanded="false" aria-controls="room-chat-panel">聊天</button>
-        <span class="room-local-badge">LOCAL</span>
-      </div>
+      <span class="room-local-badge">LOCAL</span>
     </header>
 
     <main class="room-main">
@@ -90,30 +86,19 @@
 
         <p id="room-status" class="room-status" aria-live="polite">正在准备房间</p>
 
-        <!-- 2026-12-08: 小屋里的聊天面板。
+        <!-- 2026-12-08: 聊天改成【一条窄窄的输入条】。
+             用户原话:「那个聊天你只需要给我一个窄窄的输入框就行了啊？
+             打好发出的字从女娃的头顶冒出来……男娃的话也从男娃头顶显示，不要那个多余的面板」
+             → 面板删了, 说话全靠头顶气泡:
+               · 你打的字 → 从【你自己】(owner) 头顶冒
+               · AI 的话  → 从【AI】(companion) 头顶冒
              ⚠️ 这里说的话会写进【330 主聊天框的同一个会话】—— 所以 AI 那边带的是
              主聊天框那一整套: 人设 / 预置提示词 / 记忆 / 世界书 / 历史。
              退出小屋回 330 聊天, 这段对话也在 (同一段历史)。 -->
-        <section id="room-chat-panel" class="room-chat-panel" hidden aria-label="跟屋里的人聊天">
-          <div class="room-chat-head">
-            <div>
-              <h2>聊天</h2>
-              <p>跟屋里的人说说话</p>
-            </div>
-            <div class="room-chat-head-actions">
-              <span id="room-chat-session" class="room-chat-session">屋里没人</span>
-              <button id="room-chat-close" class="room-chat-close" type="button" aria-label="收起聊天">×</button>
-            </div>
-          </div>
-          <div id="room-chat-log" class="room-chat-log" aria-live="polite">
-            <p id="room-chat-empty" class="room-chat-empty">还没聊过。&#10;跟他说句话试试 —— 他记得你, 也有自己的性子。</p>
-          </div>
-          <p id="room-chat-state" class="room-chat-state" aria-live="polite"></p>
-          <div class="room-chat-compose">
-            <textarea id="room-chat-input" rows="1" placeholder="跟他说点什么…" autocomplete="off"></textarea>
-            <button id="room-chat-send" type="button" disabled>发送</button>
-          </div>
-        </section>
+        <form id="room-chat-form" class="room-chat-bar" autocomplete="off">
+          <input id="room-chat-input" class="room-chat-input" type="text" placeholder="跟他说点什么…" autocomplete="off" />
+          <button id="room-chat-send" class="room-chat-send" type="submit" disabled>发送</button>
+        </form>
       </section>
 
       <p class="room-note">双人合成动作是可选资源；未配置时会显示两个独立人物动作。</p>
@@ -128,8 +113,10 @@
        小屋跟宿主同源 → 这里直接读, 把角色包里的贴图换成用户的 (blob: URL)。
        必须在 main.js 之前加载: main.js 建场景前要调 RoomCharacterStore.apply()。 -->
   <script src="room/room-character-store.js?v=0.1.0"></script>
-  <!-- 2026-12-08: 小屋里的聊天面板 (输入 / 消息列表 / 对方正在输入)。
-       消息走 parent.postMessage 给 330 宿主, 宿主写进主聊天历史再叫 AI 回来。 -->
+  <!-- 2026-12-08: 小屋里的聊天输入条 (只有一条窄窄的输入框)。
+       说的话不再进消息面板 —— 直接冒成头顶气泡 (你打的字从你自己头顶冒,
+       AI 的话从 AI 头顶冒)。消息走 parent.postMessage 给 330 宿主,
+       宿主写进主聊天历史再叫 AI 回来。 -->
   <script src="room/room-chat.js?v=0.1.0"></script>
   <script type="module" src="room/main.js?v=pose48"></script>
   <!-- 📌 2026-12-07: 本地文件版 (file://) 的降级方案已做完但暂时挂着 ——

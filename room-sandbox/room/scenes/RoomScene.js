@@ -181,6 +181,20 @@ const SPEECH_BUBBLE = {
   fadeMs: 420,
   depth: 5001,
 };
+
+/**
+ * 气泡字号: 字越多越小。
+ *
+ * 2026-12-08: 屋里不再有消息面板, 聊天内容全靠头顶气泡显示。
+ * 气泡是世界坐标里的方块, 26px 的字碰上长回复能盖住半个屏幕,
+ * 所以按字数自动降档 (配合 showSpeechBubble 里的 maxTextWidth 换行)。
+ */
+function bubbleFontSize(len, cfg) {
+  if (len > 70) return Math.round(cfg.fontSize * 0.69);   // 26 -> 18
+  if (len > 40) return Math.round(cfg.fontSize * 0.81);   // 26 -> 21
+  if (len > 26) return Math.round(cfg.fontSize * 0.88);   // 26 -> 23
+  return cfg.fontSize;
+}
 const FURNITURE_NAMES = {
   bed: "床",
   sofa: "沙发",
@@ -2010,9 +2024,10 @@ export class RoomScene extends Phaser.Scene {
     this.hideSpeechBubble(characterId);   // 重新说话 = 换内容重计时
 
     const cfg = SPEECH_BUBBLE;
+    const fontSize = bubbleFontSize(body.length, cfg);
     const label = this.add.text(0, 0, body, {
       fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
-      fontSize: `${cfg.fontSize}px`,
+      fontSize: `${fontSize}px`,
       color: cfg.text,
       align: "center",
       lineSpacing: 4,
@@ -2054,7 +2069,10 @@ export class RoomScene extends Phaser.Scene {
     this.speechBubbles.set(characterId, bubble);
     this.updateSpeechBubble(characterId);
 
-    const life = Number(options.lifeMs) > 0 ? Number(options.lifeMs) : cfg.lifeMs;
+    // 停留时长: 字多就多停一会儿 (长回复 4.5s 看不完)
+    const life = Number(options.lifeMs) > 0
+      ? Number(options.lifeMs)
+      : Math.min(12000, cfg.lifeMs + Math.max(0, body.length - 20) * 120);
     bubble.timer = this.time.delayedCall(life, () => {
       this.hideSpeechBubble(characterId, true);
     });

@@ -203,7 +203,7 @@
         <div class="section-title note">这一版的边界</div>
         <ul class="item-list">
           <li><strong>本地验过的</strong> —— 花园小屋整条链路 37 项全过（AI 的话真把小人从客厅 (50,70) 带到 (55,73)、真坐上沙发、气泡三色对、退出不销毁、隐藏状态下命令照样执行）；指令解析 28 项、轮询解析 22 项；回归：命令通道 6/6、我的人物 16/16、缓存 8/8、入口 13/13。控制台 0 异常。</li>
-          <li><strong>我验不了的</strong> —— <strong>10 分钟轮询的完整跑通</strong>（要真 API key + 真等 10 分钟，我只验了解析层和触发条件）；<strong>你手机上的观感</strong>；以及<strong>小屋里你现在还不能打字回话</strong>（要回话得退出小屋回 330 聊天，这条你没提我就没加）。</li>
+          <li><strong>我验不了的</strong> —— <strong>10 分钟轮询的完整跑通</strong>（要真 API key + 真等 10 分钟，我只验了解析层和触发条件）；<strong>你手机上的观感</strong>；以及<strong>小屋里能不能打字回话</strong>（这一版还没有，<strong>下一版 v4.69 就补上了</strong>）。</li>
           <li><strong>一个老规矩没变</strong> —— PWA 被系统杀掉，轮询就停 —— 跟现有的主动消息巡视是同一个命。</li>
         </ul>
       </div>
@@ -215,12 +215,13 @@
         <span class="version-date">最新版本</span>
       </div>
       <div class="section">
-        <div class="section-title new">小屋里能打字回话了</div>
+        <div class="section-title new">小屋聊天：只剩一条窄窄的输入条，说话全靠头顶气泡</div>
         <ul class="item-list">
-          <li><strong>你的原话</strong> —— 「<strong>昨天去线上看了一眼，虽然你做了聊天气泡，但是我进去完全不知道从何聊起啊？你给搞聊天输入的地方了吗？</strong>」。之前只有头顶气泡，<strong>光看不能回话</strong>，确实没法聊。</li>
-          <li><strong>现在顶栏有个「聊天」按钮</strong>，点开是右侧浮层面板：上面消息列表、下面输入框 + 发送按钮。<strong>Enter 发送，Shift+Enter 换行</strong>。</li>
-          <li><strong>第一次进小屋我帮你自动打开一次</strong> —— 认准这个位置了，之后就不再自动开，免得老挡着画面。不想聊的时候顶栏那个「聊天」按钮随时能再开。</li>
-          <li><strong>他在打字时会显示「对方正在输入…」</strong>，回完自动收掉。</li>
+          <li><strong>你的原话</strong> —— 「<strong>那个聊天你只需要给我一个窄窄的输入框就行了啊？打好发出的字从女娃的头顶冒出来，昨天不是让你把头顶气泡都做好了吗。男娃的话也从男娃头顶显示，不要那个多余的面板</strong>」。</li>
+          <li><strong>那个浮层面板删干净了</strong> —— 顶栏「聊天」按钮、消息列表、滚动条全没了。屋里只剩卡片最底下<strong>一条窄窄的输入条</strong>（一个输入框 + 一个「发送」按钮，高 42px）。</li>
+          <li><strong>谁说话谁头顶冒泡</strong> —— <strong>你打的字从【你自己】头顶冒</strong>（女娃），<strong>AI 的话从【AI】头顶冒</strong>（男娃）。两个泡<strong>能同时挂着</strong>，各说各的，谁也不盖谁。</li>
+          <li><strong>用法</strong> —— 打了字「发送」按钮就亮；<strong>Enter 直接发</strong>。发完输入框清空，AI 那边在回话时提示「<strong>对方正在输入…</strong>」，回完自动收起。</li>
+          <li><strong>说的话仍然写进 330 主聊天框的同一个会话</strong> —— 主聊天框那整套（人设 / 预置提示词 / 记忆 / 世界书 / 上文历史）一个不缺，退出小屋回 330 聊天这段对话还在。</li>
         </ul>
       </div>
       <div class="section">
@@ -231,7 +232,6 @@
           <li><strong>上文聊天记录是带上的</strong> —— 你后来补了一句「<strong>还要给上文聊天记录你给了吗</strong>」。<strong>给了</strong>：小屋里说的话进的是主聊天框那个会话，<strong>进屋之前聊过什么，AI 全看得到</strong>（按短期记忆上限算，默认最近 <strong>30 条</strong>，可以在设置里改）。实测抓到的请求体里，上文和你刚打的那句是<strong>挨着</strong>排在 messages 数组里的。</li>
           <li><strong>附带好处</strong> —— <strong>退出小屋回 330 聊天，这段对话还在</strong>（同一段历史），两边不割裂。</li>
           <li><strong>小屋里你说完自动就回</strong> —— 不用像主聊天框那样再点一下「等待回复」。</li>
-          <li>聊天面板右上角那个小标签写的是<strong>屋里现在是谁</strong>（跟着「我的人物」改的名字走）。</li>
         </ul>
       </div>
       <div class="section">
@@ -239,7 +239,7 @@
         <ul class="item-list">
           <li><strong>症状</strong> —— 一句话被拆成好几段、或者台词和指令各带一句时，会连着冒两个气泡，<strong>后一个把前一个盖住了</strong>。</li>
           <li><strong>修法</strong> —— 现在<strong>一次回复只冒一个泡</strong>：多段文字合并、台词并进同一个泡里。</li>
-          <li><strong>长回复怎么办</strong> —— 头顶气泡只放 <strong>60 字摘要</strong>（整段塞进去会撑爆画面），<strong>全文留在聊天面板里</strong>。</li>
+          <li><strong>长回复怎么办</strong> —— 头顶气泡放得下的那部分（上限 <strong>80 字</strong>），<strong>字多了自动缩小</strong>（26px → 21px → 18px 三档），<strong>字多了也待得更久</strong>（4.5 秒起，最多 12 秒），不然一大段话塞进去能把半个屏幕盖住。全文在 330 主聊天框里。</li>
         </ul>
       </div>
       <div class="section">
@@ -254,7 +254,7 @@
       <div class="section">
         <div class="section-title note">这一版的边界</div>
         <ul class="item-list">
-          <li><strong>本地验过的</strong> —— 小屋聊天 20 项全过（你打的字<strong>真进了 330 主聊天历史</strong>、走的确实是主聊天框那条 <code>triggerAiResponse</code>、AI 的回复真回到小屋并冒泡、控制台 0 异常）；<strong>上文历史 19 项全过</strong>（抓真实请求体：上文和小屋新消息<strong>一起在 messages 数组里</strong>、system 提示词 10094 字、短期记忆上限 30）；<strong>API 分流 26 项全过</strong>（把主/后台两个端点换成假的，断言巡视的请求<strong>只打后台端点</strong>、聊天的请求<strong>只打主端点</strong>，以及巡视的提示词<strong>仍然是全套</strong>：人设 / 长期记忆 / 智能总结 / 表情包一个不缺）；回归：自主生活 37/37、入口 13/13、我的人物 16/16、命令通道 6/6、缓存 8/8、指令解析 28/28、轮询解析 22/22。</li>
+          <li><strong>本地验过的</strong> —— 小屋聊天 <strong>28 项全过</strong>（<strong>浮层面板真的不在 DOM 里了</strong>、只剩那条输入条、<strong>你打的字真从 owner 头顶冒泡</strong>、<strong>AI 的话真从 companion 头顶冒泡</strong>、<strong>两个泡能同时挂着</strong>、长回复<strong>截到 80 字并自动缩到 18px</strong>、Enter 也能发、你打的字<strong>真进了 330 主聊天历史</strong>、走的确实是主聊天框那条 <code>triggerAiResponse</code>、控制台 0 异常）；<strong>上文历史 19 项全过</strong>（抓真实请求体：上文和小屋新消息<strong>一起在 messages 数组里</strong>、system 提示词 10094 字、短期记忆上限 30）；<strong>API 分流 29 项全过</strong>（把主/后台两个端点换成假的，断言巡视的请求<strong>只打后台端点</strong>、聊天的请求<strong>只打主端点</strong>，以及巡视的提示词<strong>仍然是全套</strong>：人设 / 长期记忆 / 智能总结 / 表情包一个不缺）；回归：自主生活 37/37、入口 13/13、我的人物 16/16、命令通道 6/6、缓存 8/8、指令解析 28/28、轮询解析 22/22。</li>
           <li><strong>我验不了的（这条最要紧）</strong> —— <strong>真实 LLM 往返</strong>。我本地没有 API key，探针里用的是替身；但替身里调的是<strong>真的</strong>解析层 / 气泡 / 指令执行，所以「写进主聊天历史 → 叫 AI → 回小屋 → 冒泡」这段链路是真的。<strong>只是「真 API + 主聊天框那整套上下文真的带上」我没在真 key 下跑过一次</strong> —— 你在线上打一句话就知道了：如果他答得跟你主聊天框里一样（记得你说过的事、一样的称呼），那就说明人设 / 记忆 / 世界书真的带上了。</li>
           <li><strong>独立版小屋</strong>（不接在 330 里单跑）没有宿主，打字会提示「这个小屋要接在 330 里才能聊天」。</li>
           <li><strong>一个老规矩没变</strong> —— PWA 被系统杀掉，轮询就停。</li>

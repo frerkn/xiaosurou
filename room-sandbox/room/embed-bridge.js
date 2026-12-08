@@ -51,8 +51,9 @@
    *   { kind: 'use',       furnitureId, interaction }
    *   { kind: 'stop' }
    *   { kind: 'enterDoor', doorId, roomId }
-   *   { kind: 'say',       text }
+   *   { kind: 'say',       text, who? }
    *     ↑ 2026-12-07: companion 头顶冒一个气泡 (粉白相间)。
+   *     ↑ 2026-12-08: who:'owner' → 用户自己头顶冒泡 (小屋输入框打的字)。
    *   { kind: 'state' }
    *   { kind: 'identity',  owner: { name }, companion: { name } }
    *     ↑ 2026-12-07: 宿主改了「我的人物」名字 → 立刻改小屋里的头顶显示。
@@ -79,7 +80,11 @@
         } else if (kind === 'enterDoor') {
           promise = client.enterDoor(cmd.doorId, cmd.roomId);
         } else if (kind === 'say') {
-          promise = client.sayCompanion(cmd.text, cmd.options || {});
+          // who=owner → 用户自己头顶冒泡; 不带 who (或 companion) → AI 头顶冒泡。
+          var who = String((cmd && cmd.who) || 'companion');
+          promise = (who === 'owner')
+            ? client.sayOwner(cmd.text, cmd.options || {})
+            : client.sayCompanion(cmd.text, cmd.options || {});
         } else if (kind === 'describe') {
           promise = client.describeRoom();
         } else if (kind === 'state') {

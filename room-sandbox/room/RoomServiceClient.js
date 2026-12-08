@@ -604,6 +604,21 @@ export class RoomServiceClient {
   }
 
   /**
+   * 让 owner (用户自己) 说一句话 (头顶冒气泡)。
+   * 2026-12-08: 用户在小屋输入框里打的字 → 从【自己头顶】冒泡, 不是 AI 头顶。
+   */
+  async sayOwner(text, options = {}) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const body = String(text == null ? "" : text).trim();
+    if (!body) throw new Error("empty_text");
+    if (typeof scene.sayAs !== "function") throw new Error("speech_unsupported");
+    const ok = scene.sayAs("owner", body, options);
+    if (!ok) throw new Error("speech_failed");
+    return { ok: true, actor: "owner", text: body };
+  }
+
+  /**
    * 描述当前房间 (家具 / 门 / 角色)。
    * 2026-12-07: 330 的 AI 要靠它才知道「这屋里有啥」→ 才下得出有效指令。
    */
