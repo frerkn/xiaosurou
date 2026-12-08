@@ -2858,6 +2858,16 @@
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first ——
 //     不 bump 手机上还是旧版, 表现是"小屋还弹那个旧面板 / 巡视还在烧主 API"。
 //   · 预缓存加 './room-sandbox/room/room-chat.js' (共 137 项)。
+//   · 2026-12-08 用户要求删掉「摆位」那套 (原话:「我看见这个界面多了一个摆位,
+//     其实点那个建造模式按钮就可以挪动家具了, 你把这个摆位的相关删了吧」):
+//     room-sandbox/index.html 去掉 .room-pose-controls 整块; room.css 去掉 .room-pose-* ;
+//     room/main.js 去掉摆位面板逻辑 + room:pose-* 事件协议;
+//     RoomScene.js 去掉摆位手柄 / 拖拽 / 面板状态广播那套。
+//     ⚠️ 保留 applyLocalSlots / saveFurnitureSlots / furnitureSlotsSnapshot ——
+//        那是槽位数据的存取底座 (RoomServiceClient.updateFurnitureSlots 公开 API 在用),
+//        删了用户以前调好的坐姿会丢, 公开 API 也会坏。
+//     ?v= bump: room/room.css pose7→pose8、room/main.js pose48→pose49、
+//     scenes/RoomScene.js pose56→pose57 (main.js 里 import 那行)。
 const CACHE_VERSION = 'v0.2.179.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 

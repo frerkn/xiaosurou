@@ -252,9 +252,18 @@
         </ul>
       </div>
       <div class="section">
+        <div class="section-title fix">「摆位」那套删了 —— 挪家具用「建造模式」就够</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>我看见这个界面多了一个摆位，其实点那个建造模式按钮就可以挪动家具了，你把这个摆位的相关删了吧</strong>」。</li>
+          <li><strong>删干净了</strong> —— 那个「摆位模式」按钮、那块浮层面板（沙发·seatLeft / 吧凳·seatBack 那种槽位列表、缩小 / 放大 / 前后移 / 层次复位 / 保存）<strong>全部没有了</strong>。屋里现在只剩「建造模式」一个编辑工具。</li>
+          <li><strong>建造模式没被带走</strong> —— 照样拖家具挪位置、改布局，保存还是存浏览器本地。</li>
+          <li><strong>以前调好的坐姿没丢</strong> —— 槽位数据存在浏览器本地，那套「读回来」的逻辑留着（只是不能再手动微调了）。</li>
+        </ul>
+      </div>
+      <div class="section">
         <div class="section-title note">这一版的边界</div>
         <ul class="item-list">
-          <li><strong>本地验过的</strong> —— 小屋聊天 <strong>28 项全过</strong>（<strong>浮层面板真的不在 DOM 里了</strong>、只剩那条输入条、<strong>你打的字真从 owner 头顶冒泡</strong>、<strong>AI 的话真从 companion 头顶冒泡</strong>、<strong>两个泡能同时挂着</strong>、长回复<strong>截到 80 字并自动缩到 18px</strong>、Enter 也能发、你打的字<strong>真进了 330 主聊天历史</strong>、走的确实是主聊天框那条 <code>triggerAiResponse</code>、控制台 0 异常）；<strong>上文历史 19 项全过</strong>（抓真实请求体：上文和小屋新消息<strong>一起在 messages 数组里</strong>、system 提示词 10094 字、短期记忆上限 30）；<strong>API 分流 29 项全过</strong>（把主/后台两个端点换成假的，断言巡视的请求<strong>只打后台端点</strong>、聊天的请求<strong>只打主端点</strong>，以及巡视的提示词<strong>仍然是全套</strong>：人设 / 长期记忆 / 智能总结 / 表情包一个不缺）；回归：自主生活 37/37、入口 13/13、我的人物 16/16、命令通道 6/6、缓存 8/8、指令解析 28/28、轮询解析 22/22。</li>
+          <li><strong>本地验过的</strong> —— 小屋聊天 <strong>34 项全过</strong>（<strong>浮层面板真的不在 DOM 里了</strong>、只剩那条输入条、<strong>你打的字真从 owner 头顶冒泡</strong>、<strong>AI 的话真从 companion 头顶冒泡</strong>、<strong>两个泡能同时挂着</strong>、长回复<strong>截到 80 字并自动缩到 18px</strong>、Enter 也能发、你打的字<strong>真进了 330 主聊天历史</strong>、走的确实是主聊天框那条 <code>triggerAiResponse</code>、<strong>摆位按钮 / 面板 / 槽位列表全没了、建造模式还能点</strong>、控制台 0 异常）；<strong>上文历史 19 项全过</strong>（抓真实请求体：上文和小屋新消息<strong>一起在 messages 数组里</strong>、system 提示词 10094 字、短期记忆上限 30）；<strong>API 分流 29 项全过</strong>（把主/后台两个端点换成假的，断言巡视的请求<strong>只打后台端点</strong>、聊天的请求<strong>只打主端点</strong>，以及巡视的提示词<strong>仍然是全套</strong>：人设 / 长期记忆 / 智能总结 / 表情包一个不缺）；回归：自主生活 37/37、入口 13/13、我的人物 16/16、命令通道 6/6、缓存 8/8、指令解析 28/28、轮询解析 22/22。</li>
           <li><strong>我验不了的（这条最要紧）</strong> —— <strong>真实 LLM 往返</strong>。我本地没有 API key，探针里用的是替身；但替身里调的是<strong>真的</strong>解析层 / 气泡 / 指令执行，所以「写进主聊天历史 → 叫 AI → 回小屋 → 冒泡」这段链路是真的。<strong>只是「真 API + 主聊天框那整套上下文真的带上」我没在真 key 下跑过一次</strong> —— 你在线上打一句话就知道了：如果他答得跟你主聊天框里一样（记得你说过的事、一样的称呼），那就说明人设 / 记忆 / 世界书真的带上了。</li>
           <li><strong>独立版小屋</strong>（不接在 330 里单跑）没有宿主，打字会提示「这个小屋要接在 330 里才能聊天」。</li>
           <li><strong>一个老规矩没变</strong> —— PWA 被系统杀掉，轮询就停。</li>

@@ -294,10 +294,6 @@ export class RoomScene extends Phaser.Scene {
     this.doorHotZones = [];
     this.exitHotZones = [];
     this.targetMarker = null;
-    // 摆位工具 (2026-10-11): 手动拖角色动作落点, 可调位置 / 大小 / 深度。
-    this.poseTuneMode = false;
-    this.poseHandles = new Map();
-    this.selectedPoseKey = null;
     // v3 Step 8: backend authority 告诉我们的「companion 真实所在房间」缓存。
     //   key = character id, value = current_room。
     // 2026-09-29: 只用于 companion (独立 NPC, 房间由 MCP 权威决定)。
@@ -568,9 +564,6 @@ export class RoomScene extends Phaser.Scene {
     this.roomInteractHandler = (event) => this.performInteraction(event.detail);
     this.roomBuildModeHandler = (event) => this.setBuildMode(event.detail.enabled);
     this.roomRefreshLayoutHandler = () => this.refreshFurnitureDefinitions();
-    this.roomPoseTuneHandler = (event) => this.setPoseTuneMode(Boolean(event.detail?.enabled));
-    this.roomPoseSlotHandler = (event) => this.applyPoseSlotPatch(event.detail);
-    this.roomPoseSelectHandler = (event) => this.selectPoseSlot(event.detail);
     this.roomCameraXHandler = (event) => this.setCameraXRatio(event.detail.ratio);
     this.roomRemoteModeHandler = (event) => {
       this.remoteMode = Boolean(event.detail.enabled);
@@ -580,8 +573,6 @@ export class RoomScene extends Phaser.Scene {
     window.addEventListener("room:interact", this.roomInteractHandler);
     window.addEventListener("room:build-mode", this.roomBuildModeHandler);
     window.addEventListener("room:refresh-layout", this.roomRefreshLayoutHandler);
-    window.addEventListener("room:pose-tune", this.roomPoseTuneHandler);
-    window.addEventListener("room:pose-slot", this.roomPoseSlotHandler);
     window.addEventListener("room:camera-x", this.roomCameraXHandler);
     window.addEventListener("room:remote-mode", this.roomRemoteModeHandler);
     window.addEventListener("room:authority-state", this.roomAuthorityStateHandler);
@@ -590,11 +581,6 @@ export class RoomScene extends Phaser.Scene {
       window.removeEventListener("room:interact", this.roomInteractHandler);
       window.removeEventListener("room:build-mode", this.roomBuildModeHandler);
       window.removeEventListener("room:refresh-layout", this.roomRefreshLayoutHandler);
-      window.removeEventListener("room:pose-tune", this.roomPoseTuneHandler);
-      window.removeEventListener("room:pose-slot", this.roomPoseSlotHandler);
-      window.removeEventListener("room:pose-select", this.roomPoseSelectHandler);
-      // 摆位手柄随场景一起销毁, 否则切房后会残留上一间的悬浮标签
-      this.destroyPoseHandles();
       window.removeEventListener("room:camera-x", this.roomCameraXHandler);
       window.removeEventListener("room:remote-mode", this.roomRemoteModeHandler);
       window.removeEventListener("room:authority-state", this.roomAuthorityStateHandler);
@@ -710,9 +696,6 @@ export class RoomScene extends Phaser.Scene {
    * 调用后 Scene 回到"无房间"状态,可以再调用 loadRoomData() 加载新房间。
    */
   cleanupRoom() {
-    // 0. 摆位手柄绑的是旧房间的 furniture entry, 不先销毁就会变成孤儿标签
-    this.destroyPoseHandles();
-    this.selectedPoseKey = null;
     // 1. 销毁 actors (含 collider, sprite, label, actionBadge)
     for (const actor of this.actors.values()) {
       if (actor.wallCollider) {
@@ -979,8 +962,6 @@ export class RoomScene extends Phaser.Scene {
     // 摆位手柄必须在家具建完之后才有意义: room:ready 比 loadRoomData 先触发,
     // 所以「刷新后恢复摆位模式」那条路径进来时 this.furniture 还是空的,
     // 手柄会一个都建不出来 (2026-10-11 实测: 模式恢复了但手柄没了)。
-    // 在这里补建一次, 切房 (switchRoom → loadRoomData) 同样受益。
-    if (this.poseTuneMode) this.refreshPoseHandles();
   }
 
   /**
@@ -1411,9 +1392,7 @@ export class RoomScene extends Phaser.Scene {
     sprite.setData("furnitureId", state.id);
     this.input.setDraggable(sprite, true);
     sprite.on("pointerdown", (pointer, _localX, _localY, event) => {
-      // 摆位模式跟建造模式一样不弹动作菜单 —— 摆位就是为了抓槽位手柄,
-      // 而菜单正好落在家具身上 (床这种大件上直接压住手柄), 抓不到就调不了 (2026-10-12)。
-      if (this.buildMode || this.poseTuneMode) return;
+      if (this.buildMode) return;
       if (state.pointerPassthrough) return;
       // 2026-10-30 (用户报「宠物屋左上角那一大片空白地板还是无法行走」):
       // sprite 的命中区是**整个矩形**, 贴图里透明的像素照样点得到这个 sprite。
@@ -2595,229 +2574,6 @@ export class RoomScene extends Phaser.Scene {
     }
   }
 
-  // ==========================================================================
-  // 摆位工具 (pose-tune) —— 2026-10-11
-  //
-  // 用来手动把「角色做动作时的落点」拖到对的位置, 而不是靠猜 anchor 数值。
-  // 可调三项:
-  //   位置  anchor      —— 相对家具 position 的像素偏移, 写回 slot.anchor
-  //   大小  scale       —— 动作贴图缩放, 写回 slot.scale
-  //   深度  depthOffset —— 相对家具 front/back 层的层差, 写回 slot.depthOffset
-  //
-  // 手柄用 add.text 而不是 add.circle / add.rectangle: Phaser 4 里后两者的可用性
-  // 我没验证过, 而 add.text 是项目里确定在用的 (actor.label / actionBadge),
-  // 顺带能把「家具·槽位名」直接标出来, 用户一眼知道哪个手柄是谁的。
-  //
-  // 只改交互槽几何, 不碰家具 position —— 那是建造模式 / PUT /layout 的活。
-  // ==========================================================================
-
-  setPoseTuneMode(enabled) {
-    this.poseTuneMode = Boolean(enabled);
-    if (this.poseTuneMode) {
-      // 两个编辑模式互斥: 建造模式会重置角色动作, 摆位要看到动作落点
-      if (this.buildMode) this.setBuildMode(false);
-      // 先点床弹出过菜单再切摆位的话, 菜单会留在家具上挡住手柄, 直接收掉。
-      this.closeFurnitureActions();
-      this.refreshPoseHandles();
-    } else {
-      this.destroyPoseHandles();
-    }
-    this.publishPoseState();
-  }
-
-  /** 把当前房间所有交互槽摊平成可拖的列表 (含家具 id / 交互名 / 槽 id)。 */
-  poseSlotEntries() {
-    const rows = [];
-    for (const [furnitureId, entry] of this.furniture) {
-      const slots = entry.state.interactionSlots;
-      if (!slots) continue;
-      for (const [interaction, bucket] of Object.entries(slots)) {
-        if (!Array.isArray(bucket)) continue;
-        for (const slot of bucket) {
-          if (!slot || !slot.anchor) continue;
-          rows.push({
-            furnitureId,
-            interaction,
-            slotId: slot.id,
-            // 摆位面板要显示「家具名·槽位名」, 家具显示名只有场景知道 (FURNITURE_NAMES 表),
-            // 所以在这里算好一起报出去, 面板不用再自己猜。
-            label: `${this.furnitureLabel(entry.state)}·${slot.id}`,
-            anchor: { x: Number(slot.anchor.x) || 0, y: Number(slot.anchor.y) || 0 },
-            scale: Number(slot.scale) || Number(entry.state.actionScale) || 1,
-            // 槽位里到底有没有写 scale —— 「显示用的 scale」是回退过 actionScale 的,
-            // 保存时如果把回退值写回去, 就等于给原本没配 scale 的槽位硬塞了一个值。
-            // 所以面板保存时靠这个标志决定要不要带 scale 字段。
-            scaleSet: Number.isFinite(Number(slot.scale)),
-            depthOffset: optionalNumber(slot.depthOffset),
-          });
-        }
-      }
-    }
-    return rows;
-  }
-
-  poseHandleKey(furnitureId, interaction, slotId) {
-    return `${furnitureId}::${interaction}::${slotId}`;
-  }
-
-  /**
-   * 摆位面板点列表时选中某个槽位 (2026-10-30)。
-   * 场景里的手柄是唯一能选中槽位的地方, 但面板上也得能选 —— 否则用户只能
-   * 在画面里去找那个小标签。选中后 publishPoseState 把 selected 报给面板。
-   */
-  selectPoseSlot(detail = {}) {
-    const { furnitureId, interaction, slotId } = detail;
-    if (!furnitureId || !interaction || !slotId) return false;
-    const key = this.poseHandleKey(furnitureId, interaction, slotId);
-    if (!this.poseHandles.has(key)) return false;
-    this.selectedPoseKey = key;
-    this.publishPoseState();
-    return true;
-  }
-
-  refreshPoseHandles() {
-    const rows = this.poseSlotEntries();
-    this.destroyPoseHandles();
-    if (!this.poseTuneMode) return;
-    for (const row of rows) {
-      const entry = this.furniture.get(row.furnitureId);
-      if (!entry) continue;
-      const handle = this.add.text(
-        entry.state.position.x + row.anchor.x,
-        entry.state.position.y + row.anchor.y,
-        `${this.furnitureLabel(entry.state)}·${row.slotId}`,
-        {
-          fontSize: "13px",
-          color: "#ffffff",
-          backgroundColor: "#2a1f3dcc",
-          padding: { x: 5, y: 3 },
-        },
-      ).setOrigin(0.5, 0.5).setDepth(12000);
-      handle.setInteractive({ useHandCursor: true, draggable: true });
-      const key = this.poseHandleKey(row.furnitureId, row.interaction, row.slotId);
-      handle.on("pointerdown", () => {
-        this.selectedPoseKey = key;
-        this.publishPoseState();
-      });
-      handle.on("drag", (_pointer, dragX, dragY) => {
-        this.dragPoseHandle(key, handle, dragX, dragY);
-      });
-      this.poseHandles.set(key, handle);
-    }
-    this.publishPoseState();
-  }
-
-  destroyPoseHandles() {
-    for (const handle of this.poseHandles.values()) {
-      handle.destroy();
-    }
-    this.poseHandles.clear();
-  }
-
-  dragPoseHandle(key, handle, dragX, dragY) {
-    const [furnitureId, interaction, slotId] = key.split("::");
-    const entry = this.furniture.get(furnitureId);
-    if (!entry) return;
-    this.applyPoseSlotPatch({
-      furnitureId,
-      interaction,
-      slotId,
-      anchor: {
-        x: Math.round(dragX - entry.state.position.x),
-        y: Math.round(dragY - entry.state.position.y),
-      },
-    });
-  }
-
-  /**
-   * 应用一次槽位改动。位置 / 大小 / 深度三样都在这里落, 保证:
-   *   1. entry.state.interactionSlots (数据源)
-   *   2. 手柄自身位置
-   *   3. 正在用这个槽的角色的贴图与层深 (否则用户看不到任何变化)
-   * 三者永远同步。depthOffset 传 null = 删除覆盖, 回退 ACTION_POSES 的默认值。
-   */
-  applyPoseSlotPatch(patch) {
-    const entry = this.furniture.get(patch?.furnitureId);
-    const bucket = entry?.state?.interactionSlots?.[patch.interaction];
-    const slot = Array.isArray(bucket) ? bucket.find((item) => item.id === patch.slotId) : null;
-    if (!entry || !slot) return;
-
-    if (patch.anchor) {
-      slot.anchor = {
-        x: Math.round(Number(patch.anchor.x) || 0),
-        y: Math.round(Number(patch.anchor.y) || 0),
-      };
-    }
-    if (Number.isFinite(Number(patch.scale))) slot.scale = Number(patch.scale);
-    if (patch.depthOffset === null) delete slot.depthOffset;
-    else if (Number.isFinite(Number(patch.depthOffset))) {
-      slot.depthOffset = Number(patch.depthOffset);
-    }
-
-    const handle = this.poseHandles.get(
-      this.poseHandleKey(patch.furnitureId, patch.interaction, patch.slotId),
-    );
-    if (handle) {
-      handle.setPosition(entry.state.position.x + slot.anchor.x, entry.state.position.y + slot.anchor.y);
-    }
-    for (const actor of this.actors.values()) {
-      if (actor.activeFurnitureAction?.furnitureId === patch.furnitureId) {
-        this.syncActorActionSlot(actor, entry);
-      }
-    }
-    this.refreshFurnitureActionVisual(patch.furnitureId);
-    this.publishPoseState();
-  }
-
-  /**
-   * 把槽位最新几何同步进角色的 activeFurnitureAction 快照。
-   * 不做这一步的话, placeActorAtFurnitureAction 读的还是旧快照, 拖了没反应。
-   */
-  syncActorActionSlot(actor, entry) {
-    const active = actor.activeFurnitureAction;
-    if (!active || !entry) return;
-    const bucket = entry.state.interactionSlots?.[active.interaction];
-    const slot = Array.isArray(bucket) ? bucket.find((item) => item.id === active.slotId) : null;
-    if (slot?.anchor) active.anchor = { ...slot.anchor };
-    active.scale = Number(slot?.scale) || Number(entry.state.actionScale) || 1;
-    active.depthOffset = optionalNumber(slot?.depthOffset);
-    actor.actionDepth = this.actionDepthFor(entry, active.interaction, active.depthOffset);
-  }
-
-  /** 摆位工具要提交的载荷: 只带改过的字段, 没设过的 scale / depthOffset 不提交,
-   *  后端收到就不动那两个键, 保留 ACTION_POSES 的默认行为。 */
-  poseSlotPayload() {
-    const payload = {};
-    for (const [furnitureId, entry] of this.furniture) {
-      const slots = entry.state.interactionSlots;
-      if (!slots || !Object.keys(slots).length) continue;
-      const perFurniture = {};
-      for (const [interaction, bucket] of Object.entries(slots)) {
-        if (!Array.isArray(bucket)) continue;
-        perFurniture[interaction] = bucket.filter((slot) => slot?.anchor).map((slot) => {
-          const row = { id: slot.id, anchor: { ...slot.anchor } };
-          if (Number.isFinite(Number(slot.scale))) row.scale = Number(slot.scale);
-          const depthOffset = optionalNumber(slot.depthOffset);
-          if (depthOffset !== null) row.depthOffset = depthOffset;
-          return row;
-        });
-      }
-      if (Object.keys(perFurniture).length) payload[furnitureId] = perFurniture;
-    }
-    return payload;
-  }
-
-  publishPoseState() {
-    window.dispatchEvent(new CustomEvent("room:pose-state", {
-      detail: {
-        enabled: Boolean(this.poseTuneMode),
-        roomId: this.currentRoomId,
-        rows: this.poseSlotEntries(),
-        selected: this.selectedPoseKey ?? null,
-      },
-    }));
-  }
-
   setBuildMode(enabled) {
     this.buildMode = Boolean(enabled);
     this.targetMarker?.setVisible(false);
@@ -3686,7 +3442,7 @@ export class RoomScene extends Phaser.Scene {
       //
       // ⚠️ 纯前端化 (2026-11): 还要排除「本地接管过编辑」的家具 ——
       //    槽位现在存在浏览器本地, 后端那份是旧快照, 覆盖回来等于「刚调完, 自己跳回去」。
-      if (!this.poseTuneMode && !locallyOwned) {
+      if (!locallyOwned) {
         if (remoteFurniture.interactionSlots
           && typeof remoteFurniture.interactionSlots === "object") {
           entry.state.interactionSlots = JSON.parse(

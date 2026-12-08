@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose56";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose57";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store1";
 
 const Phaser = globalThis.Phaser;
@@ -8,11 +8,6 @@ const actions = document.getElementById("room-actions");
 const buildToggle = document.getElementById("room-build-toggle");
 const buildRefresh = document.getElementById("room-build-refresh");
 const buildHint = document.getElementById("room-build-hint");
-const poseToggle = document.getElementById("room-pose-toggle");
-const posePanel = document.getElementById("room-pose-panel");
-const poseSlotList = document.getElementById("room-pose-slots");
-const poseScaleOut = document.getElementById("room-pose-scale");
-const poseSave = document.getElementById("room-pose-save");
 const cameraSlider = document.getElementById("room-camera-slider");
 const cameraZoom = document.getElementById("room-camera-zoom");
 const characterCards = document.getElementById("room-character-cards");
@@ -21,10 +16,6 @@ let latestCharacters = [];
 let latestAuthorityState = null;
 let noticeTimer = null;
 let buildMode = false;
-let poseMode = false;
-let poseRows = [];
-let poseSelectedKey = null;
-let poseRoomId = null;
 let serviceConnected = false;
 let roomViewportSize = { width: 1280, height: 720 };
 const roomService = new RoomServiceClient();
@@ -190,178 +181,6 @@ function setBuildMode(enabled) {
 
 buildToggle?.addEventListener("click", () => setBuildMode(!buildMode));
 
-// ============================================================================
-// 摆位工具 (2026-10-30)
-//
-// 用途: 把「角色做动作时落在哪、画多大、在哪一层」交给用户自己调。
-// 这是以后搬进 330 后「用户上传人物素材 → 拖动缩放定位 → 保存」的同一套界面,
-// 只是那时贴图来源从仓库文件换成用户上传的原图 (走 ACTION_POSES.*.free 那条路)。
-//
-// 三种调整手段:
-//   位置 —— 直接在画面里拖「家具·槽位」标签 (RoomScene 的 pose 手柄)
-//   大小 —— 下面的 放大 / 缩小
-//   层次 —— 下面的 前移 / 后移 (相对家具图层, 决定角色被家具挡住还是挡住家具)
-// 保存 —— 写回 interactionSlots (后端有 PUT /furniture/slots)。
-// ============================================================================
-
-function setPoseMode(enabled) {
-  poseMode = Boolean(enabled);
-  poseToggle?.setAttribute("aria-pressed", String(poseMode));
-  poseToggle?.classList.toggle("is-active", poseMode);
-  const label = poseToggle?.querySelector(".room-pose-toggle-label");
-  if (label) label.textContent = poseMode ? "完成摆位" : "摆位模式";
-  if (posePanel) posePanel.hidden = !poseMode;
-  if (!poseMode) {
-    poseRows = [];
-    poseSelectedKey = null;
-    renderPoseSlots();
-  }
-  if (poseMode && buildMode) setBuildMode(false);
-  window.dispatchEvent(new CustomEvent("room:pose-tune", { detail: { enabled: poseMode } }));
-}
-
-function selectedPoseRow() {
-  return poseRows.find((row) => poseHandleKeyOf(row) === poseSelectedKey) ?? null;
-}
-
-function poseHandleKeyOf(row) {
-  return `${row.furnitureId}::${row.interaction}::${row.slotId}`;
-}
-
-function renderPoseSlots() {
-  if (!poseSlotList) return;
-  poseSlotList.replaceChildren();
-  if (!poseMode) return;
-  if (poseRows.length === 0) {
-    const empty = document.createElement("li");
-    empty.className = "room-pose-empty";
-    empty.textContent = "这个房间还没有可摆位的交互槽";
-    poseSlotList.append(empty);
-    return;
-  }
-  for (const row of poseRows) {
-    const key = poseHandleKeyOf(row);
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "room-pose-slot";
-    button.classList.toggle("is-selected", key === poseSelectedKey);
-    button.textContent = row.label || `${row.furnitureId}·${row.slotId}`;
-    button.addEventListener("click", () => {
-      poseSelectedKey = key;
-      window.dispatchEvent(new CustomEvent("room:pose-select", {
-        detail: {
-          furnitureId: row.furnitureId,
-          interaction: row.interaction,
-          slotId: row.slotId,
-        },
-      }));
-      renderPoseSlots();
-    });
-    item.append(button);
-    poseSlotList.append(item);
-  }
-  const selected = selectedPoseRow();
-  if (poseScaleOut) {
-    poseScaleOut.textContent = selected
-      ? `${Math.round((Number(selected.scale) || 1) * 100)}%`
-      : "—";
-  }
-  if (poseSave) poseSave.disabled = !selected;
-}
-
-function patchSelectedPose(patch) {
-  const row = selectedPoseRow();
-  if (!row) return;
-  window.dispatchEvent(new CustomEvent("room:pose-slot", {
-    detail: {
-      furnitureId: row.furnitureId,
-      interaction: row.interaction,
-      slotId: row.slotId,
-      ...patch,
-    },
-  }));
-}
-
-poseToggle?.addEventListener("click", () => setPoseMode(!poseMode));
-
-posePanel?.addEventListener("click", (event) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const action = target.closest("button")?.dataset.poseAction;
-  if (!action) return;
-  event.preventDefault();
-  if (action === "bigger" || action === "smaller") {
-    const row = selectedPoseRow();
-    if (!row) return;
-    const current = Number(row.scale) || 1;
-    const step = action === "bigger" ? 0.05 : -0.05;
-    const next = Math.min(4, Math.max(0.05, Math.round((current + step) * 100) / 100));
-    patchSelectedPose({ scale: next });
-    return;
-  }
-  if (action === "front" || action === "back") {
-    const row = selectedPoseRow();
-    if (!row) return;
-    const current = row.depthOffset === null || row.depthOffset === undefined
-      ? 0
-      : Number(row.depthOffset);
-    const next = current + (action === "front" ? 1 : -1);
-    patchSelectedPose({ depthOffset: next });
-    return;
-  }
-  if (action === "reset-depth") {
-    patchSelectedPose({ depthOffset: null });
-  }
-});
-
-poseSave?.addEventListener("click", async () => {
-  const room = poseRoomId;
-  if (!room) return;
-  // 纯前端化 (2026-11): 只写浏览器本地, 不问后端 ——
-  // 以前这条是 PUT /furniture/slots 写 SQLite, 于是「调一次大小」必须停服 → 写库 → 起服。
-  //
-  // ⚠️ 内容必须取**场景里的完整槽位**, 不能从面板行重新拼:
-  //    面板行是显示用的视图, 重建会丢字段 (scale / scaleSet),
-  //    存回去等于把槽位改残 —— 实测主人坐姿贴图直接坏掉。
-  const scene = globalThis.__roomScene;
-  if (!scene?.saveFurnitureSlots || !scene?.furnitureSlotsSnapshot) {
-    window.dispatchEvent(new CustomEvent("room:notice", {
-      detail: { message: "场景还没准备好, 稍后再试" },
-    }));
-    return;
-  }
-  poseSave.disabled = true;
-  poseSave.textContent = "保存中…";
-  try {
-    const affected = [...new Set(poseRows.map((row) => row.furnitureId))];
-    for (const furnitureId of affected) {
-      const slots = scene.furnitureSlotsSnapshot(furnitureId);
-      if (!slots) continue;
-      scene.saveFurnitureSlots(furnitureId, { interactionSlots: slots });
-    }
-    window.dispatchEvent(new CustomEvent("room:notice", {
-      detail: { message: "位置和大小已保存(存在本地)" },
-    }));
-  } catch (error) {
-    window.dispatchEvent(new CustomEvent("room:notice", {
-      detail: { message: error.message || "保存失败" },
-    }));
-  } finally {
-    poseSave.textContent = "保存";
-    poseSave.disabled = false;
-  }
-});
-
-window.addEventListener("room:pose-state", (event) => {
-  const detail = event.detail ?? {};
-  poseRows = Array.isArray(detail.rows) ? detail.rows : [];
-  poseRoomId = detail.roomId ?? poseRoomId;
-  if (detail.selected && detail.selected !== poseSelectedKey) {
-    poseSelectedKey = detail.selected;
-  }
-  renderPoseSlots();
-});
 
 cameraSlider?.addEventListener("input", () => {
   window.dispatchEvent(new CustomEvent("room:camera-x", {
