@@ -219,6 +219,8 @@ const FURNITURE_NAMES = {
   "pet-zone": "宠物角",
   "cinema-tv": "家庭影院大屏",
   "cinema-sofa": "影院沙发",
+  // 2026-12-08: 用户新画的浴缸 (浴室)。
+  bathtub: "浴缸",
 };
 const INTERACTION_ACTIONS = {
   sleep: "sleeping",
@@ -541,7 +543,13 @@ export class RoomScene extends Phaser.Scene {
     // 必须在 loadRoomData() 之前 —— loadRoomData() 里的 centerOn() 要用修正后的 clamp。
     this.installZoomAwareCameraClamp();
     this.cleanupRoom();
-    const defaultRoomId = this.initialRoomFromAuthority()
+    // ?room=bathroom (2026-12-08): 直接打开某间房。
+    // 给用户看某间屋子的效果时不用先在客厅走门 —— 打开就是那间屋。
+    // 优先于 authority / defaultRoom (authority 只在 connect() 之后才会到)。
+    const urlRoom = new URLSearchParams(globalThis.location?.search ?? "").get("room");
+    const urlRoomValid = !!(urlRoom && this.roomBundle?.rooms?.some((r) => r.roomId === urlRoom));
+    const defaultRoomId = (urlRoomValid ? urlRoom : null)
+      ?? this.initialRoomFromAuthority()
       ?? this.roomBundle?.defaultRoom
       ?? "home";
     this.loadRoomData(defaultRoomId);

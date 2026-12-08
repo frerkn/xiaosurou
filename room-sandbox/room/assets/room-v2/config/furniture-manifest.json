@@ -33,6 +33,7 @@
     "v2-kitchen-cabinet-back": "room/assets/room-v2/game/furniture/kitchen-cabinet/back.png",
     "v2-coffee-bar-back": "room/assets/room-v2/game/furniture/coffee-bar/back.png?v=2",
     "v2-stool-back": "room/assets/room-v2/game/furniture/stool/back.png?v=1",
-    "v2-pet-zone-back": "room/assets/room-v2/game/furniture/pet-zone/back.png?v=2"
+    "v2-pet-zone-back": "room/assets/room-v2/game/furniture/pet-zone/back.png?v=2",
+    "v2-bathtub-back": "room/assets/room-v2/game/furniture/bathtub/back.png"
   }
 }

@@ -2858,6 +2858,14 @@
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first ——
 //     不 bump 手机上还是旧版, 表现是"小屋还弹那个旧面板 / 巡视还在烧主 API"。
 //   · 预缓存加 './room-sandbox/room/room-chat.js' (共 137 项)。
+//   · 2026-12-08 浴室新增用户新画的「浴缸」:
+//     贴图 room-sandbox/room/assets/room-v2/game/furniture/bathtub/back.png (运行时加载, 不进预缓存);
+//     manifest 加贴图键 v2-bathtub-back (?v=furniture8→furniture9);
+//     data/rooms/bathroom/initial-state.json 加家具 bathroom-bathtub-1 (含逐格 solid 遮罩)。
+//     ⚠️ bathroom/initial-state.json **在**预缓存清单里 → 必须跟着 CACHE_VERSION 一起 bump,
+//        否则手机上还是没有浴缸的旧种子数据。
+//   · 2026-12-08 小屋页支持 ?room=<roomId> 直接打开某间房 (例: room-sandbox/index.html?room=bathroom),
+//     方便直接看某间屋子的效果, 不用先在客厅走门。
 //   · 2026-12-08 用户要求删掉「摆位」那套 (原话:「我看见这个界面多了一个摆位,
 //     其实点那个建造模式按钮就可以挪动家具了, 你把这个摆位的相关删了吧」):
 //     room-sandbox/index.html 去掉 .room-pose-controls 整块; room.css 去掉 .room-pose-* ;
