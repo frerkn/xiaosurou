@@ -61,6 +61,15 @@ button {
   margin-bottom: 14px;
 }
 
+/* 顶栏右侧: 聊天开关 + LOCAL 徽章 (2026-12-08 补上聊天 UI 时加的) */
+.room-topbar-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .room-back {
   justify-self: start;
   display: inline-flex;
@@ -103,6 +112,8 @@ button {
 
 .room-chat-toggle {
   justify-self: end;
+  flex-shrink: 0;
+  white-space: nowrap;
   min-height: 42px;
   padding: 8px 14px;
   border: 1px solid rgba(255, 255, 255, 0.72);
@@ -148,6 +159,8 @@ button {
   flex-direction: column;
   width: min(390px, calc(100% - 40px));
   min-height: 0;
+  /* 2026-12-08: 别把整个画面盖死 —— 留一半给房间, 边聊边看得到人 */
+  max-height: 62%;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.88);
   border-radius: 22px;

@@ -22,6 +22,18 @@
 //     白跑的 Phaser 耗电。
 //   - PWA 被 iOS 强杀 → setInterval 就停 → AI 停止生活。
 //     这跟现有巡视是同一个命 (in-app-proactive-patrol.js 注释里也写了)。
+//
+// 【2026-12-08 调整: API 走【后台活动槽位】, 不是主 API】
+//   用户原话:「每十分钟一次巡视, 每次都调主API遭不住,
+//    先只给和用户聊天的时候调主API, 后台自主巡视的时候调后台活动API算了」
+//   → 本模块只管「后台自主巡视」, 一律 resolveApiSlotConfig('background'),
+//     不再碰主 API。写法照 modules/pet-speech.js (宠物屋说话也是走这个槽位)。
+//   → ⚠️ 只换【API】, 上下文一个字没少 (用户补充:
+//     「巡视也给全套, 我只是换API, 不是要精简内容」)
+//     —— 还是 buildProactiveContext 那套完整的:
+//     人设 / 预置提示词 / 记忆 / 世界书 / 多层总结 / 关联记忆 / 亲属卡 / 表情包 / 历史。
+//   → 用户在小屋里打字聊天走的是 330 主聊天框那条链路 (triggerAiResponse) → 主 API,
+//     那边的上下文也一样一个字没少。
 // ============================================================
 
 (function () {
@@ -35,6 +47,8 @@
   let intervalId = null;
   let running = false;
   let lastActionAt = 0;
+  /** 上一轮巡视实际用的 API (给日志看) */
+  let lastApiInfo = null;
 
   // ---------------------------------------------------------------- 配置
 
@@ -140,8 +154,94 @@
     return out;
   }
 
+  // ---------------------------------------------------------------- 后台活动 API
+
+  /**
+   * 后台活动槽位解析出来的配置, 是不是其实就是主 API (没单独配过)。
+   * 用来给用户一句准话 —— 不然他以为在省主 API, 其实一直在烧。
+   */
+  async function isEffectivelyMainApi(resolved) {
+    try {
+      if (typeof window.resolveApiSlotConfig !== 'function') return false;
+      // applyPool:false —— 比对的时候别去动主槽位的 Key 池轮询游标
+      const main = await window.resolveApiSlotConfig('main', { applyPool: false });
+      if (!main || !resolved) return false;
+      return main.proxyUrl === resolved.proxyUrl
+        && main.apiKey === resolved.apiKey
+        && main.model === resolved.model;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * 取「后台活动」槽位的 API 配置。
+   *
+   * 【用户原话】(2026-12-08)
+   *   「每十分钟一次巡视, 每次都调主API遭不住,
+   *    先只给和用户聊天的时候调主API, 后台自主巡视的时候调后台活动API算了」
+   *
+   * 写法照 modules/pet-speech.js 的 resolveApiConfig() ——
+   *   宠物屋每 15 分钟自己嘟囔也是走后台活动槽位, 不是主 API。
+   *
+   * 链: 后台活动槽位 → 老字段 background* → 主 API (兜底)
+   */
+  async function resolveBackgroundApi() {
+    const cfg = (window.state && window.state.apiConfig) || {};
+    let resolved = null;
+    try {
+      if (typeof window.resolveApiSlotConfig === 'function') {
+        resolved = await window.resolveApiSlotConfig('background');
+      }
+    } catch (e) {
+      console.warn('[花园小屋] 解析后台活动 API 槽位失败:', (e && e.message) || e);
+    }
+
+    if (resolved && resolved.proxyUrl && resolved.apiKey && resolved.model) {
+      const sameAsMain = await isEffectivelyMainApi(resolved);
+      if (sameAsMain) {
+        console.warn('[花园小屋] ⚠️「后台活动」API 还没单独配过, 这一轮其实还是主 API。'
+          + ' 去 API 设置 → 后台活动 槽位 单独挑一个便宜的预设, 才真省钱。');
+      }
+      return {
+        proxyUrl: resolved.proxyUrl,
+        apiKey: resolved.apiKey,
+        model: resolved.model,
+        sameAsMain: sameAsMain
+      };
+    }
+
+    if (cfg.backgroundProxyUrl && cfg.backgroundApiKey && cfg.backgroundModel) {
+      return {
+        proxyUrl: cfg.backgroundProxyUrl,
+        apiKey: cfg.backgroundApiKey,
+        model: cfg.backgroundModel,
+        sameAsMain: false
+      };
+    }
+
+    return {
+      proxyUrl: cfg.proxyUrl,
+      apiKey: cfg.apiKey,
+      model: cfg.model,
+      sameAsMain: true
+    };
+  }
+
   // ---------------------------------------------------------------- 调 LLM
 
+  /**
+   * 问一次后台活动 API: 让 AI 决定这会儿在屋里干什么。
+   *
+   * ⚠️ 走【后台活动槽位】不是主 API (用户 2026-12-08 拍板:
+   *    「先只给和用户聊天的时候调主API, 后台自主巡视的时候调后台活动API」)
+   *
+   * ⚠️ 但【上下文一个字没少】(用户 2026-12-08 补充:
+   *    「巡视也给全套, 我只是换API, 不是要精简内容」)
+   *   → 还是用 buildProactiveContext 那套完整的:
+   *     人设 / 预置提示词 / 记忆 / 世界书 / 多层总结 / 关联记忆 / 亲属卡 / 表情包 / 历史
+   *   → 只把【发请求的地址/密钥/模型】换成后台活动槽位。
+   */
   async function askLLM(chat) {
     if (typeof window.buildProactiveContext !== 'function') {
       throw new Error('buildProactiveContext 不可用 (ai-group.js 可能没加载)');
@@ -158,6 +258,7 @@
       }
     } catch (e) { /* ignore */ }
 
+    // 上下文: 主聊天框那套完整的 (人设/记忆/世界书/多层总结/关联记忆/亲属卡/表情包)
     const ctx = await window.buildProactiveContext(chat, { queryText: '花园小屋自主生活' });
 
     const prompt = `【系统提示：花园小屋自主生活】
@@ -184,23 +285,33 @@ ${scene}
       { role: 'user', content: prompt }
     ];
 
-    const isGemini = String(ctx.proxyUrl || '').includes('generativelanguage.googleapis.com');
+    const api = await resolveBackgroundApi();
+    if (!api.proxyUrl || !api.apiKey || !api.model) {
+      throw new Error('后台活动 API 没配置');
+    }
+    lastApiInfo = {
+      model: api.model,
+      sameAsMain: !!api.sameAsMain,
+      host: String(api.proxyUrl).replace(/\/+$/, '').replace(/^https?:\/\//, '').split('/')[0]
+    };
+
+    const isGemini = String(api.proxyUrl || '').includes('generativelanguage.googleapis.com');
     const useMainApiProxy = !isGemini
       && typeof window.fetchViaOpenAICompatibleProxy === 'function'
       && typeof window.isMainApiProxyEnabled === 'function'
       && window.isMainApiProxyEnabled();
-    const chatCompletionsUrl = `${String(ctx.proxyUrl).replace(/\/+$/, '')}/chat/completions`;
+    const chatCompletionsUrl = `${String(api.proxyUrl).replace(/\/+$/, '')}/chat/completions`;
 
-    const payload = { model: ctx.model, messages, temperature: 0.9 };
+    const payload = { model: api.model, messages, temperature: 0.9 };
 
     let response;
     if (isGemini) {
       const toGeminiFn = window.toGeminiRequestData;
       if (typeof toGeminiFn === 'function') {
-        const geminiConfig = toGeminiFn(ctx.model, ctx.apiKey, ctx.systemPrompt, messages.slice(1));
+        const geminiConfig = toGeminiFn(api.model, api.apiKey, ctx.systemPrompt, messages.slice(1));
         response = await fetch(geminiConfig.url, geminiConfig.data);
       } else {
-        response = await fetch(`${ctx.proxyUrl.replace(/\/+$/, '')}/v1beta/models/${ctx.model}:generateContent`, {
+        response = await fetch(`${api.proxyUrl.replace(/\/+$/, '')}/v1beta/models/${api.model}:generateContent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ contents: messages.slice(1) })
@@ -208,16 +319,16 @@ ${scene}
       }
     } else if (useMainApiProxy) {
       response = await window.fetchViaOpenAICompatibleProxy({
-        baseUrl: ctx.proxyUrl,
+        baseUrl: api.proxyUrl,
         targetPath: '/chat/completions',
-        apiKey: ctx.apiKey,
+        apiKey: api.apiKey,
         payload,
         method: 'POST'
       });
     } else {
       response = await fetch(chatCompletionsUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${ctx.apiKey}` },
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${api.apiKey}` },
         body: JSON.stringify(payload)
       });
     }
@@ -339,7 +450,9 @@ ${scene}
       lastActionAt = Date.now();
       console.log(`[花园小屋] ✅ 自主行动: ${parsed.actions.map(a => a.action).join(',') || '(只是说话)'}`
         + ` / 台词: ${parsed.text ? '「' + parsed.text.substring(0, 30) + '」' : '(无)'}`
-        + ` / 用户${visible ? '在小屋里' : '不在小屋里'}`);
+        + ` / 用户${visible ? '在小屋里' : '不在小屋里'}`
+        + ` / API: ${lastApiInfo ? (lastApiInfo.sameAsMain ? '⚠️主API(后台槽位没单独配)' : '后台活动槽位')
+          + ' ' + lastApiInfo.model + ' @' + lastApiInfo.host : '未知'}`);
       return { actions: parsed.actions, text: parsed.text, results: results, visible: visible };
     } catch (e) {
       console.error('[花园小屋] 自主生活失败:', e.message);
@@ -380,6 +493,9 @@ ${scene}
     tick: runTick,
     isRunning: () => !!intervalId,
     parseAutonomy: parseAutonomy,
+    // 2026-12-08: 给探针/调试用 —— 确认后台巡视真的走后台活动槽位
+    resolveBackgroundApi: resolveBackgroundApi,
+    getLastApiInfo: () => lastApiInfo
   };
 
   // 页面加载后自动启动

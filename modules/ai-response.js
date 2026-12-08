@@ -1717,18 +1717,43 @@ ${interjectionList}
       out.push(msg);
     }
 
-    if (collected.length && typeof window.gardenRoomRunActions === 'function') {
-      try { window.gardenRoomRunActions(collected); }
+    // 一次 AI 回复只冒【一个】气泡。
+    //
+    // ⚠️ 两个坑:
+    //   ① 一次 AI 回复常常拆成好几条短气泡 (330 的「对话节奏铁律」就要求拆)。
+    //      小屋里同一个角色只能有一个头顶气泡 —— 逐条冒的话, 后一条会把前一条顶掉,
+    //      用户只看得见最后一句。所以要把多段合并成一段。
+    //   ② 如果这次回复里还带一个 say 指令, 它也会冒泡 → 连着冒两次,
+    //      后一个把前一个顶掉。所以 say 的台词并进台词里, say 动作本身不再单独执行。
+    const sayTexts = [];
+    const execActions = [];
+    for (const a of collected) {
+      if (a && a.action === 'say') {
+        if (a.text) sayTexts.push(String(a.text).trim());
+      } else {
+        execActions.push(a);
+      }
+    }
+    if (execActions.length && typeof window.gardenRoomRunActions === 'function') {
+      try { window.gardenRoomRunActions(execActions); }
       catch (e) { console.warn('[小屋指令] 执行失败:', e); }
     }
 
-    // 台词同步冒泡 (只有用户正在小屋里时才真发出去)
+    // 台词同步冒泡 (只有用户正在小屋里时才真发出去;
+    // 气泡只显示摘要, 全文在聊天面板里 —— 见 room-host.js 的 speakInRoom)
     if (typeof window.gardenRoomSpeak === 'function') {
+      const texts = [];
       for (const msg of out) {
         if (msg && (msg.type === 'text' || msg.type === 'voice_message')
           && typeof msg.content === 'string' && msg.content.trim()) {
-          try { window.gardenRoomSpeak(msg.content); } catch (e) { /* noop */ }
+          texts.push(msg.content.trim());
         }
+      }
+      for (const s of sayTexts) {
+        if (s && texts.indexOf(s) < 0) texts.push(s);
+      }
+      if (texts.length) {
+        try { window.gardenRoomSpeak(texts.join('\n')); } catch (e) { /* noop */ }
       }
     }
     return out;

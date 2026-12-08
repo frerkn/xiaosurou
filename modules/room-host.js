@@ -241,6 +241,10 @@
       ready = true;
       pushIdentity();          // 名字同步: 房间一就绪就把最新的角色名推过去
       refreshContext();        // 顺手拉一次房间状态, 提示词里就能说清"屋里有啥"
+      // 告诉小屋「屋里的人是谁」—— 聊天面板顶上那一行
+      resolveIdentity().then(function (identity) {
+        postToFrame({ type: 'room:chat', session: identity.companion.name || '屋里的人' });
+      });
     } else if (d.type === 'room:closed') {
       closeGardenRoom();
     } else if (d.type === 'room:commandResult') {
@@ -250,6 +254,12 @@
         pending.delete(d.id);
         entry.resolve(d.result || { ok: false, error: 'no_result' });
       }
+    } else if (d.type === 'room:chat') {
+      // 小屋里用户说的话 → 写进主聊天框的同一个会话
+      handleRoomChat(d.text);
+    } else if (d.type === 'room:notice') {
+      // 小屋问宿主要东西 (目前只有状态条)
+      // noop: 预留
     }
   });
 
@@ -378,6 +388,71 @@
     return cachedRulesEnabled ? buildActionRules() : '';
   }
 
+  // ---------------------------------------------------------------- 小屋聊天
+
+  /**
+   * 小屋里用户发的话 → 写进【主聊天框的同一个会话】。
+   *
+   * 【为什么绕这一圈】
+   *   在小屋里另起一套 LLM 调用, 人设/预置提示词/记忆/世界书就会跟主聊天框对不上
+   *   (用户原话:「这里面男娃的API记得带上和主聊天框一样的内容, 人设, 预置提示词,
+   *   记忆, 世界书」)。
+   *   所以这里只做一件事 —— 把它变成主聊天框的一条用户消息, 然后走
+   *   triggerAiResponse() 那条完整链路: API 配置、预置提示词模板、人设、
+   *   长期记忆、世界书、多层总结、关联记忆、工具循环, 全在里面。
+   *   回复会落进同一段历史 (退出小屋回 330 聊天能接着看), 同时在小屋里冒气泡。
+   */
+  async function handleRoomChat(text) {
+    var body = String(text == null ? '' : text).trim();
+    if (!body) return;
+
+    var st = global.state;
+    var chat = (st && st.chats && st.activeChatId) ? st.chats[st.activeChatId] : null;
+    if (!chat) {
+      notifyRoom('屋里现在没有聊天对象。');
+      return;
+    }
+
+    // 主聊天框的标准用户消息格式 (照 init-event-bindingsA.js 的 send-btn)
+    var msg = { role: 'user', content: body, timestamp: Date.now() };
+    chat.history.push(msg);
+    try {
+      if (global.db && global.db.chats && global.db.chats.put) await global.db.chats.put(chat);
+    } catch (e) {
+      console.warn('[花园小屋] 消息落库失败:', e.message);
+    }
+
+    // 主聊天框那边也显示这一条 (退出小屋回 330 能看到完整对话)
+    try {
+      if (typeof global.appendMessage === 'function') global.appendMessage(msg, chat);
+      if (typeof global.renderChatList === 'function') global.renderChatList();
+    } catch (e) { /* noop */ }
+
+    // 告诉小屋"正在输入"
+    postToFrame({ type: 'room:chat', state: 'typing' });
+
+    // 主聊天框那边正在生成的话, 等它完, 别抢同一个通道
+    if (global.isGenerating) {
+      await new Promise(function (resolve) { setTimeout(resolve, 1500); });
+    }
+
+    try {
+      if (typeof global.triggerAiResponse === 'function') {
+        await global.triggerAiResponse();
+      } else {
+        notifyRoom('聊天功能没加载好, 回 330 聊天试试。');
+      }
+    } catch (e) {
+      console.warn('[花园小屋] AI 回复失败:', e.message);
+      notifyRoom('他这会儿没回上话。');
+    }
+  }
+
+  /** 往小屋里喊一句话 (状态条)。 */
+  function notifyRoom(text) {
+    postToFrame({ type: 'room:notice', text: String(text || '') });
+  }
+
   // ---------------------------------------------------------------- 对外接口
 
   /**
@@ -427,7 +502,13 @@
   }
 
   /**
-   * 把 AI 在 330 聊天里说的话同步到小屋里冒气泡。
+   * 把 AI 在 330 聊天里说的话同步到小屋里。
+   *
+   * 两处都到, 但内容不同:
+   *   ① 聊天面板的消息记录 (room-chat.js 渲染) —— **全文**
+   *   ② companion 头顶的粉白气泡 (kind:'say') —— **摘要**
+   *      ⚠️ 气泡是世界坐标里的方块, 一段长回复能把它撑到屏幕外,
+   *         所以气泡只放前面一小截, 全文去聊天面板看。
    *
    * 只在【用户正在小屋里】时同步 —— 用户不在屋里时冒了也看不见,
    * 那种情况下的话会写进 330 聊天历史 (见 room-proactive.js)。
@@ -435,7 +516,11 @@
   function speakInRoom(text) {
     var body = String(text == null ? '' : text).trim();
     if (!body || !frame || !visible) return Promise.resolve({ ok: false, error: 'room_not_visible' });
-    return requestCommand({ kind: 'say', text: body }, 8000);
+    // ① 聊天记录: 全文
+    postToFrame({ type: 'room:chat', role: 'ai', text: body });
+    // ② 头顶气泡: 摘要
+    var brief = body.length > 60 ? body.slice(0, 60) + '…' : body;
+    return requestCommand({ kind: 'say', text: brief }, 8000);
   }
 
   /**
