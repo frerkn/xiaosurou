@@ -3402,6 +3402,111 @@
   }
 
   // ============================================================
+  // 爸爸妈妈（谁是谁）· 2026-12-09
+  //   用户原话:「现在宠物屋的宠物分不清谁是爸爸谁是妈妈」
+  //   → 在【小屋管理】里加一个选项: 谁是爸爸 (我 / TA)。
+  //
+  //   【为什么存【相对】而不是存名字】
+  //     宠物是在【当前聊天】里说话的, AI 家长 = 那个会话里的角色 ——
+  //     换个角色, "TA 是爸爸" 这个说法照样成立; 存名字反而会串。
+  //
+  //   【为什么默认是【没定】】
+  //     没定就保持原来的说法(只叫「爸爸妈妈」, 不判谁是谁) ——
+  //     别替用户瞎定性别。之前提示词里是刻意不判的(见 pet-speech.js)。
+  // ============================================================
+  const PARENT_DAD_KEY = 'petNestParentDad';
+
+  /** 谁是爸爸: 'user' | 'ai' | ''(没定) */
+  function parentDad() {
+    try {
+      const v = String(localStorage.getItem(PARENT_DAD_KEY) || '').trim();
+      return (v === 'user' || v === 'ai') ? v : '';
+    } catch (e) { return ''; }
+  }
+
+  function setParentDad(v) {
+    try {
+      const val = (v === 'user' || v === 'ai') ? v : '';
+      if (val) localStorage.setItem(PARENT_DAD_KEY, val);
+      else localStorage.removeItem(PARENT_DAD_KEY);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /** 家长是谁 (显示用真名) —— 用户昵称 + 当前聊天的角色名 */
+  function parentsContext() {
+    const state = window.state || {};
+    let chat = null;
+    try {
+      const id = state.activeChatId;
+      if (id && state.chats && state.chats[id]) chat = state.chats[id];
+    } catch (e) { /* ignore */ }
+    if (!chat) {
+      try {
+        if (window.PetSpeech && typeof window.PetSpeech.mostRecentChat === 'function') {
+          chat = window.PetSpeech.mostRecentChat();
+        }
+      } catch (e) { /* ignore */ }
+    }
+    let user = '';
+    let ai = '';
+    try {
+      user = (chat && chat.settings && chat.settings.myNickname)
+        || (state.qzoneSettings && state.qzoneSettings.nickname) || '';
+      // ⚠️ '{{user}}' 是没设昵称时的模板占位符 —— 直接显示出去就是一串占位符
+      if (!user || user === '{{user}}') user = '我';
+      ai = (chat && (chat.name || chat.originalName)) || '';
+      if (ai === '{{user}}') ai = '';
+    } catch (e) { /* ignore */ }
+    return { user: user, ai: ai };
+  }
+
+  /** 小屋管理面板里的「爸爸妈妈」那一栏 */
+  function renderParentsBlock() {
+    const sel = el('pn-parent-dad');
+    if (!sel) return;
+    const ctx = parentsContext();
+    const aiName = ctx.ai || 'TA';
+
+    // 选项文字要带真名 → 每次渲染都更新文字(只建一次 option)
+    const texts = {
+      '': '还没定（宝宝照旧叫「爸爸妈妈」）',
+      user: '我是爸爸（' + ctx.user + '）',
+      ai: 'TA 是爸爸（' + aiName + '）'
+    };
+    if (!sel.options || sel.options.length !== 3) {
+      sel.innerHTML = '';
+      ['', 'user', 'ai'].forEach(function (v) {
+        const opt = document.createElement('option');
+        opt.value = v;
+        sel.appendChild(opt);
+      });
+    }
+    for (let i = 0; i < sel.options.length; i++) {
+      sel.options[i].textContent = texts[sel.options[i].value] || '';
+    }
+    const dad = parentDad();
+    if (sel.value !== dad) sel.value = dad;
+
+    const hint = el('pn-parent-dad-hint');
+    if (hint) {
+      if (dad === 'user') {
+        hint.textContent = '那宝宝就会管 ' + ctx.user + ' 叫爸爸、管 ' + aiName + ' 叫妈妈。';
+      } else if (dad === 'ai') {
+        hint.textContent = '那宝宝就会管 ' + aiName + ' 叫爸爸、管 ' + ctx.user + ' 叫妈妈。';
+      } else {
+        hint.textContent = '还没定 —— 宝宝只会说「爸爸妈妈」，分不清谁是谁。定一下它说话就分得清了。';
+      }
+    }
+
+    sel.onchange = function () {
+      setParentDad(sel.value);
+      renderParentsBlock();
+      showToastSafe(sel.value ? '记住了，宝宝知道谁是谁了' : '改回不分先后', 'success');
+    };
+  }
+
+  // ============================================================
   // 小屋管理（齿轮按钮）：规则说明 + 放弃一只宠物
   //   【用户原话 2026-10-25】「如果这个宠物不想养了可以删除吗」
   // ============================================================
@@ -3422,6 +3527,8 @@
     }
     // ⚠️【2026-10-30】初始形象（垫图）那一栏也在这儿 → 开面板就重画
     try { renderSpeciesList(); } catch (e) { /* 忽略 */ }
+    // 「爸爸妈妈」那一栏也在这儿 (2026-12-09)
+    try { renderParentsBlock(); } catch (e) { /* 忽略 */ }
     const host = el('pn-manage-list');
     if (!host) return;
     host.replaceChildren();
@@ -4993,6 +5100,10 @@ function careActionForButton(btnId) {
     setSpeciesImage,
     clearSpeciesImage,
     renderSpeciesList,
+    // 🔴 2026-12-09: 「谁是爸爸」(没定 / 我 / TA) —— 宠物说话时照这个分爸爸妈妈
+    parentDad,
+    setParentDad,
+    renderParentsBlock,
     adopt,
     care,
     recordConversation,

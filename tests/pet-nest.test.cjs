@@ -67,7 +67,7 @@ function verGE(actual, floor) {
 // ============================================================
 // 把 pet-nest.js 塞进 vm 沙箱, 取出纯规则
 // ============================================================
-function loadRules() {
+function loadPetNestSandbox() {
   const src = read('modules/pet-nest.js');
   const store = {};
   const sandbox = {
@@ -80,7 +80,8 @@ function loadRules() {
     crypto: { randomUUID: () => 'test-uuid-0000' },
     localStorage: {
       getItem: (k) => (k in store ? store[k] : null),
-      setItem: (k, v) => { store[k] = String(v); }
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: (k) => { delete store[k]; }
     },
     // 备份/恢复要用 Blob ↔ base64（Node 18+ 自带）
     Blob,
@@ -101,7 +102,79 @@ function loadRules() {
   if (!sandbox.window.PetNest || !sandbox.window.PetNest.rules) {
     throw new Error('pet-nest.js 没暴露 window.PetNest.rules');
   }
-  return sandbox.window.PetNest.rules;
+  return { api: sandbox.window.PetNest, store: store };
+}
+
+function loadRules() {
+  return loadPetNestSandbox().api.rules;
+}
+
+/**
+ * 造一个能跑【小屋管理 · 爸爸妈妈那一栏】的沙箱。
+ * 给它一个假的 <select> 和假的提示文本节点, 看渲染出来的东西对不对。
+ */
+function loadParentsPanel() {
+  const src = read('modules/pet-nest.js');
+  const store = {};
+
+  function fakeOption(value) {
+    return { value: value, textContent: '' };
+  }
+  function fakeSelect() {
+    const sel = {
+      value: '',
+      options: [],
+      onchange: null,
+      _opts: [],
+      appendChild(o) { this._opts.push(o); this.options = this._opts; },
+      set innerHTML(v) { if (!v) { this._opts = []; this.options = []; } },
+      get innerHTML() { return ''; }
+    };
+    return sel;
+  }
+  const select = fakeSelect();
+  const hint = { textContent: '' };
+
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    TextEncoder,
+    crypto: { randomUUID: () => 'test-uuid-0000' },
+    localStorage: {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: (k) => { delete store[k]; }
+    },
+    Blob,
+    btoa,
+    atob,
+    state: {
+      activeChatId: 'c1',
+      chats: {
+        c1: { id: 'c1', name: '小雅', settings: { myNickname: '阿乐' } }
+      }
+    },
+    document: {
+      readyState: 'loading',
+      addEventListener() {},
+      querySelectorAll: () => [],
+      getElementById: (id) => {
+        if (id === 'pn-parent-dad') return select;
+        if (id === 'pn-parent-dad-hint') return hint;
+        return null;
+      },
+      createElement: (tag) => (tag === 'option' ? fakeOption('') : { width: 0, height: 0, getContext: () => null })
+    },
+    Dexie: function () { throw new Error('规则测试不该碰 Dexie'); }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(src, sandbox, { filename: 'pet-nest.js' });
+  return { api: sandbox.window.PetNest, store: store, select: select, hint: hint };
 }
 
 // ============================================================
@@ -999,11 +1072,95 @@ section('接线: 行为信号上报到宠物屋');
     /if \(limit > 0 && used >= limit\)/.test(nestSrc));
 }
 
+// ============================================================
+// 爸爸妈妈（谁是谁）· 2026-12-09
+//   用户原话:「现在宠物屋的宠物分不清谁是爸爸谁是妈妈」
+// ============================================================
+section('规则: 谁是爸爸（没定 / 我 / TA）');
+{
+  const S = loadPetNestSandbox();
+  const api = S.api;
+
+  check('默认是「没定」', api.parentDad() === '');
+  api.setParentDad('user');
+  check('设成「我」→ 读回来是 user', api.parentDad() === 'user');
+  check('存的是 petNestParentDad 这个键', S.store.petNestParentDad === 'user');
+  api.setParentDad('ai');
+  check('设成「TA」→ 读回来是 ai', api.parentDad() === 'ai');
+  api.setParentDad('');
+  check('设成空 → 清掉（回到没定）', api.parentDad() === '' && !('petNestParentDad' in S.store));
+  api.setParentDad('乱写');
+  check('非法值 → 当没定', api.parentDad() === '');
+  check('顶层导出了 parentDad/setParentDad',
+    typeof api.parentDad === 'function' && typeof api.setParentDad === 'function');
+}
+
+section('界面: 「爸爸妈妈」那一栏渲染');
+{
+  const P = loadParentsPanel();
+  P.api.renderParentsBlock();
+
+  check('下拉建出三个选项', P.select.options.length === 3, 'options = ' + P.select.options.length);
+  const texts = P.select.options.map(o => o.textContent);
+  check('选项里有「还没定」', /还没定/.test(texts[0] || ''), texts[0]);
+  check('「我是爸爸」那项带上了你的真名(阿乐)', /阿乐/.test(texts[1] || ''), texts[1]);
+  check('「TA 是爸爸」那项带上了角色真名(小雅)', /小雅/.test(texts[2] || ''), texts[2]);
+  check('默认选中「还没定」', P.select.value === '', 'value = ' + P.select.value);
+  check('提示文案说「还没定」', /还没定/.test(P.hint.textContent), P.hint.textContent);
+
+  // 选了「我是爸爸」→ 提示文案要写明怎么叫
+  P.api.setParentDad('user');
+  P.api.renderParentsBlock();
+  check('选「我是爸爸」→ 下拉选中 user', P.select.value === 'user');
+  check('提示写明「管 阿乐 叫爸爸、管 小雅 叫妈妈」',
+    /阿乐/.test(P.hint.textContent) && /爸爸/.test(P.hint.textContent) && /小雅/.test(P.hint.textContent) && /妈妈/.test(P.hint.textContent),
+    P.hint.textContent);
+
+  P.api.setParentDad('ai');
+  P.api.renderParentsBlock();
+  check('选「TA 是爸爸」→ 提示里 小雅 是爸爸',
+    /小雅/.test(P.hint.textContent) && P.hint.textContent.indexOf('小雅') < P.hint.textContent.indexOf('爸爸'),
+    P.hint.textContent);
+
+  // 改下拉 → 要真的写进 localStorage
+  P.select.value = 'user';
+  if (typeof P.select.onchange === 'function') P.select.onchange();
+  check('改下拉会写进 localStorage', P.store.petNestParentDad === 'user', String(P.store.petNestParentDad));
+}
+
+section('接线: 爸爸妈妈这一栏');
+{
+  const html = read('index.html');
+  check('小屋管理弹窗里有「谁是爸爸」下拉', html.includes('id="pn-parent-dad"'));
+  check('下拉有三个选项（没定 / 我 / TA）',
+    html.includes('<option value="">还没定') &&
+    html.includes('<option value="user">我是爸爸</option>') &&
+    html.includes('<option value="ai">TA 是爸爸</option>'));
+  check('有提示文案容器', html.includes('id="pn-parent-dad-hint"'));
+  check('「爸爸妈妈」这一栏在【小屋管理弹窗】里',
+    html.indexOf('id="pn-manage-dialog"') < html.indexOf('id="pn-parent-dad"') &&
+    html.indexOf('id="pn-parent-dad"') < html.indexOf('id="pn-adopt-dialog"'));
+
+  const css = read('css/pet-nest.css');
+  check('css 里有 .pn-parents-block', css.includes('.pn-parents-block'));
+  check('css 里有 #pn-parent-dad', css.includes('#pn-parent-dad'));
+
+  const petNest = read('modules/pet-nest.js');
+  check('pet-nest.js 里存的是相对值(我/TA), 不是名字',
+    petNest.includes('petNestParentDad') && petNest.includes("'user'") && petNest.includes("'ai'"));
+
+  const speech = read('modules/pet-speech.js');
+  check('pet-speech.js 读的是 PetNest.parentDad()', speech.includes('window.PetNest.parentDad'));
+  check('pet-speech.js 会把「是你的爸爸/妈妈」写进提示词',
+    speech.includes('是你的爸爸') && speech.includes('是你的妈妈'));
+  check('pet-speech.js 默认还是「不判谁是谁」那条老路',
+    speech.includes('是你的两个家长，你管他们叫爸爸妈妈'));
+}
+
 section('接线: index.html');
 {
   const html = read('index.html');
-  check('有宠物屋屏 #pet-nest-screen', html.includes('id="pet-nest-screen"'));
-  check('有桌宠挂件容器 #pn-desktop-pet', html.includes('id="pn-desktop-pet"'));
+  check('有宠物屋屏 #pet-nest-screen', html.includes('id="pet-nest-screen"'));  check('有桌宠挂件容器 #pn-desktop-pet', html.includes('id="pn-desktop-pet"'));
   check('桌宠菜单有「进入小屋」', html.includes('id="pn-desktop-pet-enter"'));
   check('桌宠菜单有隐藏/显示开关', html.includes('id="pn-desktop-pet-toggle"'));
   check('引用了 pet-nest.js', /src="modules\/pet-nest\.js\?v=/.test(html));

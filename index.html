@@ -434,14 +434,14 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                         modules/reading-room.js 0.1.8 → 0.1.9。
        新增回归: tests/companion-api-preset.test.cjs。
        ⚠️ index.html 自己不带 ?v=，SW 对它是 cache-first → 必须 bump CACHE_VERSION。 -->
-  <script src="modules/pet-nest.js?v=0.0.41" defer></script>
+  <script src="modules/pet-nest.js?v=0.0.42" defer></script>
   <!-- 宠物屋的生图模块 (可选, 没有生图通道时宠物照样长大, 只是不换模样)
        必须在 pet-nest.js 之后 —— 它要拿 PetNest.getDb() 往同一个库存资产。 -->
   <script src="modules/pet-image.js?v=0.0.9" defer></script>
   <!-- 宠物说话系统 (宠物自己开口)
        必须在 pet-nest.js 之后 —— 它要拿 PetNest.listPets() 和 rules.dimensionScores()。 -->
-  <script src="modules/pet-speech.js?v=0.0.7" defer></script>
-  <link rel="stylesheet" href="css/pet-nest.css?v=0.0.20">
+  <script src="modules/pet-speech.js?v=0.0.8" defer></script>
+  <link rel="stylesheet" href="css/pet-nest.css?v=0.0.21">
   <!-- 主入口（最后加载，调用 init） -->
   <script src="modules/init-and-state.js?v=0.0.87" defer></script>
   <!-- 第九层：DOMContentLoaded 外部的独立模块 -->
@@ -9014,6 +9014,20 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
       </p>
       <div id="pn-species-list" class="pn-species-list"></div>
       <input type="file" id="pn-species-input" accept="image/*" style="display:none;">
+    </div>
+    <!-- 爸爸妈妈（谁是谁）· 2026-12-09
+         用户原话：「现在宠物屋的宠物分不清谁是爸爸谁是妈妈」
+         → 这里定一下谁是爸爸, 宝宝说话时就会这么叫。
+         存的是【相对】(我 / TA) 不是名字 —— 换个聊天角色也不会串。
+         没定 = 保持原样(只叫「爸爸妈妈」, 不判谁是谁)。 -->
+    <div class="pn-parents-block">
+      <h3 class="pn-species-title">爸爸妈妈</h3>
+      <p class="pn-quiet pn-species-hint" id="pn-parent-dad-hint"></p>
+      <select id="pn-parent-dad">
+        <option value="">还没定（宝宝照旧叫「爸爸妈妈」）</option>
+        <option value="user">我是爸爸</option>
+        <option value="ai">TA 是爸爸</option>
+      </select>
     </div>
     <div id="pn-manage-list" class="pn-manage-list"></div>
     <div class="pn-actions">

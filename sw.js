@@ -2895,7 +2895,21 @@
 //     330--main/index.html 也不带 ?v= (走 '/index.html' 那条 cache-first)
 //     ⇒ 不 bump 手机上还是旧版, 改动等于没改。
 //   ?v= bump: couple-space.js 0.0.42→0.0.43 (新挂 modules/couple-album-store.js?v=0.0.1)。
-const CACHE_VERSION = 'v0.2.180.0';
+//
+// v0.2.181.0 (2026-12-09): 宠物屋 —— 宝宝分不清谁是谁爸谁是谁妈。
+//   症状: 用户实测「现在宠物屋的宠物分不清谁是爸爸谁是妈妈」。
+//   改动:
+//   · 小屋管理(齿轮)面板里加一栏「爸爸妈妈」: 谁是爸爸 (没定 / 我 / TA);
+//   · 存的是【相对值】(我 / TA) 不是名字 —— 宠物是在【当前聊天】里说话的,
+//     AI 家长 = 那个会话的角色, 换个角色「TA 是爸爸」照样成立, 存名字反而会串;
+//   · 默认「没定」→ 提示词还是老样子(只叫「爸爸妈妈」, 不判谁是谁),
+//     别替用户瞎定 —— 之前提示词里是刻意不判的(见 pet-speech.js 硬规矩⑤);
+//   · 用户定了之后, 宠物说话才写明「X 是你的爸爸, Y 是你的妈妈」;
+//   · 顺带修: 用户昵称是 '{{user}}' 占位符时不再漏到提示词/界面上。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first。
+//   ?v= bump: pet-nest.js 0.0.41→0.0.42、pet-speech.js 0.0.7→0.0.8、
+//             css/pet-nest.css 0.0.20→0.0.21。
+const CACHE_VERSION = 'v0.2.181.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

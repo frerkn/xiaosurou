@@ -237,13 +237,23 @@
       L.push('- ' + rel);
     }
 
-    // ---- 你的两个家长（不判谁是谁）----
+    // ---- 你的两个家长 ----
+    //   ⚠️ 默认【不判谁是谁】(只说"你管他们叫爸爸妈妈") —— 这是老规矩, 一直守着。
+    //   🔴 2026-12-09: 用户要求能分清谁是谁 → 用户在【小屋管理】里定了「谁是爸爸」,
+    //     才把这句写进提示词; 没定就还是老样子, 不替用户瞎定。
     const parents = c.parents || {};
     L.push('');
     L.push('# 你的两个家长');
     const un = String(parents.user || '').trim();
     const an = String(parents.ai || '').trim();
-    if (un && an) {
+    const dad = String(parents.dad || '').trim();
+    if (un && an && dad === 'user') {
+      L.push('- ' + un + ' 是你的爸爸，' + an + ' 是你的妈妈。');
+      L.push('- 你管他们叫爸爸妈妈。');
+    } else if (un && an && dad === 'ai') {
+      L.push('- ' + an + ' 是你的爸爸，' + un + ' 是你的妈妈。');
+      L.push('- 你管他们叫爸爸妈妈。');
+    } else if (un && an) {
       L.push('- ' + un + ' 和 ' + an + ' 是你的两个家长，你管他们叫爸爸妈妈。');
     } else if (un || an) {
       L.push('- ' + (un || an) + ' 是你的家长，你管 TA 叫爸爸妈妈。');
@@ -822,14 +832,27 @@
     return out;
   }
 
-  /** 两个家长是谁（不判性别） */
+  /** 用户在小屋管理里定的「谁是爸爸」: 'user' | 'ai' | ''(没定) */
+  function parentDadSetting() {
+    try {
+      if (window.PetNest && typeof window.PetNest.parentDad === 'function') {
+        const v = String(window.PetNest.parentDad() || '').trim();
+        return (v === 'user' || v === 'ai') ? v : '';
+      }
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  /** 两个家长是谁（默认不判性别，除非用户在小屋管理里定了「谁是爸爸」） */
   function parentsOf(chat) {
-    const out = { user: '', ai: '' };
+    const out = { user: '', ai: '', dad: parentDadSetting() };
     if (!chat) return out;
     const state = window.state || {};
     out.user = (chat.settings && chat.settings.myNickname)
       || (state.qzoneSettings && state.qzoneSettings.nickname)
       || '我';
+    // ⚠️ '{{user}}' 是没设昵称时的模板占位符 —— 漏到提示词里就是一串占位符
+    if (out.user === '{{user}}') out.user = '我';
     out.ai = chat.name || chat.originalName || '';
     if (out.ai === '{{user}}') out.ai = '';
     return out;

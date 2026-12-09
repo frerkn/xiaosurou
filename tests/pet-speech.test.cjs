@@ -351,9 +351,9 @@ section('硬规矩④：智力随成长阶段增长，上限 10 岁人类儿童'
 }
 
 // ============================================================
-// ⑤ 硬规矩：不判谁是妈妈谁是爸爸
+// ⑤ 硬规矩：默认不判谁是妈妈谁是爸爸
 // ============================================================
-section('硬规矩⑤：不判谁是谁妈谁是谁爸');
+section('硬规矩⑤：默认不判谁是谁妈谁是谁爸');
 {
   const S = makeSandbox();
   const R = S.sandbox.window.PetSpeech.rules;
@@ -377,6 +377,47 @@ section('硬规矩⑤：不判谁是谁妈谁是谁爸');
     badAssign.length === 0, badAssign.join(' | '));
   check('提示词里没出现「母亲 / 父亲」这种字眼',
     !/母亲|父亲/.test(prompt));
+  // 🔴 2026-12-09 新增: 没定的时候连「是你的爸爸/妈妈」都不许出现
+  check('没定 → 提示词里没有「是你的爸爸/妈妈」',
+    !/是你的爸爸/.test(prompt) && !/是你的妈妈/.test(prompt));
+}
+
+// ============================================================
+// ⑤-b 2026-12-09: 用户在小屋管理里定了「谁是爸爸」→ 提示词才写明
+//   用户原话:「现在宠物屋的宠物分不清谁是爸爸谁是妈妈」
+// ============================================================
+section('新规⑤-b：定了「谁是爸爸」才写明');
+{
+  const S = makeSandbox();
+  const R = S.sandbox.window.PetSpeech.rules;
+  const pet = { name: '啾啾', stage: 3, traits: {} };
+
+  const pUser = R.buildSpeechPrompt(pet, {
+    event: 'idle', parents: { user: '阿乐', ai: '小雅', dad: 'user' }
+  });
+  check('我=爸爸 → 写明「阿乐 是你的爸爸」', /阿乐\s*是你的爸爸/.test(pUser),
+    pUser.split('\n').filter(l => /爸爸|妈妈/.test(l)).join(' | '));
+  check('我=爸爸 → 写明「小雅 是你的妈妈」', /小雅\s*是你的妈妈/.test(pUser));
+  check('我=爸爸 → 仍保留「爸爸妈妈」这个叫法', /爸爸妈妈/.test(pUser));
+
+  const pAi = R.buildSpeechPrompt(pet, {
+    event: 'idle', parents: { user: '阿乐', ai: '小雅', dad: 'ai' }
+  });
+  check('TA=爸爸 → 写明「小雅 是你的爸爸」', /小雅\s*是你的爸爸/.test(pAi),
+    pAi.split('\n').filter(l => /爸爸|妈妈/.test(l)).join(' | '));
+  check('TA=爸爸 → 写明「阿乐 是你的妈妈」', /阿乐\s*是你的妈妈/.test(pAi));
+
+  // 只有一个名字时定不了谁是谁 → 退回老样子, 不能瞎写
+  const pOnly = R.buildSpeechPrompt(pet, {
+    event: 'idle', parents: { user: '阿乐', ai: '', dad: 'user' }
+  });
+  check('只有一方有名字 → 不指派', !/是你的爸爸/.test(pOnly) && !/是你的妈妈/.test(pOnly));
+
+  // 非法值(没定) → 还是老样子
+  const pBad = R.buildSpeechPrompt(pet, {
+    event: 'idle', parents: { user: '阿乐', ai: '小雅', dad: 'xxx' }
+  });
+  check('非法值 → 不指派', !/是你的爸爸/.test(pBad) && !/是你的妈妈/.test(pBad));
 }
 
 // ============================================================
