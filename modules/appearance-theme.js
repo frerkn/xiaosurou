@@ -108,11 +108,16 @@
       img.alt = labelText;
     } else if (!iconUrl) {
       // 【2026-07-04 修复】未传图，提示用户上传
-      img.alt = labelText + ' (未传图，点击下方"更换"上传)';
+      // ⚠️ 2026-12-09: alt 不再塞长句 —— 没有 src 的 <img> 会把 alt 文字【画在方块里】,
+      //    看着像一块半透明水印压在图上 (有名字的格子下面已经写了 App 名, 这里再浮一遍更乱)。
+      //    名字由下面的 .icon-setting-label 承担, 这里 alt 留空当纯装饰。
+      img.alt = '';
+      img.title = labelText + ' (未传图，点「更换」上传)';
       img.style.background = '#f0f0f0';
     } else {
       // 不设 src，浏览器不会分配任何 bitmap
-      img.alt = labelText + ' (图过大未渲染)';
+      img.alt = '';
+      img.title = labelText + ' (图过大未渲染)';
       img.style.background = '#eee';
     }
 
@@ -120,8 +125,18 @@
     btn.className = 'change-icon-btn';
     btn.textContent = '更换';
 
+    // 格子上写清楚这是哪个 App 的图标 (2026-12-09)。
+    // ⚠️ 以前这里【只有图 + 更换按钮】, 没有名字 —— 26 个格子长得一模一样,
+    //    「花园小屋」排在中间也认不出来 (用户原话: 「花园小屋也是在外观设置里没有槽位」)。
+    const name = document.createElement('span');
+    name.className = 'icon-setting-label';
+    name.textContent = labelText;
+    name.style.cssText = 'font-size:11px;line-height:1.25;text-align:center;'
+      + 'color:var(--text-secondary,#8a8a8a);max-width:100%;word-break:break-all;';
+
     item.appendChild(img);
     item.appendChild(btn);
+    item.appendChild(name);
     return item;
   }
 
@@ -288,6 +303,11 @@
       'renderer': '渲染器',
       'api-settings': 'API设置',
       'font': '字体',
+      // 2026-12-09: 花园小屋补进映射表。
+      //   ⚠️ 原来这里【没有 room】—— 桌面上的 icon-img-room 确实在 DOM 里, 槽位也渲染出来了,
+      //      但名字落到兜底的 'Cphone', 用户在一排格子根本认不出哪个是花园小屋
+      //      (用户原话: 「花园小屋也是在外观设置里没有槽位」)。
+      'room': '花园小屋',
       'char-phone': 'Cphone',
       'hot-news': '热点日报',
 

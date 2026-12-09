@@ -166,11 +166,36 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.81 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.81</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">外观设置里找不到「花园小屋」的图标上传槽位</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>对了，花园小屋也是在外观设置里没有槽位，帮我安排一个上传按钮图片的槽位</strong>」。</li>
+          <li><strong>其实槽位一直在</strong> —— 翻代码确认过：花园小屋的图标（<code>icon-img-room</code>）就在页面上，2026-12-02 那次「旅行社没有槽位」的修复已经把它算进去了。<strong>坏的是两件小事叠在一起</strong>。</li>
+          <li><strong>① 名字撞车了</strong> —— 那个「图标 → 中文名」的对照表里<strong>漏了花园小屋</strong>，认不出来时统一顶成兜底名 <strong>「Cphone」</strong>。所以就算你翻到那一格，看到的也是「Cphone」。</li>
+          <li><strong>② 格子上根本没写字</strong> —— 每个格子只有<strong>一张图 + 一个「更换」按钮</strong>，一个字的 App 名都没有。外观设置里一共 <strong>26 个格子</strong>，长得一模一样，花园小屋排在第 <strong>20 个</strong> —— 换你翻也翻不出来，所以结论自然是「没有槽位」。</li>
+          <li><strong>改法</strong> —— ① 对照表补上<strong>花园小屋</strong>；② 每个格子下面<strong>写清楚这是哪个 App</strong>。以后加新 App 也不会再出现「一排认不出的空方块」。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新增 <strong>7 项</strong>回归检查：真的打开外观设置，把那 26 个格子<strong>逐个读出来</strong>。改之前花园小屋那格读出来的名字是空的 / Cphone，改完是「花园小屋」，而且<strong>每个格子都有名字</strong>。CPhone / MYphone 那两组图标格子是同一个组件画的，跟着一起有名字了。</li>
+          <li><strong>没做的</strong> —— 发现还有一个<strong>没用的格子</strong>：名字也顶着「Cphone」，实际是<strong>「黑市拍卖」</strong>（那个 App 2026-12-01 就下线了），但你以前给它传过的图标还留在本地设置里，于是留了一个点了没东西的死格子。<strong>删不删、还是给它起名留着，你说了算</strong> —— 这版没动它。</li>
+          <li><strong>我验不了的</strong> —— 真手机上格子现在是「图 + 更换 + 名字」三行，会不会显得太挤，得你眼睛看；<strong>这版还没推上线</strong>。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.80 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.80</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">小屋里角色的名字卡在「Companion」，「我的人物」页没有保存按钮，入口还藏在外观设置里</div>

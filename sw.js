@@ -3084,7 +3084,27 @@
 //   ?v= bump: room-host.js 0.2.1→0.2.2、room-character-ui.js 0.1.0→0.2.0 (index.html);
 //     room-sandbox/index.html 里 room.css pose8→pose9、main.js pose49→pose50、
 //     embed-bridge.js 0.1.0→0.2.0、room-character-store.js 0.1.0→0.2.0。
-const CACHE_VERSION = 'v0.2.189.0';
+//
+// v0.2.190.0 (2026-12-09): 外观设置里「花园小屋」的图标槽位认不出来。
+//   用户原话: 「对了, 花园小屋也是在外观设置里没有槽位, 帮我安排一个上传按钮图片的槽位」
+//   查下来的真相跟"没有槽位"不一样 —— 槽位其实一直在 (icon-img-room 在 DOM 里,
+//   2026-12-02 那版 domIconIds 兜底已经把它算进去了), 坏的是两件小事叠在一起:
+//   ① appLabels 映射表里【没有 'room'】→ 名字落到兜底的 'Cphone'。
+//   ② buildIconSettingItem 只造了【图 + 更换按钮】, 一个字的名字都没有 ——
+//      26 个格子长得一模一样, 花园小屋排在第 20 个, 谁认得出是哪个?
+//      所以用户看到的是"一排空方块", 结论自然是"没有槽位"。
+//   改法:
+//     · appLabels 补 'room': '花园小屋' (顺带说明: 'auction' 也兜底成 Cphone, 那是黑市,
+//       App 2026-12-01 已下线、但用户以前传的图标还留在 appIcons 里 → 留了这个死格子。
+//       删不删归用户裁决, 这版没动。)
+//     · buildIconSettingItem 末尾加一个 .icon-setting-label, 每个格子都写清楚是哪个 App。
+//   验: 新增 _reports/probe_icon_slots.mjs (7 项) —— 打开外观设置把 26 个格子逐个读出来,
+//     改之前 room 的可见名字是 null+Cphone, 改完是「花园小屋」; 每个格子都有名字。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v= 且 SW 对它 cache-first
+//     (模块的 ?v= 管不到 index.html 本身), 不 bump 手机上还是旧 index.html。
+//   ?v= bump: appearance-theme.js 0.0.90→0.0.91 (index.html)。
+//     ⚠️ 这个文件【不在】URLS_TO_CACHE 里 (查过了), 靠 index.html 的 ?v= 生效。
+const CACHE_VERSION = 'v0.2.190.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
