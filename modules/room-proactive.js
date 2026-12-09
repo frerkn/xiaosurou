@@ -81,6 +81,14 @@
   }
 
   function currentChat() {
+    // ⚠️ 同一个坑 (2026-12-09): 后台自主生活也是从桌面这条路过来的,
+    //    state.activeChatId 经常是空的 → 以前这里直接 return null,
+    //    "AI 在用户不在时继续自己生活"这件事就整个停摆
+    //    (控制台只写一行「没有当前会话, 跳过」, 表面看什么都没发生)。
+    //    现在统一走 room-host.js 的 resolveRoomChat(): 当前会话 → 最近聊过的那条。
+    if (typeof window.gardenRoomResolveChat === 'function') {
+      try { return window.gardenRoomResolveChat(); } catch (e) { /* 落到下面兜底 */ }
+    }
     const state = window.state;
     if (!state || !state.chats || !state.activeChatId) return null;
     return state.chats[state.activeChatId] || null;

@@ -155,6 +155,57 @@
     try { frame.contentWindow.postMessage(payload, '*'); return true; } catch (e) { return false; }
   }
 
+  // ---------------------------------------------------------------- 会话兜底
+
+  /**
+   * 找一个能说话的对象。
+   *
+   * 【为什么需要这一段】
+   *   小屋是【从桌面图标】进的, 而桌面那一屏是"聊天列表"。
+   *   点聊天框的"返回列表" (init-event-bindingsA.js 的 forceGlobalCleanup)
+   *   会把 state.activeChatId 置空 —— 所以从桌面进小屋时, 十有八九
+   *   【没有当前会话】。以前这里直接报「屋里现在没有聊天对象。」,
+   *   用户在小屋里一句话也说不出去, 跟 AI 彻底交流不起来。
+   *
+   * 【跟读书屋一个路子】
+   *   modules/reading-room.js 的 pickLatestChat(): 没当前会话就拿
+   *   "最近聊过的那条"顶上。小屋沿用同一套, 两边行为一致。
+   */
+  function pickLatestChat(chats) {
+    var map = chats || (global.state && global.state.chats);
+    if (!map) return null;
+    var best = null;
+    var bestTs = -1;
+    Object.keys(map).forEach(function (k) {
+      var c = map[k];
+      if (!c || !c.id) return;
+      var ts = Number(c.lastMessageTimestamp || c.updatedAt || 0) || 0;
+      if (ts > bestTs) { bestTs = ts; best = c; }
+    });
+    if (!best) {
+      // 一条都没有时间戳 (老数据) → 至少给一条, 别因为字段缺失就开不了口
+      Object.keys(map).forEach(function (k) {
+        if (!best && map[k] && map[k].id) best = map[k];
+      });
+    }
+    return best;
+  }
+
+  /**
+   * 小屋这次该跟谁说话。
+   *   ① 有当前会话 → 用当前会话 (用户在 330 里正跟谁聊, 屋里就跟谁聊)
+   *   ② 没有 → 用最近聊过的那条
+   *   ③ 一条会话都没有 → null (真的没人)
+   */
+  function resolveRoomChat() {
+    var st = null;
+    try { st = global.state || null; } catch (e) { st = null; }
+    if (!st || !st.chats) return null;
+    var active = st.activeChatId ? st.chats[st.activeChatId] : null;
+    if (active) return active;
+    return pickLatestChat(st.chats);
+  }
+
   // ---------------------------------------------------------------- 身份
 
   /**
@@ -168,7 +219,9 @@
   function currentIdentity() {
     var st = null;
     try { st = global.state || null; } catch (e) { st = null; }
-    var chat = (st && st.chats && st.activeChatId) ? st.chats[st.activeChatId] : null;
+    // ⚠️ 用 resolveRoomChat() 而不是只认 state.activeChatId ——
+    //    桌面进小屋时 activeChatId 是空的, 只认它 → 屋里两个角色都没名字。
+    var chat = resolveRoomChat();
     var ownerName = '';
     var companionName = '';
     if (chat && chat.settings && chat.settings.myNickname) ownerName = String(chat.settings.myNickname);
@@ -406,10 +459,10 @@
     var body = String(text == null ? '' : text).trim();
     if (!body) return;
 
-    var st = global.state;
-    var chat = (st && st.chats && st.activeChatId) ? st.chats[st.activeChatId] : null;
+    var chat = resolveRoomChat();
     if (!chat) {
-      notifyRoom('屋里现在没有聊天对象。');
+      // 一条会话都没有 —— 这才真的是"没对象", 跟"没当前会话"是两回事
+      notifyRoom('你还没有聊天对象 —— 先在 330 里跟他聊一句, 再进小屋。');
       return;
     }
 
@@ -440,6 +493,14 @@
       await new Promise(function (resolve) { setTimeout(resolve, 1500); });
     }
 
+    // ⚠️ triggerAiResponse() 硬依赖 state.activeChatId
+    //    (ai-response.js 第 2610 行: 没当前会话它第一行就 return, 什么都不做)。
+    //    桌面进小屋时 activeChatId 是空的 → 这里临时把指针【借】给这次用的会话,
+    //    等 AI 回完再还回去 —— 桌面的"当前聊天"不被小屋污染
+    //    (跟读书屋一个原则: 别让桌面被某个聊天绑住)。
+    var borrowed = !!(global.state && !global.state.activeChatId);
+    if (borrowed) global.state.activeChatId = chat.id;
+
     try {
       if (typeof global.triggerAiResponse === 'function') {
         await global.triggerAiResponse();
@@ -449,6 +510,12 @@
     } catch (e) {
       console.warn('[花园小屋] AI 回复失败:', e.message);
       notifyRoom('他这会儿没回上话。');
+    } finally {
+      // 还指针: 只有当它【还是】我们借出去的那个时才还 ——
+      // 期间用户自己去开了别的聊天, 那个不能被我们抹掉。
+      if (borrowed && global.state && global.state.activeChatId === chat.id) {
+        global.state.activeChatId = null;
+      }
     }
   }
 
@@ -573,6 +640,8 @@
   global.closeGardenRoom = closeGardenRoom;
   global.showGardenRoom = showGardenRoom;
   global.ensureGardenRoom = ensureGardenRoom;
+  /** 小屋这次该跟谁说话 (当前会话 → 最近聊过的那条)。room-proactive.js 也用。 */
+  global.gardenRoomResolveChat = resolveRoomChat;
   global.isGardenRoomOpen = function () { return !!frame; };
   global.isGardenRoomVisible = function () { return !!frame && visible; };
   global.isGardenRoomReady = function () { return ready; };

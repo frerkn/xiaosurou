@@ -166,11 +166,37 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.76 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.76</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">花园小屋：从桌面进屋，一句话也说不出去</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>现在我在花园小屋里的聊天框发送信息，为什么提示我房间里没有对话对象？跟AI交流不起来</strong>」。</li>
+          <li><strong>真凶不是小屋坏了，是【当前聊天】被清空了</strong> —— 小屋是从<strong>桌面图标</strong>进的，而桌面那一屏是「聊天列表」。点聊天框的<strong>「返回列表」</strong>会顺手把「当前聊天」置空，所以<strong>从桌面进小屋时基本就没有当前会话</strong>。老代码只认「当前聊天」，取不到就直接报那句「屋里现在没有聊天对象。」收工 —— 你打的字连历史都没进去。</li>
+          <li><strong>还有第二道坎</strong> —— 就算把会话找到了，AI 那条链路还<strong>硬依赖「当前聊天」</strong>（没当前会话它第一行就 return，什么都不做）。所以还得多一步：调用期间临时把这个指针<strong>借</strong>给这次用的会话，AI 回完再<strong>还</strong>回去 —— 桌面的「当前聊天」不会被小屋污染。</li>
+          <li><strong>没当前会话时，跟谁说话？跟「最近聊过的那条」</strong> —— 这跟<strong>图书馆/读书屋</strong>是同一套做法，两边行为一致。你在 330 里正跟谁聊就找谁，没了就翻最近一条。</li>
+          <li><strong>顺手修了一个你可能还没撞上的</strong> —— <strong>后台自主生活</strong>（你不在的时候 AI 在屋里自己过日子）是<strong>同一个坑</strong>：没当前会话就整轮跳过，控制台只写一行「没有当前会话, 跳过」，表面看<strong>什么都没发生</strong>。现在也统一走同一套兜底。</li>
+          <li><strong>「真的一条会话都没有」是两回事</strong> —— 那时候给的是「<strong>你还没有聊天对象 —— 先在 330 里跟他聊一句，再进小屋</strong>」，不再跟「没当前会话」混成一句。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新写的探针 <strong>17 项全过</strong>；而且<strong>同一个探针拿旧代码去跑是红的（6/17）</strong>，报错文案<strong>一字不差</strong>就是你看到的那句「屋里现在没有聊天对象。」。小屋原有的 5 个探针也全过（<strong>95 项</strong>），没有回归。</li>
+          <li><strong>我验不了的</strong> —— <strong>真 API 那一段往返没验</strong>（探针里把 AI 换成了替身，但解析层、头顶气泡、落库都是真跑的）。另外<strong>小屋到底会跟哪条会话说话，得你看一眼</strong> —— 现在是「最近聊过的那条」，你要是心里想的是别的角色，告诉我。</li>
+          <li><strong>只做了一件事</strong> —— 只修「小屋没对象」。<strong>没加</strong>「在屋里挑角色」「给小屋单独开一个会话」这类花活。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.75 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.75</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">影院里吐槽剧情时，聊天 AI 现在能看见你眼前那一帧了</div>

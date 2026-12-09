@@ -2980,7 +2980,30 @@
 //   ?v= bump: cinema-live.js 2.5.2→2.5.3、cinema-chat.js 0.2.9→0.2.10
 //     (index.html 和 cinema-sandbox/index.html 两处都同步了)。
 //   新增回归: tests/cinema-chat-frame.test.cjs
-const CACHE_VERSION = 'v0.2.184.0';
+//
+// v0.2.185.0 (2026-12-09): 花园小屋从桌面进屋时【一句话也说不出去】。
+//   用户原话: 「现在我在花园小屋里的聊天框发送信息，为什么提示我房间里没有对话对象？
+//     跟AI交流不起来」
+//   根因: 小屋是从【桌面图标】进的, 而桌面那一屏是"聊天列表" —— 点聊天框的
+//     "返回列表" (init-event-bindingsA.js 的 forceGlobalCleanup) 会把
+//     state.activeChatId 置空。老代码 handleRoomChat() 里直接
+//     `state.chats[state.activeChatId]` 取会话, 取不到就报「屋里现在没有聊天对象。」收工。
+//     就算找到了会话还不够: triggerAiResponse() 硬依赖 state.activeChatId
+//     (modules/ai-response.js 第 2610 行, 没当前会话它第一行就 return, 什么都不做)。
+//   改法:
+//   · modules/room-host.js: 新增 resolveRoomChat() —— 当前会话 → 最近聊过的那条
+//     (跟读书屋 modules/reading-room.js 的 pickLatestChat() 同一套路);
+//     handleRoomChat() 改成用它, 并在调 triggerAiResponse() 期间临时【借】一下
+//     state.activeChatId, AI 回完再【还】回去 (不污染桌面的"当前聊天")。
+//   · modules/room-proactive.js: currentChat() 是同一个坑 —— 后台自主生活
+//     (用户不在时 AI 在屋里自己过日子) 也要求 activeChatId, 没有就整轮跳过,
+//     控制台只写一行「没有当前会话, 跳过」。现在也统一走 resolveRoomChat()。
+//   · 只有真的【一条会话都没有】时才提示"你还没有聊天对象 —— 先在 330 里跟他聊一句"。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first;
+//     './modules/room-host.js' 和 './modules/room-proactive.js' 都在预缓存清单里。
+//   ?v= bump: room-host.js 0.2.0→0.2.1、room-proactive.js 0.1.0→0.1.1 (index.html)。
+//   新增回归: _reports/probe_room_chat_noactive.mjs (17 项; 旧代码跑同一个探针 6/17 红)
+const CACHE_VERSION = 'v0.2.185.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
