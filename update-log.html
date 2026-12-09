@@ -166,11 +166,38 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.75 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.75</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">影院里吐槽剧情时，聊天 AI 现在能看见你眼前那一帧了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>家庭影院里聊天用的是主API，但看剧的是单独的live模型，但是有时候剧情看到精彩处又想立即跟对面吐槽一句，可那时候一集没播完，视频AI还没总结剧情，对面聊天AI一点都不知道剧情画面，我想搞成用户发送信息的时候立刻把当时暂停的画面帧一起发送给聊天AI，其实聊天AI也是多模态的，看一张把你张图还是可以的，阅后即焚就好了</strong>」。</li>
+          <li><strong>原来为什么不行</strong> —— 影院里其实是<strong>两条互不相通的路</strong>：看剧走<strong>看剧模型</strong>（一直在看画面、写剧情总结），陪聊走<strong>主 API</strong>（人设/记忆/历史都跟外面一致）。一集没播完 → 看剧模型还没写出总结 → 陪聊 AI 手上<strong>一点关于画面的信息都没有</strong>，只能干瞪眼。</li>
+          <li><strong>怎么做的</strong> —— <strong>① 发消息那一刻，把屏幕上停着的那一帧直接拍下来交给聊天 AI</strong>（主 API 本来就是多模态的，看一张图没问题）；<strong>② 拍不到就退回</strong>「上一段剧情结束时那张图」（原来那套还在），<strong>③ 再拍不到就照常说纯文字</strong>——绝不因为拍不到图就发不出话。</li>
+          <li><strong>为什么以前拍不到</strong> —— 抽帧那个函数<strong>默认「暂停就不抽」</strong>（那是给看剧模型推帧用的：暂停时画面不动，抽一次就是白费一次编码）。可你恰恰是<strong>停在精彩处才发消息</strong>的，那一刻视频正暂停着 → 以前这一路直接跳过。改成<strong>「陪聊这条路允许抽暂停中的画面」，看剧推帧那条路一个字没动</strong>。</li>
+          <li><strong>阅后即焚（照你说的）</strong> —— 这一帧只是这一次请求里的一个临时值：<strong>不落库、不进聊天记录、不进备份和导出</strong>，请求发完就没了。只有「上一段剧情结束那张」才烧（烧了它模型就白看了）。</li>
+          <li><strong>还有一处顺手对齐了</strong> —— 提示词里给模型的那句说明也跟着换（「你此刻看到的画面」还是「最近一段的画面」）。<strong>说法跟实际给的那张图对不上，模型会把画面当成「刚刚发生的事」，你的吐槽就接不上茬</strong>。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新加了 29 项回归测试：<strong>把真的 cinema-live.js 装进假浏览器环境真跑了一遍</strong>，确认<strong>视频暂停着也真的抓得到帧</strong>（这条守的就是「允许抽暂停画面」那个开关）；还验了抓不到时老实说抓不到、优先用此刻那张 / 退段落那张 / 再退纯文字、以及图不进聊天记录。全量 41 个测试文件跑完，失败的还是改动前就失败的那 9 个，名单逐项一致。</li>
+          <li><strong>一个前提，说清楚</strong> —— 抽帧要把画面画到画布上再导出，<strong>视频得是同源的、或那个片库带 CORS 头</strong>。片库<strong>不发</strong> CORS 头的时候，浏览器会把画布标成「污染」，这一帧就拍不到（<strong>跟看剧模型看不见画面是同一个原因</strong>）—— 这时自动退回上一段剧情那张，再不行就纯文字，<strong>聊天本身不会坏</strong>。</li>
+          <li><strong>我验不了的</strong> —— <strong>真机上那一眼得你自己看</strong>：这版<strong>还没推上线</strong>，推了之后你手机上才有。进影院、看到精彩处暂停、发一句吐槽，看它是不是真的接上了眼前这一帧的剧情。</li>
+          <li><strong>没动的</strong> —— 只改「陪聊发消息时带哪张图」。<strong>看剧模型推帧的频率、画质、剧情总结的逻辑一行没改</strong>（每秒一帧 / 长边 768 / JPEG 0.6 那套照旧），<strong>也没有把图存进任何地方</strong>。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.74 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.74</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">旅行社里悬浮球看得见，却切不了 API 预设</div>

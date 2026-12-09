@@ -314,7 +314,10 @@ function makeSandbox(cfg) {
       check('index.html 的 ' + file + ' ?v= ≥ ' + ver, vAtLeast(src, file, ver));
     }
     check('影院沙盒页的 cinema-room.js ≥ 0.35.3', vAtLeast(sandboxCinema, 'cinema-room.js', '0.35.3'));
-    check('影院沙盒页的 cinema-live.js 对齐 2.5.2', /cinema-live\.js\?v=2\.5\.2/.test(sandboxCinema));
+    // ⚠️ 这里原来写死 '2.5.2' —— 2026-12-09 给「陪聊带此刻画面」bump 到 2.5.3 时
+    //   这个断言就红了, 跟"宠物说的话刷进影院"没关系, 是【测试自己过期了】。
+    //   → 跟上面几行一样改成"不低于": 守住"必须 bump 过"这件事, 又不被后面的 bump 打脸。
+    check('影院沙盒页的 cinema-live.js ≥ 2.5.3', vAtLeast(sandboxCinema, 'cinema-live.js', '2.5.3'));
     check('影院沙盒页的 cinema-room.css 对齐 0.39.2', /cinema-room\.css\?v=0\.39\.2/.test(sandboxCinema));
     check('读书屋沙盒页的 reading-sandbox.js 对齐 0.1.8', /reading-sandbox\.js\?v=0\.1\.8/.test(sandboxReading));
     check('读书屋沙盒页的 reading-sandbox.css 对齐 0.1.7', /reading-sandbox\.css\?v=0\.1\.7/.test(sandboxReading));

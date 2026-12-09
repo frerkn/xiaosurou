@@ -543,7 +543,63 @@
     return lines.join('\n');
   }
 
-  function buildCinemaPlotBlock(ctx) {
+  /**
+   * 抓这次要发给聊天 AI 的画面 (2026-12-09)
+   *
+   * 【用户原话】
+   *   「有时候剧情看到精彩处又想立即跟对面吐槽一句, 可那时候一集没播完,
+   *     视频AI还没总结剧情, 对面聊天AI一点都不知道剧情画面」
+   *
+   * 【为什么陪聊要自己抓帧】
+   *   影院里是两条独立的路: 看剧走【Live 模型】(它一直在看画面、写剧情总结),
+   *   陪聊走【主 API】(人设/记忆/历史都跟外面一致)。两条路互不相通,
+   *   所以一集没播完 → Live 还没写出总结 → 陪聊 AI 对着屏幕上的画面一无所知。
+   *   而主 API 本身就是多模态的 → 直接把画面给它看就行了。
+   *
+   * 【优先级】
+   *   ① 【此刻】屏幕上停着的那一帧 (用户发消息那一刻的画面) —— 主路径;
+   *   ② 抓不到 (没在播 / 跨域污染了画布 / 视频还没就绪)
+   *      → 退回【最近一段剧情结束时的那张】(2026-10-29 那套, 还在);
+   *   ③ 都没有 → 纯文字, 跟以前一样 (绝不因为抓不到图就发不出话)。
+   *
+   * 【阅后即焚】返回的 base64 只活在这一次请求里:
+   *   不落库、不进聊天记录、不进备份/导出 —— 请求发完就没了。
+   *
+   * @returns {{image: string, kind: string, caption: string}}
+   *   kind: 'now' = 此刻那一帧 / 'segment' = 剧情段落结束那张 / '' = 没有图
+   */
+  function captureShotNow(cinemaCtx) {
+    var shot = '';
+    var kind = '';
+    var caption = '';
+
+    try {
+      var live = window.CinemaLive;
+      if (live && typeof live.captureCurrentFrame === 'function') {
+        var cap = live.captureCurrentFrame();
+        if (cap && cap.ok && cap.image) {
+          shot = String(cap.image);
+          kind = 'now';
+          caption = '（这是你发这条消息时, 屏幕上正停着的那一帧）';
+        }
+      }
+    } catch (e) { /* 抓不到就当没有, 绝不影响聊天 */ }
+
+    if (!shot) {
+      try {
+        var old = cinemaCtx && cinemaCtx.liveNow && cinemaCtx.liveNow.image;
+        if (old) {
+          shot = String(old);
+          kind = 'segment';
+          caption = '（这是刚才那段剧情结束时的画面）';
+        }
+      } catch (e2) { /* noop */ }
+    }
+
+    return { image: shot, kind: kind, caption: caption };
+  }
+
+  function buildCinemaPlotBlock(ctx, shot) {
     var L = [];
     L.push('');
     L.push('# 【你们已经知道的剧情】');
@@ -597,15 +653,26 @@
       }
     }
 
-    // 最近一段剧情结束时的那张画面 (2026-10-29) —— 单条, 覆盖式 (不是数组)。
+    // 那张画面 (2026-10-29 起) —— 单条, 覆盖式 (不是数组)。
     //   带时间戳, 免得模型把它当成"刚刚发生的事"。
     //   图本身在 messages 里以多模态形式附上 (见 send), 这里只给一句定位说明。
-    var live = ctx.liveNow;
-    if (live && (String(live.text || '').trim() || live.image)) {
-      var ago = live.at ? Math.max(0, Math.round((Date.now() - live.at) / 1000)) : 0;
+    //
+    // 🔴 2026-12-09: 【说明必须跟实际附上的那张图对上】——
+    //   现在附的可能是【此刻】屏幕上那一帧 (用户发消息时抓的),
+    //   而不是【剧情段落结束】那张。这两句说法不一样, 混了模型就会
+    //   把画面当成"刚刚发生的事" → 吐槽接不上茬。
+    if (shot && shot.image && shot.kind === 'now') {
       L.push('');
-      L.push('## 最近一段的画面');
-      L.push('（' + ago + ' 秒前, 剧情走到这里的画面' + (live.image ? '，图见下面' : '') + '）');
+      L.push('## 你此刻看到的画面');
+      L.push('（就是你发这条消息时屏幕上停着的那一帧，图见下面）');
+    } else {
+      var live = ctx.liveNow;
+      if (live && (String(live.text || '').trim() || live.image)) {
+        var ago = live.at ? Math.max(0, Math.round((Date.now() - live.at) / 1000)) : 0;
+        L.push('');
+        L.push('## 最近一段的画面');
+        L.push('（' + ago + ' 秒前, 剧情走到这里的画面' + (live.image ? '，图见下面' : '') + '）');
+      }
     }
 
     return L.join('\n');
@@ -740,7 +807,7 @@
     return String(filled).replace(/\{\{[^{}]*\}\}/g, '');
   }
 
-  async function buildSystemPrompt(chat, memoryCtx, cinemaCtx, hostCtx) {
+  async function buildSystemPrompt(chat, memoryCtx, cinemaCtx, hostCtx, shot) {
     var chatRef = userRefOf(chat);
     var out = '';
 
@@ -767,7 +834,7 @@
     }
 
     out += buildCinemaSceneBlock(chatRef);
-    out += buildCinemaPlotBlock(cinemaCtx || getCinemaContext());
+    out += buildCinemaPlotBlock(cinemaCtx || getCinemaContext(), shot);
     // 🔴 2026-11-05: 【最后一句说了算】—— 跟读书屋一模一样的做法。
     //
     // 【为什么必须有这一段】用户实测: 影院里回
@@ -1037,6 +1104,13 @@
       if (ui && typeof ui.resetBubble === 'function') ui.resetBubble();
       if (ui && typeof ui.appendUserBubble === 'function') ui.appendUserBubble(msg);
 
+      // 🔴 2026-12-09: 【第一件事就是抓此刻的画面】——
+      //   用户发消息那一刻屏幕上停着的那一帧, 直接给陪聊 AI 看。
+      //   为什么放在最前面: 下面 requestHostContext() 要等宿主回上下文,
+      //   等完再抓就晚了几百毫秒 —— 画面可能都变了, 而用户吐槽的就是那一帧。
+      var cinemaCtx = getCinemaContext();
+      var shotInfo = captureShotNow(cinemaCtx);
+
       // ① 先问宿主要一份最新的上下文 (外面聊天框的历史 + 长期记忆 + 提示词)
       //    沙盒自己算不了这些 —— message-store / memory-summary 都不在沙盒里。
       var hostCtx = await requestHostContext(msg);
@@ -1045,30 +1119,38 @@
       //   反过来的话, 刚落库的那句会在历史里出现一次, 我们又手动拼一次 → 重复。
       var history = await buildHistoryMessages(chat, hostCtx);
       var memoryCtx = await buildMemoryContext(chat, msg, hostCtx);
-      var cinemaCtx = getCinemaContext();
-      var systemPrompt = await buildSystemPrompt(chat, memoryCtx, cinemaCtx, hostCtx);
+      var systemPrompt = await buildSystemPrompt(chat, memoryCtx, cinemaCtx, hostCtx, shotInfo);
 
       await persistToMainChat(chat, { role: 'user', content: msg, timestamp: Date.now() });
 
       var cfg = await getMainApiConfig();
       var messages = history.concat([{ role: 'user', content: msg }]);
 
-      // 🔴 2026-10-29: 附上【最近一段剧情结束时的那张画面】(阅后即焚)。
-      //   主 API 靠文字剧情总结聊天, 偶尔能看见这张图就够了 ——
+      // 🔴 2026-10-29 / 2026-12-09: 附上一张画面 (阅后即焚)。
+      //   2026-10-29 那版附的是【最近一段剧情结束时的那张】——
+      //   一集没播完就没有 → 陪聊 AI 对正在看的画面一无所知 (用户原话:
+      //   「有时候剧情看到精彩处又想立即跟对面吐槽一句…对面聊天AI一点都不知道剧情画面」)。
+      //   2026-12-09 起优先附【此刻】屏幕上那一帧, 抓不到才退回段落结束那张。
       //   不再让 Live 每 30 秒写一句「此刻画面」(那会把 Live 的串行 turn 队列占满,
-      //    摘要被挤到后面撞超时 → 一句剧情总结都没写)。
-      var shot = cinemaCtx && cinemaCtx.liveNow && cinemaCtx.liveNow.image;
+      //   摘要被挤到后面撞超时 → 一句剧情总结都没写)。
+      var shot = shotInfo.image;
       var withShot = !!shot;
       if (withShot) {
         messages.push({
           role: 'user',
           content: [
-            { type: 'text', text: '（这是刚才那段剧情结束时的画面）' },
+            { type: 'text', text: shotInfo.caption },
             { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + shot } }
           ]
         });
       }
 
+      // 🔴 2026-10-29 / 2026-12-09: 【阅后即焚】—— 图用完立刻烧掉, 不留在任何地方。
+      //   主 API 那头已经看过了; 再留着只会越堆越多 (内存/备份/导出都跟着涨)。
+      //   ⚠️ 2026-12-09: 只烧【真的附上去了】的那张 ——
+      //   附的是"此刻那一帧"时, 段落结束那张还没被看过, 烧了就白丢了,
+      //   留着还能给下一条消息当兜底。
+      //   ("此刻那一帧"本身是局部变量, 请求一完就没了, 不用烧。)
       var full = '';
       var answer = null;
       try {
@@ -1088,9 +1170,7 @@
           if (ui && typeof ui.renderAssistantBubble === 'function') ui.renderAssistantBubble(full);
         });
       } finally {
-        // 🔴 2026-10-29: 【阅后即焚】—— 图用完立刻烧掉, 不留在任何地方。
-        //   主 API 那头已经看过了; 再留着只会越堆越多 (内存/备份/导出都跟着涨)。
-        if (withShot) {
+        if (withShot && shotInfo.kind === 'segment') {
           try {
             if (window.CinemaLive && typeof window.CinemaLive.burnLiveNowImage === 'function') {
               window.CinemaLive.burnLiveNowImage();
@@ -1142,6 +1222,7 @@
     buildSystemPrompt: buildSystemPrompt,
     buildContextMap: buildContextMap,
     buildCinemaPlotBlock: buildCinemaPlotBlock,
+    captureShotNow: captureShotNow,
     buildCinemaSceneBlock: buildCinemaSceneBlock,
     buildHistoryMessages: buildHistoryMessages,
     buildMemoryContext: buildMemoryContext,

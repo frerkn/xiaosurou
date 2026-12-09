@@ -2951,7 +2951,36 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first。
 //   ?v= bump: floating-ball.js 0.0.42→0.0.43。
 //   新增回归: tests/cove-ball-api-preset.test.cjs
-const CACHE_VERSION = 'v0.2.183.0';
+// v0.2.184.0 (2026-12-09): 影院陪聊 —— 发消息时把【此刻】屏幕上那一帧一起给聊天 AI。
+//   用户原话: 「家庭影院里聊天用的是主API, 但看剧的是单独的live模型, 但是有时候剧情
+//     看到精彩处又想立即跟对面吐槽一句, 可那时候一集没播完, 视频AI还没总结剧情,
+//     对面聊天AI一点都不知道剧情画面, 我想搞成用户发送信息的时候立刻把当时暂停的
+//     画面帧一起发送给聊天AI, 其实聊天AI也是多模态的, 看一张把你张图还是可以的,
+//     阅后即焚就好了」
+//   根因: 影院里是两条独立的路 —— 看剧走【Live 模型】(一直在看画面 + 写剧情总结),
+//         陪聊走【主 API】(人设/记忆/历史都跟外面一致), 两者互不相通。
+//         而陪聊以前只附【一段剧情结束时】抓的那张图 (2026-10-29 那套):
+//         一集还没播完 → 那张图根本不存在 → 陪聊 AI 对着屏幕一无所知。
+//   改法:
+//   · modules/cinema-live.js: 新增 captureCurrentFrame() —— 抓【此刻】屏幕上那一帧。
+//     关键是 grabFrameBase64 新增 allowPaused 开关: 那个函数默认【暂停就不抽】
+//     (给 Live 推帧用的, 暂停时画面不动, 抽了白做一次 JPEG 编码);
+//     而用户恰恰是停在精彩处才发消息的 → 这一路必须能抽暂停中的画面。
+//     Live 推帧那条路【一个字没改】, 照旧暂停不抽。
+//   · modules/cinema-chat.js: send() 的【第一件事】就是抓这一帧, 附进这一次请求。
+//     ① 优先「此刻那一帧」; ② 抓不到 (没在播 / 跨域污染了画布 / 视频还没就绪)
+//     → 退回「剧情段落结束那张」(2026-10-29 那套还在); ③ 都没有 → 纯文字,
+//     绝不因为抓不到图就发不出话。
+//     提示词里那句说明也跟着换 (「你此刻看到的画面」vs「最近一段的画面」) ——
+//     说法跟实际附的那张图对不上, 模型会把画面当成"刚刚发生的事", 吐槽接不上茬。
+//   · 【阅后即焚】: 「此刻那一帧」只是局部变量 —— 不落库、不进聊天记录、
+//     不进备份/导出, 请求一完就没了。只有「段落结束那张」才烧 (烧了它模型就白看了)。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first;
+//     cinema-sandbox/index.html 也被 '/index.html' 白名单命中走 cache-first。
+//   ?v= bump: cinema-live.js 2.5.2→2.5.3、cinema-chat.js 0.2.9→0.2.10
+//     (index.html 和 cinema-sandbox/index.html 两处都同步了)。
+//   新增回归: tests/cinema-chat-frame.test.cjs
+const CACHE_VERSION = 'v0.2.184.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

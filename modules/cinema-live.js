@@ -774,9 +774,19 @@
   /**
    * 抽一帧 → 纯 base64 (不带 data: 前缀)。
    * 返回 null 表示这一帧抽不到 (暂停/未就绪/跨域)。
+   *
+   * @param {HTMLVideoElement} video
+   * @param {Object} opts
+   *   allowPaused —— 暂停 / 播完了也照样抽。
+   *     给 Live 推帧用时【不要】开: 暂停时画面不动, 抽一次就是白做一次
+   *     JPEG 编码 + base64 (每帧 1.3MB 垃圾)。
+   *     给陪聊用时【必须】开 —— 用户恰恰是停在精彩处才发消息的,
+   *     那时候视频就是暂停的 (见 captureCurrentFrame)。
    */
-  function grabFrameBase64(video) {
-    if (!video || video.paused || video.ended) return null;
+  function grabFrameBase64(video, opts) {
+    var allowPaused = !!(opts && opts.allowPaused);
+    if (!video) return null;
+    if (!allowPaused && (video.paused || video.ended)) return null;
     if (!video.videoWidth || !video.videoHeight) return null;
 
     var box;
@@ -806,6 +816,38 @@
     if (!dataUrl || dataUrl.indexOf('base64,') === -1) return null;
     var base64 = dataUrl.slice(dataUrl.indexOf('base64,') + 7);
     return base64 || null;
+  }
+
+  /**
+   * 陪聊用: 抓【此刻】屏幕上停着的那一帧 (2026-12-09)
+   *
+   * 【为什么要有这个】用户原话:
+   *   「有时候剧情看到精彩处又想立即跟对面吐槽一句, 可那时候一集没播完,
+   *     视频AI还没总结剧情, 对面聊天AI一点都不知道剧情画面」
+   * → 陪聊走的是【主 API】(不是那个看剧的 Live 模型), 两者是两条独立的路。
+   *   而主 API 本身就是多模态的 → 最直接的办法:
+   *   用户发消息的那一刻, 把屏幕上的画面直接给它看。
+   *
+   * 【跟 grabFrameBase64 的区别】那个默认【暂停就不抽】(给 Live 推帧用的:
+   *   暂停时画面不动, 抽了白抽)。这里【必须】能抽暂停中的画面 ——
+   *   用户就是停在精彩处才发消息的, 那一刻视频正暂停着。
+   *
+   * 【阅后即焚】这个函数【只返回一个 base64 字符串】, 什么都不往别处存:
+   *   调用方拿去做那一次请求就完事 —— 不落库、不进聊天记录、不进备份/导出。
+   *
+   * @returns {{ok: boolean, image: string, at?: number, reason?: string}}
+   */
+  function captureCurrentFrame() {
+    try {
+      var video = getVideo();
+      if (!video) return { ok: false, image: '', reason: 'no_video' };
+      if (!video.videoWidth || !video.videoHeight) return { ok: false, image: '', reason: 'not_ready' };
+      var b64 = grabFrameBase64(video, { allowPaused: true });
+      if (!b64) return { ok: false, image: '', reason: 'grab_failed' };
+      return { ok: true, image: b64, at: Date.now() };
+    } catch (e) {
+      return { ok: false, image: '', reason: 'error' };
+    }
   }
 
   function startFrameLoop() {
@@ -4963,6 +5005,10 @@
       if (watchSession.liveNow) watchSession.liveNow.image = '';
       return true;
     },
+    // 🔴 2026-12-09: 陪聊发消息那一刻抓【此刻】屏幕上那一帧 (阅后即焚, 只给那一次请求用)。
+    //   跟 burnLiveNowImage 那张的区别: 那张是【剧情段落结束】时抓的,
+    //   一集没播完就没有 → 陪聊 AI 对正在看的画面一无所知。
+    captureCurrentFrame: captureCurrentFrame,
 
     // 🔴 2026-10-23 陪聊改走主 API 之后, cinema-chat.js 需要三样东西:
     //   ① 影院这边攒下的剧情记忆 + 此刻实况 (给主 API 当上文)
