@@ -2931,7 +2931,27 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first。
 //   ?v= bump: cove-walk-host.js 0.1.12→0.1.13。
 //   新增回归: tests/cove-chat-order.test.cjs
-const CACHE_VERSION = 'v0.2.182.0';
+// v0.2.183.0 (2026-12-09): 旅行社 (云中漫步) 沙盒里的悬浮球切不了 API 预设。
+//   症状 (用户实测): 「在旅行社沙盒里是能看见悬浮球的, 但无法通过悬浮球切换API预设,
+//     估计悬浮球功能没能接入云中漫步沙盒」。
+//   根因: 不是"悬浮球没接进云中漫步" —— 三个沙盒 (影院 / 读书屋 / 旅行社) 用的是
+//         同一份 modules/companion-layer.js, 旅行社那份也照样在跑。
+//         坏的是【切换预设】这最后一步:
+//         ① 沙盒把 data-preset-id 原样发过来 —— 那是 DOM 属性, getAttribute()
+//            出来【永远是字符串】'2';
+//         ② apiPresets 的主键是 ++id (数字 2);
+//         ③ IndexedDB 的键比较是【分类型】的 —— 字符串 '2' 跟数字 2 【不相等】
+//            → db.apiPresets.get('2') 查不到 → 返回 preset_not_found
+//            → 沙盒冒一句"切换 API 预设失败", 预设【根本没换】。
+//         ④ 宿主自己那份悬浮球一直是 parseInt(presetId) 才调进来的 —— 所以
+//            只有沙盒这条路坏 (三个沙盒都坏, 只是用户在旅行社里先碰上了)。
+//   修法: 在 modules/floating-ball.js 的 switchApiPreset() 里统一把 id 转成数字再查
+//         (拿原值兜一次, 万一某个库里存的是字符串主键) —— 三个沙盒一起修好,
+//         宿主侧不用各改一遍。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first。
+//   ?v= bump: floating-ball.js 0.0.42→0.0.43。
+//   新增回归: tests/cove-ball-api-preset.test.cjs
+const CACHE_VERSION = 'v0.2.183.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

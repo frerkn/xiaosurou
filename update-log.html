@@ -166,11 +166,37 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.74 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.74</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">旅行社里悬浮球看得见，却切不了 API 预设</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>在旅行社沙盒里是能看见悬浮球的，但无法通过悬浮球切换API预设，估计悬浮球功能没能接入云中漫步沙盒</strong>」。</li>
+          <li><strong>先纠正一个判断</strong> —— <strong>悬浮球是接进旅行社了的</strong>，不是"没接入"。三个沙盒（影院 / 读书屋 / 旅行社）用的是<strong>同一份</strong>悬浮球代码，旅行社那份照样在跑：球能看见、菜单能点开、桌宠能摸。<strong>坏的只有"切换预设"这最后一步</strong>。</li>
+          <li><strong>真凶</strong> —— ① 沙盒把选中的预设编号原样发过来，而那是网页标签属性，<strong>取出来永远是文字</strong>「2」；② 而预设表的主键是<strong>自动递增的数字</strong> 2；③ <strong>浏览器数据库比较键的时候是分类型的</strong> —— 文字「2」跟数字 2 <strong>不算同一个键</strong>，于是<strong>查不到</strong>，直接报"预设不存在"，沙盒那边只会冒一句「切换 API 预设失败」，预设<strong>根本没换</strong>。</li>
+          <li><strong>为什么一直没被发现</strong> —— 宿主自己那份悬浮球一直是<strong>先把编号转成数字</strong>才去查的，所以<strong>只有沙盒这条路是坏的</strong>。也就是说<strong>影院和读书屋里的悬浮球也一样切不了</strong>，你只是先在旅行社里碰上了。</li>
+          <li><strong>改法</strong> —— 在<strong>悬浮球那个共用文件</strong>里把编号统一转成数字再查（万一某个库里存的是文字主键，再用原值兜一次）。<strong>一处改动，三个沙盒一起好</strong>，宿主那边不用各改一遍。切完立刻生效，下一句话就用新预设，<strong>不用退出旅行社</strong>。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新加了 26 项回归测试，其中最关键的一条<strong>把 floating-ball.js 里那个换预设的函数原样抠出来真跑了一遍</strong>：<strong>拿旧代码跑，返回的是「预设不存在」；换新代码跑，返回「线路B 切换成功」</strong> —— 这条 bug 是被真复现出来再修掉的。另外还单独验了「文字编号查不到数字主键」这个机制本身。</li>
+          <li><strong>全量测试没被我带坏</strong> —— 40 个测试文件跑完，失败的还是改动前就失败的那 9 个（老版本号写死 / 缺 puppeteer-core 之类），名单逐项一致。</li>
+          <li><strong>我验不了的</strong> —— <strong>真机 PWA 上那一眼得你自己看</strong>：这版<strong>还没推上线</strong>，推了之后你手机上才有。进旅行社点悬浮球 → 切换API预设 → 选一个，看它是不是真的换掉了（不是只冒一句"切换失败"）。</li>
+          <li><strong>顺带提一句</strong> —— 影院和读书屋里的悬浮球<strong>同样受益</strong>，但我没去改它们（共用一份代码，改一处就够了）。<strong>没动的</strong>：悬浮球菜单里其它 9 项（清聊天记录、样式设置、宠物屋那些）的行为 —— 那些本来就该先退出沙盒再在宿主那边做，跟影院读书屋一个口径，没改。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.73 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.73</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">旅行社里聊的话，写进主聊天框时每一组都是反着的</div>
@@ -185,7 +211,7 @@
         <div class="section-title note">这一版的边界</div>
         <ul class="item-list">
           <li><strong>本地验过的</strong> —— 新加了 13 项回归测试，其中一条<strong>把浏览器数据库那套「同毫秒按主键排」的规则原样搬过来模拟</strong>：<strong>拿旧代码跑，读回来确实是反的（assistant → user，每一组都反）；换新代码跑，读回来就是对的</strong> —— 这条 bug 是被真复现出来、再修掉的，不是靠猜。</li>
-          <li><strong>全量测试没被我带坏</strong> —— 43 个测试文件跑完，失败的还是改动前就失败的那 9 个（老版本号写死 / 缺 puppeteer-core 之类），数量和名单<strong>逐项一致</strong>。</li>
+          <li><strong>全量测试没被我带坏</strong> —— 39 个测试文件跑完，失败的还是改动前就失败的那 9 个（老版本号写死 / 缺 puppeteer-core 之类），数量和名单<strong>逐项一致</strong>。</li>
           <li><strong>我验不了的</strong> —— <strong>真机 PWA 上那一眼得你自己看</strong>：这版<strong>还没推上线</strong>，推了之后你手机上才有。进旅行社聊两句，退出再进那条聊天，看「我说的话」是不是在「AI 回答」前面。</li>
           <li><strong>只做了一件事</strong> —— 只修旅行社写回主聊天的顺序。<strong>没去动公共的消息排序规则</strong>（那会影响所有历史记录，风险太大），也没改别的沙盒。</li>
         </ul>

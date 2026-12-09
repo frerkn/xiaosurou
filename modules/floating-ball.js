@@ -792,11 +792,27 @@
     const oldMainPreset = oldConfig.mainEndpointPresetId ?? null;
     const oldMainModel = oldConfig.model || '';
 
+    // ⚠️【2026-12-09】id 可能是【字符串】——
+    //   沙盒里的悬浮球 (影院 / 读书屋 / 旅行社) 把 data-preset-id 原样发过来,
+    //   而那是 DOM 属性, getAttribute() 出来【永远是字符串】;
+    //   apiPresets 的主键却是 ++id (数字) —— IndexedDB 的键比较是【分类型】的,
+    //   字符串 '2' 跟数字 2 【不相等】→ get('2') 直接查不到 → "预设不存在"。
+    //   (宿主自己那份悬浮球一直是 parseInt(presetId) 才调进来的, 所以只有沙盒这条路坏。)
+    //   → 这里统一转成数字再查; 万一某个库里存的是字符串主键, 再拿原值兜一次。
+    const numId = (typeof presetId === 'number') ? presetId : parseInt(presetId, 10);
+    const lookupId = Number.isFinite(numId) ? numId : presetId;
+
     try {
-      const preset = await db.apiPresets.get(presetId);
+      let preset = null;
+      if (lookupId !== null && lookupId !== undefined) {
+        preset = await db.apiPresets.get(lookupId);
+      }
+      if (!preset && typeof presetId === 'string' && presetId !== lookupId) {
+        preset = await db.apiPresets.get(presetId);
+      }
       if (!preset) {
         logFloatingApiPresetSwitch('FLOATING_API_PRESET_SWITCH_ERROR', {
-          presetId,
+          presetId: lookupId,
           presetName: '',
           oldMainPreset,
           newMainPreset: null,
