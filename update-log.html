@@ -166,11 +166,36 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.80 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.80</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">小屋里角色的名字卡在「Companion」，「我的人物」页没有保存按钮，入口还藏在外观设置里</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>男娃的名字一直是Companion,在设置里存也存不起,要读取AI角色信息啊,你人物图片上传页连个保存都没有,还有这个保存页弄到外观设置页里谁找得到,把这个设置页入口弄到家园里来,画面下方或者上方搞个设置按钮就行,造型参考旅行社那个设置按钮</strong>」。</li>
+          <li><strong>头顶的名字其实是对的，卡片上那两栏才是假的</strong> —— 你看到「Companion」的那两栏在小屋画面<strong>下面</strong>（两个人物卡片）。头顶冒的名字早就是对的（男娃 = 会话里的 AI 角色名，女娃 = 你的昵称），<strong>只有卡片不跟</strong>。</li>
+          <li><strong>卡片为什么不跟</strong> —— 卡片只在「权威快照」到达时重画一次，而那个快照<strong>只在小屋刚打开时来一次</strong>。之后名字变了（宿主推来的，或你自己在设置页改的），<strong>没人通知卡片重画</strong> → 它就一直停在角色包的种子名（"Companion" / "糖糖"）上。</li>
+          <li><strong>「存也存不起」的真凶</strong> —— 「我的人物」页那个输入框里填的<strong>不是你自己存过的名字</strong>，而是角色包的种子名。你改完切到另一个页签，输入框又被种子值盖回去，看着就像存不住。另外那页以前<strong>根本没有「保存」按钮</strong>，只有一个"改完失焦自动存"——看不见摸不着。</li>
+          <li><strong>改法</strong> —— ① 名字一变，小屋就派一条消息，卡片上那两栏<strong>立刻重画</strong>（名字的优先级也改成「实时身份 &gt; 快照 &gt; 种子名」）；② 输入框改成读<strong>你自己存过的那份</strong>，底下补了一个<strong>【保存】按钮</strong>，点一下弹「名字已保存」；③ 入口<strong>搬进花园小屋</strong>了 —— 画面<strong>右上角</strong>加了个齿轮按钮（跟旅行社那个一个造型：SVG 图标 + 奶油色圆底 + 棕色描边，<strong>没用 ⚙ 那种字符图标</strong>，那种会跟着字体倾斜、还大小不一），点它就进「我的人物」那页，返回键直接<strong>回小屋</strong>；④ 外观设置页里那个藏着的旧入口<strong>删了</strong>（搬走了，不留两个）。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 名字链路探针 <strong>15/15</strong>（改之前跑同一个探针是 <strong>8/15 红的</strong>：卡片停在 "Companion"、没有保存按钮、切页签后输入框变回种子值）；齿轮入口探针 <strong>13/13</strong>（点齿轮 → 宿主切到「我的人物」页、小屋缩到 1×1 挪到屏幕外躲起来、返回键回小屋、小屋没被销毁、隐藏没用 display:none 否则 Phaser 会停）。小屋原有的探针全部照跑，没回归。</li>
+          <li><strong>没做的</strong> —— 角色名仍然只能在这一页改，没再加别的地方；「批量填充」「恢复内置」那些上传相关的没动。小屋<strong>独立版</strong>（room-mcp-kit 自己跑）没有宿主，那颗齿轮点了没人接 —— 独立版里它不出现（开发镜像用的，不影响你）。</li>
+          <li><strong>我验不了的</strong> —— 真手机上「点齿轮 → 设置页 → 返回回小屋」这一整下，我这边只在桌面无头浏览器里过了一遍；<strong>这版还没推上线</strong>，你手机上要等推了才有。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.79 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.79</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">影院「剧情记忆」页的「关闭」，被顶栏的「退出」压住了</div>

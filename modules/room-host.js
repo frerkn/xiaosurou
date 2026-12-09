@@ -150,6 +150,57 @@
     return true;
   }
 
+  // ---------------------------------------------------------------- 我的人物
+
+  /** 「我的人物」页是不是从小屋的齿轮进来的 —— 是的话返回键回小屋, 不是回外观设置。 */
+  var characterSettingsFromRoom = false;
+  /** 从小屋进来之前宿主停在哪一页 (返回时原样回去, 别把人丢在设置页里)。 */
+  var characterSettingsReturnScreen = '';
+
+  function currentScreenId() {
+    try {
+      var active = document.querySelector('.screen.active');
+      return active ? active.id : '';
+    } catch (e) { return ''; }
+  }
+
+  /**
+   * 小屋里点右上角那个齿轮 → 打开宿主的「我的人物」设置页 (2026-12-09)。
+   *
+   * 【为什么要先藏小屋】
+   *   小屋是盖住整屏的 iframe (z-index 顶满), 不先把它藏起来, 设置页根本看不见。
+   *   藏的方式还是老规矩: 缩到 1×1 挪到屏幕外, iframe 不销毁 —— AI 继续在屋里过日子。
+   *
+   * 【为什么入口挪到画面上】
+   *   原来这个入口在宿主的「外观设置」页里, 谁都找不到 (用户原话:
+   *   「这个保存页弄到外观设置页里谁找得到」)。
+   */
+  function openRoomCharacterSettings() {
+    characterSettingsFromRoom = true;
+    characterSettingsReturnScreen = currentScreenId();
+    if (frame) closeGardenRoom();
+    if (typeof global.showScreen === 'function') global.showScreen('room-character-screen');
+  }
+
+  /**
+   * 「我的人物」页的返回键。
+   *   从小屋的齿轮进来的 → 回小屋 (iframe 重新盖回整屏)
+   *   别的来路            → 回外观设置 (老行为)
+   */
+  function backFromRoomCharacterSettings() {
+    var backToRoom = characterSettingsFromRoom;
+    characterSettingsFromRoom = false;
+    if (backToRoom) {
+      var previous = characterSettingsReturnScreen;
+      characterSettingsReturnScreen = '';
+      // 先把宿主页面切回去, 再让小屋盖上来 (顺序反了会闪一下空屏)
+      if (previous && typeof global.showScreen === 'function') global.showScreen(previous);
+      if (showGardenRoom()) return true;
+    }
+    if (typeof global.showScreen === 'function') global.showScreen('wallpaper-screen');
+    return true;
+  }
+
   function postToFrame(payload) {
     if (!frame || !frame.contentWindow) return false;
     try { frame.contentWindow.postMessage(payload, '*'); return true; } catch (e) { return false; }
@@ -300,6 +351,9 @@
       });
     } else if (d.type === 'room:closed') {
       closeGardenRoom();
+    } else if (d.type === 'room:open-character-settings') {
+      // 小屋里点右上角的齿轮 → 打开宿主的「我的人物」页
+      openRoomCharacterSettings();
     } else if (d.type === 'room:commandResult') {
       var entry = pending.get(d.id);
       if (entry) {
@@ -640,6 +694,9 @@
   global.closeGardenRoom = closeGardenRoom;
   global.showGardenRoom = showGardenRoom;
   global.ensureGardenRoom = ensureGardenRoom;
+  /** 小屋里点齿轮 → 打开「我的人物」页; 返回键再调 backFromRoomCharacterSettings() 回小屋。 */
+  global.openRoomCharacterSettings = openRoomCharacterSettings;
+  global.backFromRoomCharacterSettings = backFromRoomCharacterSettings;
   /** 小屋这次该跟谁说话 (当前会话 → 最近聊过的那条)。room-proactive.js 也用。 */
   global.gardenRoomResolveChat = resolveRoomChat;
   global.isGardenRoomOpen = function () { return !!frame; };

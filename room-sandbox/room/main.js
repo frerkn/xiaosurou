@@ -14,6 +14,15 @@ const characterCards = document.getElementById("room-character-cards");
 let engineSummary = "Phaser 4.2.1";
 let latestCharacters = [];
 let latestAuthorityState = null;
+/**
+ * 当前生效的两个角色名 (owner / companion)。
+ *
+ * ⚠️ 为什么单独记一份: 卡片上那两栏的名字, 权威是「宿主推来的 identity」和
+ *    IndexedDB 里存的那份, 不是角色包里的种子名 ("Companion" / "糖糖")。
+ *    而权威快照 (room:authority-state) 只在小屋启动时来一次 —— 之后没人再重画
+ *    卡片, 名字就永远停在种子值上 (用户报: "男娃的名字一直是 Companion")。
+ */
+let latestIdentityNames = { owner: "", companion: "" };
 let noticeTimer = null;
 let buildMode = false;
 let serviceConnected = false;
@@ -136,7 +145,10 @@ function renderCharacterCards(characters) {
     const card = characterCards.querySelector(`[data-character-card="${characterId}"]`);
     const character = byId.get(characterId);
     if (!card || !character) continue;
-    const displayName = character.display_name
+    // 名字的优先级: 实时身份 > 快照里的名字 > 角色包种子名。
+    // ⚠️ 实时身份必须排第一: 权威快照是启动时拍的, 里面装的是种子名 ("Companion")。
+    const displayName = latestIdentityNames[characterId]
+      || character.display_name
       || character.displayName
       || globalThis.ROOM_MCP_KIT_RUNTIME?.characterPack?.roles?.[characterId]?.displayName
       || characterId;
@@ -212,6 +224,31 @@ window.addEventListener("room:state", (event) => {
 window.addEventListener("room:authority-state", (event) => {
   latestAuthorityState = event.detail;
   renderCharacterCards(event.detail.characters);
+});
+
+/**
+ * 身份变了 (宿主推来 identity / 小屋启动时从 IndexedDB 读到名字)
+ * → 卡片上那两栏立刻重画。
+ *
+ * ⚠️ 不能指望 room:state 顺带刷: 那个事件只在【没有】权威快照时才重画卡片,
+ *    而权威快照在小屋启动时就有了 —— 于是卡片永远停在种子名上。
+ */
+function refreshCharacterCardNames() {
+  if (!characterCards) return;
+  for (const characterId of ["owner", "companion"]) {
+    const name = latestIdentityNames[characterId];
+    if (!name) continue;
+    const card = characterCards.querySelector(`[data-character-card="${characterId}"]`);
+    const strong = card?.querySelector("strong");
+    if (strong) strong.textContent = name;
+  }
+}
+
+window.addEventListener("room:identity-change", (event) => {
+  const detail = event.detail || {};
+  latestIdentityNames.owner = String(detail.ownerName || "");
+  latestIdentityNames.companion = String(detail.companionName || "");
+  refreshCharacterCardNames();
 });
 window.addEventListener("room:service", (event) => {
   serviceConnected = Boolean(event.detail.connected);

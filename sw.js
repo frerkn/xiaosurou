@@ -3058,7 +3058,33 @@
 //   ⚠️ CACHE_VERSION 必须 bump: cinema-sandbox/index.html 被上面 '/index.html'
 //     那条命中 → 走 cache-first, 不 bump 手机上还是旧沙盒页 (引的还是旧 CSS 的 ?v=)。
 //   ?v= bump: cinema-room.css 0.39.2→0.39.3 (index.html + cinema-sandbox/index.html 同步)。
-const CACHE_VERSION = 'v0.2.188.0';
+//
+// v0.2.189.0 (2026-12-09): 花园小屋 —— 角色名卡在种子值 + 「我的人物」页没有保存按钮 + 入口藏在外观设置里。
+//   用户原话: 「男娃的名字一直是 Companion, 在设置里存也存不起, 要读取 AI 角色信息啊,
+//     你人物图片上传页连个保存都没有, 还有这个保存页弄到外观设置页里谁找得到,
+//     把这个设置页入口弄到家园里来, 画面下方或者上方搞个设置按钮就行, 造型参考旅行社那个设置按钮」
+//   三个毛病, 三个根因:
+//   ① 卡片上的名字停在种子值 ("Companion" / "糖糖")。
+//      卡片只在 room:authority-state 时重画, 而那个权威快照只在小屋启动时来一次;
+//      之后 applyNamesToScene() 改了 record.display_name, 没人通知界面层 → 卡片永远不更新。
+//      改法: room-character-store.js 改名后派一个 room:identity-change 事件,
+//        main.js 收到就把卡片上那两栏重画 (名字的优先级也改成【实时身份 > 快照 > 种子】)。
+//   ② 「我的人物」页存不住名字。
+//      真凶: 输入框填的是 role.displayName (角色包的种子名), 不是 IndexedDB 里存的那份。
+//      用户改完切到另一个页签, 输入框又被种子值盖回去 → 看着就像"存不住"。
+//      改法: renderName() 改读 Store.getIdentity(); 另外补一个【保存】按钮
+//        (room-char-name-save-btn) —— 以前只有"失焦自动存", 看不见摸不着。
+//   ③ 入口没人找得到 → 挪进花园小屋: 画面右上角加一个齿轮按钮 (SVG, 照抄旅行社那个的造型),
+//      点它 → postMessage 给宿主 → 宿主把「我的人物」那页显示出来;
+//      返回键改成【回小屋】(从别的来路进来的再回外观设置)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first;
+//     './room-sandbox/index.html' / './room-sandbox/room/main.js' / './room-sandbox/room/room.css'
+//     / './room-sandbox/room/embed-bridge.js' / './room-sandbox/room/room-character-store.js'
+//     / './modules/room-host.js' / './modules/room-character-ui.js' 都在预缓存清单里。
+//   ?v= bump: room-host.js 0.2.1→0.2.2、room-character-ui.js 0.1.0→0.2.0 (index.html);
+//     room-sandbox/index.html 里 room.css pose8→pose9、main.js pose49→pose50、
+//     embed-bridge.js 0.1.0→0.2.0、room-character-store.js 0.1.0→0.2.0。
+const CACHE_VERSION = 'v0.2.189.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

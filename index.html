@@ -218,7 +218,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
        (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
        2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
-  <script src="modules/room-host.js?v=0.2.1" defer></script>
+  <script src="modules/room-host.js?v=0.2.2" defer></script>
   <!-- AI 的话 → 花园小屋指令 (2026-12-07):
        AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
        这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
@@ -236,7 +236,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <link rel="stylesheet" href="css/room-character.css?v=0.1.0">
   <script src="modules/room-character-spec.js?v=0.1.0" defer></script>
   <script src="modules/room-character-store.js?v=0.1.0" defer></script>
-  <script src="modules/room-character-ui.js?v=0.1.0" defer></script>
+  <script src="modules/room-character-ui.js?v=0.2.0" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -4397,16 +4397,11 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
             </div>
             <!-- 我的人物 (2026-12-07): 花园小屋的人物素材。
                  别的玩家在这里上传自己的人物图 —— 不用打包、不用起文件名,
-                 选完自动缩放到房间规定的画布并压缩。 -->
-            <div class="settings-item">
-                <div>
-                    <label>我的人物</label>
-                    <div class="settings-desc">上传花园小屋里的自己的人物图</div>
-                </div>
-                <div class="settings-right">
-                    <button id="open-room-character-btn" class="settings-mini-btn" onclick="showScreen('room-character-screen')">前往设置 ›</button>
-                </div>
-            </div>
+                 选完自动缩放到房间规定的画布并压缩。
+                 ⚠️ 2026-12-09: 这个入口从这里【搬走了】—— 用户原话
+                    「这个保存页弄到外观设置页里谁找得到」, 现在挪进花园小屋,
+                    在画面右上角加了个齿轮按钮 (跟旅行社那个一个造型),
+                    点它就进这一页。 -->
         </div>
 
         <!-- 3. 锁屏设置 -->
@@ -4572,7 +4567,9 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
            「这是哪一张、要多大」; 上传自动缩放到规定画布 + 压缩 (room-character-store.js)。
            角色名填在这里 = 房间里头顶显示的名字 = AI 那边叫你的名字。 -->
       <div class="header">
-        <span class="back-btn" onclick="showScreen('wallpaper-screen')">‹</span>
+        <!-- 返回键 (2026-12-09): 这一页的入口挪进花园小屋了 (画面右上角的齿轮),
+             所以返回键改成【回小屋】; 万一是从别的来路进来的, 再回外观设置。 -->
+        <span class="back-btn" onclick="(window.backFromRoomCharacterSettings ? backFromRoomCharacterSettings() : showScreen('wallpaper-screen'))">‹</span>
         <span data-lang-key="roomCharTitle">我的人物</span>
         <span style="width: 30px;"></span>
       </div>
@@ -4581,14 +4578,22 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
           <div class="settings-item" style="display:block;">
             <div class="room-char-tabs" id="room-char-tabs"></div>
           </div>
-          <div class="settings-item">
+          <!-- 角色名 (2026-12-09): 改成【上下两排】。
+               原来 input 塞在 settings-right 里, 再加个「保存」按钮就把左边那句
+               「房间里头顶显示的名字」压住了 (430px 宽的手机上特别明显) ——
+               现在 label / 说明 一行, 输入框 + 保存 一行。 -->
+          <div class="settings-item" style="display:block;">
             <div>
               <label>角色名</label>
               <div class="settings-desc">房间里头顶显示的名字</div>
             </div>
-            <div class="settings-right">
+            <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
               <input id="room-char-name-input" type="text" placeholder=""
-                     style="width:150px;padding:8px 10px;border:1px solid var(--border-color,#e0e0e0);border-radius:8px;background:var(--secondary-bg,#fff);color:var(--text-primary,#1f1f1f);">
+                     style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--border-color,#e0e0e0);border-radius:8px;background:var(--secondary-bg,#fff);color:var(--text-primary,#1f1f1f);">
+              <!-- 【保存】按钮 (2026-12-09): 用户原话「我人物图片上传页连个保存都没有」。
+                   以前只有"改完失焦自动存", 看不见摸不着, 像是存不住;
+                   现在有按钮, 点一下就明确告诉你存好了。 -->
+              <button id="room-char-name-save-btn" class="settings-mini-btn">保存</button>
             </div>
           </div>
           <div class="settings-item">

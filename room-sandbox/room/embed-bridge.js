@@ -43,6 +43,30 @@
     });
   }
 
+  // ---------------------------------------------------------------- 我的人物入口
+
+  /**
+   * 画面右上角的齿轮 → 宿主的「我的人物」设置页 (2026-12-09)。
+   *
+   * 【为什么要点一下才知道】
+   *   「我的人物」那页 (上传人物图 + 改角色名) 在**宿主**的 index.html 里,
+   *   小屋是全屏 iframe, 自己画不出那一页 —— 所以 postMessage 让宿主显示它。
+   *
+   * 【为什么放画面上】
+   *   原来这个入口藏在宿主的「外观设置」页里, 谁都找不到 (用户原话:
+   *   「这个保存页弄到外观设置页里谁找得到」)。现在从画面右上角直接点得着。
+   */
+  function wireCharacterGear() {
+    var gear = document.getElementById('room-character-gear');
+    if (!gear || gear.dataset.embedWired === '1') return;
+    gear.dataset.embedWired = '1';
+    gear.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      postToHost({ type: 'room:open-character-settings' });
+    });
+  }
+
   // ---------------------------------------------------------------- 命令执行
 
   /**
@@ -120,6 +144,7 @@
 
   globalThis.addEventListener('room:ready', function () {
     wireBackButton();
+    wireCharacterGear();
     postToHost({ type: 'room:ready' });
   });
 
@@ -127,4 +152,7 @@
   document.addEventListener('DOMContentLoaded', wireBackButton);
   setTimeout(wireBackButton, 300);
   setTimeout(wireBackButton, 1200);
+  // 齿轮按钮是静态 DOM, DOMContentLoaded 就有 —— 但也兜两次, 免得脚本顺序不对。
+  document.addEventListener('DOMContentLoaded', wireCharacterGear);
+  setTimeout(wireCharacterGear, 300);
 })();

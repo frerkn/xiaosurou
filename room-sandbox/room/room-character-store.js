@@ -214,6 +214,16 @@
     if (changed && client && typeof client.scheduleSave === 'function') {
       try { client.scheduleSave(); } catch (e) { /* ignore */ }
     }
+
+    // 通知界面层: 名字变了 → 卡片上那两栏要跟着重画。
+    // ⚠️ 为什么必须单独派一个事件: 权威快照 (room:authority-state) 只在小屋启动时
+    //    来一次, 之后 main.js 就不重画卡片了 —— 卡片会一直停在种子名
+    //    ("Companion" / "糖糖") 上, 哪怕头顶早就是用户自己的名字了。
+    try {
+      global.dispatchEvent(new CustomEvent('room:identity-change', {
+        detail: { ownerName: names.ownerName, companionName: names.companionName },
+      }));
+    } catch (e) { /* ignore */ }
   }
 
   /**

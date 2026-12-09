@@ -33,6 +33,7 @@
     custom: new Set(),    // 用户换过的贴图路径
     pendingPath: '',      // 单张上传: 当前要填的格子
     thumbs: [],           // 缩略图 objectURL, 换页时统一 revoke
+    identity: { ownerName: '', companionName: '' },  // IndexedDB 里存着的两个名字
   };
 
   // ---------------------------------------------------------------- 宿主取名
@@ -108,12 +109,21 @@
     });
   }
 
+  /** 已存的那个角色的名字 (IndexedDB 里那份)。 */
+  function savedName() {
+    var identity = S.identity || {};
+    return S.role === 'owner' ? (identity.ownerName || '') : (identity.companionName || '');
+  }
+
   function renderName() {
     var role = roleOf(S.role);
     var input = el('room-char-name-input');
     if (!role || !input) return;
     if (document.activeElement !== input) {
-      input.value = role.displayName || '';
+      // ⚠️ 填的是【存过的名字】, 不是角色包里的种子名。
+      //    以前这里填 role.displayName —— 那是角色包的种子值 ("Companion" / "糖糖")。
+      //    用户改完名字切到另一个页签, 输入框又被种子值盖回去, 看着就像"存不住"。
+      input.value = savedName();
       input.placeholder = S.role === 'owner' ? defaultOwnerName() : defaultCompanionName();
     }
   }
@@ -259,14 +269,20 @@
     }
   }
 
-  async function handleNameChange(event) {
-    var role = roleOf(S.role);
-    if (!role) return;
+  /**
+   * 存名字: 写进 IndexedDB, 再推给开着的小屋 (头顶名立刻变)。
+   *
+   * @param {HTMLInputElement} input 输入框
+   * @param {boolean} notify 是否弹提示 (点【保存】才弹, 失焦自动存不打扰)
+   */
+  async function saveName(input, notify) {
+    if (!input) return;
+    var value = String(input.value || '').trim();
     var identity = await Store.getIdentity();
-    var value = String(event.target.value || '').trim();
     if (S.role === 'owner') identity.ownerName = value;
     else identity.companionName = value;
     await Store.setIdentity(identity);
+    S.identity = identity;
     // 立刻同步到小屋 (如果开着)
     if (global.gardenRoomCommand) {
       try {
@@ -277,7 +293,27 @@
         });
       } catch (e) { /* 小屋没开就算了 */ }
     }
-    toast('名字已保存');
+    if (notify) toast('名字已保存');
+  }
+
+  /** 失焦自动存一份 (不弹提示, 免得每切一次页签都吵一下)。 */
+  async function handleNameChange(event) {
+    try {
+      await saveName(event.target, false);
+    } catch (error) {
+      console.error('[room-char] 存名字失败', error);
+    }
+  }
+
+  /** 点【保存】按钮 → 存 + 明确告诉用户存好了。 */
+  async function handleNameSave() {
+    var input = el('room-char-name-input');
+    try {
+      await saveName(input, true);
+    } catch (error) {
+      console.error('[room-char] 存名字失败', error);
+      toast('存名字失败: ' + (error.message || error), true);
+    }
   }
 
   // ---------------------------------------------------------------- 入口
@@ -294,6 +330,7 @@
       if (!identity.ownerName) identity.ownerName = defaultOwnerName();
       if (!identity.companionName) identity.companionName = defaultCompanionName();
       await Store.setIdentity(identity);
+      S.identity = identity;
       render();
     } catch (error) {
       console.error('[room-char] 打开失败', error);
@@ -344,6 +381,12 @@
     if (nameInput && !nameInput._bound) {
       nameInput._bound = true;
       nameInput.addEventListener('change', handleNameChange);
+    }
+    // 【保存】按钮 (2026-12-09): 用户原话「我人物图片上传页连个保存都没有」。
+    var nameSaveBtn = el('room-char-name-save-btn');
+    if (nameSaveBtn && !nameSaveBtn._bound) {
+      nameSaveBtn._bound = true;
+      nameSaveBtn.addEventListener('click', handleNameSave);
     }
   }
 

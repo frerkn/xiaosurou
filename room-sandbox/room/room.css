@@ -251,6 +251,33 @@ button {
   user-select: none;
 }
 
+/* 「我的人物」入口 (2026-12-09): 画面右上角的齿轮。
+   造型照抄旅行社 (cove-sandbox) 那个齿轮 —— SVG 图标 + 奶油色圆底 + 棕色描边。
+   ⚠️ 不用 ⚙ 这种字符图标: 它会跟着字体倾斜/大小不一, SVG 才是正的
+      (旅行社那边就是这么返工的)。 */
+.room-character-gear {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 9;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1.5px solid rgba(150, 105, 58, .45);
+  background: rgba(255, 252, 243, .8);
+  box-shadow: 0 3px 8px rgba(90, 60, 30, .16);
+  color: #7a5028;
+  opacity: .92;
+  line-height: 1;
+  cursor: pointer;
+}
+.room-character-gear:active { transform: scale(.94); }
+.room-character-gear svg { flex: 0 0 auto; }
+
 .room-game canvas {
   display: block;
   margin: auto;
