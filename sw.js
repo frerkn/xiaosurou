@@ -2909,7 +2909,29 @@
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first。
 //   ?v= bump: pet-nest.js 0.0.41→0.0.42、pet-speech.js 0.0.7→0.0.8、
 //             css/pet-nest.css 0.0.20→0.0.21。
-const CACHE_VERSION = 'v0.2.181.0';
+// v0.2.182.0 (2026-12-09): 旅行社 (云中漫步) 写回主聊天时【每组对话都是反着的】。
+//   症状 (用户实测): 「在旅行社沙盒里聊天的内容在写入主聊天框的时候,
+//     会把用户先发的信息放在 AI 后回答信息的后面, 每一组对话都是反着的」。
+//   根因: 不是沙盒发反了 (沙盒是 user 先 post、assistant 后 post, 顺序本来是对的),
+//         顺序是在【写回主聊天】这一步丢的:
+//         ① 沙盒 await 完 AI 回答后【一口气 post 两条】, 两条 timestamp 都是
+//            Date.now() → 几乎必然落在同一个毫秒;
+//         ② 主聊天历史在 Dexie messages 表, 复合索引是 [chatId+timestamp];
+//            同一毫秒的两条在索引里分不出先后, IndexedDB 拿【主键 id】兜底 ——
+//              id = `${chatId}::${timestamp}::${role}::${type}::${index}`
+//            'assistant' 在字典序上【小于】'user' → 索引里 AI 排在前面;
+//            退出沙盒进主聊天走 renderChatInterface → loadRecentMessages
+//            (就是按那个索引读的) → 每组对话都被读成【AI 在前、我在后】;
+//         ③ 两条原本还是【并发】写库的 → 内存窗口 / 界面上的顺序也飘。
+//   修法: 只动宿主桥接 (cove-walk-host.js), 不碰 message-store 的全局排序
+//         (那是主聊天 / 影院 / 读书屋 / 宠物屋共用的层, 改 id 排序规则会牵动已有数据):
+//         · 写库【排队】—— 同一会话的写回按【到达顺序】一条一条来, 不并发;
+//         · 时间戳【严格递增】—— 写进主聊天的时间戳一律比同会话上一条大,
+//           让索引顺序 == 到达顺序, 再读回来就不会反。
+//   ⚠️ CACHE_VERSION 必须 bump: 主 index.html 自己不带 ?v=, SW 对它是 cache-first。
+//   ?v= bump: cove-walk-host.js 0.1.12→0.1.13。
+//   新增回归: tests/cove-chat-order.test.cjs
+const CACHE_VERSION = 'v0.2.182.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

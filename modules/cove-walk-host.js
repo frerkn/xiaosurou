@@ -506,12 +506,74 @@
     }
   }
 
+  // =========================================================================
+  // 🔴 2026-12-09: 写回主聊天时【每一组对话都是反着的】
+  //
+  // 用户原话:「在旅行社沙盒里聊天的内容在写入主聊天框的时候,
+  //            会把用户先发的信息放在 AI 后回答信息的后面, 每一组对话都是反着的」
+  //
+  // 【根因】不是沙盒发反了 —— 沙盒 (cove-sandbox.js / cove-sight.js) 是
+  //   user 先 post、assistant 后 post, 顺序本来就是对的。顺序是在
+  //   【写回主聊天】这一步弄丢的, 两个原因叠在一起:
+  //
+  //   ① 两条消息落在【同一个毫秒】
+  //      沙盒是 await 完 AI 回答之后【一口气 post 两条】, 两条的 timestamp
+  //      都是 Date.now() → 几乎必然同一毫秒。
+  //
+  //   ② 读回来时按【主键】排, 而主键里带着 role
+  //      主聊天历史存在 Dexie 的 messages 表, 复合索引是 [chatId+timestamp]。
+  //      同一毫秒的两条记录在索引里没有先后, IndexedDB 就拿【主键 id】兜底排:
+  //        id = `${chatId}::${timestamp}::${role}::${type}::${index}`
+  //      'assistant' 在字典序上【小于】'user' → 索引里 AI 排在前面。
+  //      退出沙盒进主聊天时走 renderChatInterface → loadRecentMessages
+  //      (就是按那个索引读的) → 每组对话都被读成【AI 在前、我在后】。
+  //
+  //   ③ 顺带还有一层: 两条消息原本是【并发】写库的 (各自 await
+  //      addMessageToChat), 「谁先 await 完谁先 push」→ 内存窗口和界面上的
+  //      顺序也是飘的, 就算索引排序对了也不保险。
+  //
+  // 【修法】只动宿主这一侧的桥接, 不碰 message-store 的全局排序:
+  //   ① 写库【排队】: 同一会话的写回按【到达顺序】一条一条来, 不并发。
+  //   ② 时间戳【严格递增】: 写进主聊天的时间戳一律比同会话上一条大,
+  //      让索引顺序 == 到达顺序, 再读回来就不会反。
+  //
+  // ⚠️ 为什么不在 message-store 里全局改: 那是主聊天 / 影院 / 读书屋 /
+  //    宠物屋全都在用的公共层, 改 id 排序规则会牵动已有数据。
+  //    本次只保证【旅行社写回主聊天】这一条路径的顺序正确。
+  // =========================================================================
+
+  // chatId → 该会话最后一条写回主聊天的时间戳 (ms)
+  var coveLastTs = {};
+  // chatId → 写回主聊天的串行队列 (保证按到达顺序写)
+  var coveWriteQueue = {};
+
+  /**
+   * 给写回主聊天的消息算一个【严格递增】的时间戳。
+   *
+   * @param {Object} chat  目标会话
+   * @param {String} chatId 会话 id
+   * @param {Number} base  沙盒给的时间戳 (可能是同一毫秒)
+   * @returns {Number} 保证比同会话已有消息都大的时间戳
+   */
+  function nextCoveTimestamp(chat, chatId, base) {
+    var last = Number(coveLastTs[chatId]) || 0;
+    // 同会话里主聊天自己写的消息也要算进来 —— 免得跟它们撞同一毫秒
+    var chatLast = Number(chat && chat.lastMessageTimestamp) || 0;
+    if (chatLast > last) last = chatLast;
+    var ts = base > last ? base : last + 1;
+    coveLastTs[chatId] = ts;
+    return ts;
+  }
+
   /**
    * 街景里说的话写回主聊天历史。
    *
    * 跟影院一个道理 (用户原话:「影院的会话就是要主聊天知道啊, 不存在污染」):
    * 一起出去逛一圈, 回到家聊天框里还接得上这段话,
    * 才像「和主聊天框里的角色一起出门」而不是两个不相干的东西。
+   *
+   * ⚠️ 这里【必须排队写】(见上面那段注释): 沙盒一口气 post 的 user /
+   *    assistant 两条, 并发写 + 同一毫秒 = 每组对话都被读反。
    */
   function handleCoveChatMessage(d) {
     var c = coveAiChat();
@@ -520,51 +582,64 @@
 
     var isAi = m.role === 'assistant';
     var chatId = String(c.id || '');
+    var base = Number(m.timestamp) || Date.now();
+    var senderName = m.senderName || (isAi
+      ? (c.name || '')
+      : String((c.settings && c.settings.myNickname) || '我'));
+
+    // 排队: 同一会话的写回一条接一条来 (前一条挂了也不卡住后面那条)
+    var prev = coveWriteQueue[chatId] || Promise.resolve();
+    var run = function () {
+      return writeCoveChatMessage(c, m, chatId, base, isAi, senderName);
+    };
+    var next = prev.then(run, run);
+    coveWriteQueue[chatId] = next.then(function () {}, function () {});
+  }
+
+  /** 真正把一条沙盒消息写进主聊天 (排队里跑, 不并发) */
+  async function writeCoveChatMessage(c, m, chatId, base, isAi, senderName) {
     var payload = {
       role: isAi ? 'assistant' : 'user',
       content: String(m.content || ''),
-      timestamp: Number(m.timestamp) || Date.now(),
-      senderName: m.senderName || (isAi
-        ? (c.name || '')
-        : String((c.settings && c.settings.myNickname) || '我'))
+      // 严格递增 → 索引顺序 == 到达顺序, 再读回来不会反
+      timestamp: nextCoveTimestamp(c, chatId, base),
+      senderName: senderName
     };
 
-    (async function () {
-      var saved = null;
+    var saved = null;
 
-      // ① 进 store（外面看得见、下次接得上茬）
-      try {
-        if (global.messageStore && typeof global.messageStore.addMessageToChat === 'function') {
-          saved = await global.messageStore.addMessageToChat(c, payload);
-        }
-      } catch (e) { /* 存不下也不能影响街景 */ }
-
-      // ② 没有 store 就落内存
-      if (!saved) {
-        try {
-          if (!Array.isArray(c.history)) c.history = [];
-          c.history.push(payload);
-          saved = payload;
-        } catch (e) { /* noop */ }
+    // ① 进 store（外面看得见、下次接得上茬）
+    try {
+      if (global.messageStore && typeof global.messageStore.addMessageToChat === 'function') {
+        saved = await global.messageStore.addMessageToChat(c, payload);
       }
+    } catch (e) { /* 存不下也不能影响街景 */ }
 
-      // ③ 🔴 关键: 光写 store 界面不会动 —— 主聊天每条消息都是
-      //    addMessageToChat() 之后紧跟 appendMessage() 才画到屏幕上。
-      //    2026-12-01 用户实测「旅行社里的对话没能写回主聊天」,
-      //    数据其实进了库, 是这一句漏了, 退出街景看到的还是旧画面。
-      if (!saved) return;
+    // ② 没有 store 就落内存
+    if (!saved) {
       try {
-        var viewing = false;
-        try {
-          var screen = document.getElementById('chat-interface-screen');
-          viewing = !!(screen && screen.classList.contains('active') &&
-            String(state.activeChatId || '') === chatId);
-        } catch (e) { viewing = false; }
-        if (viewing && typeof global.appendMessage === 'function') {
-          global.appendMessage(saved, c);
-        }
+        if (!Array.isArray(c.history)) c.history = [];
+        c.history.push(payload);
+        saved = payload;
       } catch (e) { /* noop */ }
-    })();
+    }
+
+    // ③ 🔴 关键: 光写 store 界面不会动 —— 主聊天每条消息都是
+    //    addMessageToChat() 之后紧跟 appendMessage() 才画到屏幕上。
+    //    2026-12-01 用户实测「旅行社里的对话没能写回主聊天」,
+    //    数据其实进了库, 是这一句漏了, 退出街景看到的还是旧画面。
+    if (!saved) return;
+    try {
+      var viewing = false;
+      try {
+        var screen = document.getElementById('chat-interface-screen');
+        viewing = !!(screen && screen.classList.contains('active') &&
+          String(state.activeChatId || '') === chatId);
+      } catch (e) { viewing = false; }
+      if (viewing && typeof global.appendMessage === 'function') {
+        await global.appendMessage(saved, c);
+      }
+    } catch (e) { /* noop */ }
   }
 
   // =========================================================================
