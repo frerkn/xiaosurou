@@ -3126,7 +3126,21 @@
 //     模块的 ?v= 管不到 index.html 本身 (新按钮是加在 index.html 里的)。
 //   ?v= bump: misc-features.js 0.0.46→0.0.47、init-features.js 0.0.48→0.0.49 (index.html)。
 //     ⚠️ 这两个文件【不在】URLS_TO_CACHE 里 (查过了), 靠 index.html 的 ?v= 生效。
-const CACHE_VERSION = 'v0.2.191.0';
+//
+// v0.2.192.0 (2026-12-09): 外观设置里删掉 4 个已经用不上的图标槽位 (黑市 / 论坛 / 字体 / 教程)。
+//   用户原话: 「那个外观设置的槽位我看了一下, 除了黑市, 论坛, 字体, 教程都不需要槽位了,
+//     其他的功能都删了, 字体放外观设置里了」→ 又补一句「意思就是黑市也不要了」。
+//   为什么光删页面上的图标没用: 这四个【不在 DOM 里】(桌面上早没这几张 icon-img-* 了),
+//     它们是从 state.globalSettings.appIcons 里冒出来的 —— 用户以前给这些 App 传过图,
+//     键一直留在本地设置里, renderIconSettings 的 Object.keys(dict) 又把它们算回槽位。
+//   改法: 加 RETIRED_ICON_IDS = ['auction','forum','font','tutorial'] 显式排掉。
+//     ⚠️ 只是【不显示槽位】, 那些旧 base64 没删 —— 万一以后要恢复还能拿回来。
+//   结果: 26 个格子 → 22 个; 该有的 22 个一个没少。
+//   验: _reports/probe_icon_slots.mjs 扩到 9 项 —— 四个已消失 + 22 个该有的一一核对。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v= 且 SW 对它 cache-first。
+//   ?v= bump: appearance-theme.js 0.0.91→0.0.92 (index.html)。
+//     ⚠️ 这个文件【不在】URLS_TO_CACHE 里 (查过了), 靠 index.html 的 ?v= 生效。
+const CACHE_VERSION = 'v0.2.192.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

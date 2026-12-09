@@ -345,7 +345,23 @@
     const domIconIds = Array.from(document.querySelectorAll('[id^="icon-img-"]'))
       .map((el) => String((el && el.id) || '').replace(/^icon-img-/, ''))
       .filter(Boolean);
-    const allKeys = Array.from(new Set([...domIconIds, ...Object.keys(dict)]));
+
+    /**
+     * 已经下线 / 搬走、不该再占槽位的图标 id (2026-12-09)。
+     *
+     * 用户原话:「那个外观设置的槽位我看了一下，除了黑市，论坛，字体，教程都不需要槽位了，
+     *           其他的功能都删了，字体放外观设置里了」→ 后面又补一句「意思就是黑市也不要了」。
+     *
+     * ⚠️ 这四个【不在 DOM 里】(桌面上早没这几张 icon-img-* 了),
+     *    它们是从 state.globalSettings.appIcons 里冒出来的 —— 用户以前给这些 App
+     *    传过图, 键一直留在本地设置里 → Object.keys(dict) 又把它们算回槽位。
+     *    所以光删页面上的图标没有用, 必须在这里显式排掉。
+     * ⚠️ 只是【不显示槽位】, 那些旧 base64 没有删 —— 万一以后要恢复还能拿回来。
+     */
+    const RETIRED_ICON_IDS = ['auction', 'forum', 'font', 'tutorial'];
+
+    const allKeys = Array.from(new Set([...domIconIds, ...Object.keys(dict)]))
+      .filter((id) => !RETIRED_ICON_IDS.includes(id));
     const MAX_PER_GRID = 30;
     const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
     const visible = [];
