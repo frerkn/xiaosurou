@@ -227,7 +227,8 @@
         <ul class="item-list">
           <li><strong>你的原话</strong> —— 「<strong>我新画了一个浴缸素材，你帮我放到浴室里去，右边浏览器起一个页面给我看看效果，我主要是要看大小</strong>」。</li>
           <li><strong>贴图一个像素都没动</strong> —— 你的原图（1350×788）原样搬进小屋，<strong>不缩放、不重采样</strong>；大小交给引擎的缩放参数管，所以再放大也不会糊。</li>
-          <li><strong>现在摆多大</strong> —— 缩放 0.38，渲染出来 <strong>513×299 世界像素</strong>。按小屋里 3.05 像素/厘米的尺子折算，约 <strong>168 厘米长、98 厘米宽</strong>（标准浴缸差不多就是这个量级）。</li>
+          <li><strong>现在摆多大</strong> —— 缩放 <strong>0.5067</strong>，渲染出来 <strong>684×399 世界像素</strong>。按小屋里 3.05 像素/厘米的尺子折算，约 <strong>224 厘米长、131 厘米宽</strong>。</li>
+          <li><strong>大小是来回改出来的</strong> —— 你先说「<strong>起码再放大一倍，右边抵墙</strong>」（那版是 1026×599，约 336 厘米），看完预览又说「<strong>好像放大一倍又有点大了，稍微在现在的基础上缩小三分之一吧，反正右边抵墙</strong>」→ 缩到 <strong>0.5067</strong>。<strong>右边一直抵着那面墙</strong>（浴缸右边缘落在 1263，正好是墙面那条竖直壁柱的内沿）。</li>
           <li><strong>大小你说了算</strong> —— 要大要小跟我说一个数就行，我改一个缩放值，<strong>占地格子和挡路范围会跟着一起重算</strong>，不会出现「看着变大了但人还能从缸里穿过去」这种事。</li>
           <li><strong>顺带加了个开关</strong> —— 小屋网址后面加 <code>?room=bathroom</code> 就能<strong>直接开浴室</strong>，不用先在客厅走门。</li>
         </ul>
@@ -236,7 +237,7 @@
         <div class="section-title note">这一版的边界</div>
         <ul class="item-list">
           <li><strong>本地验过的</strong> —— 新参数 <strong>3 项全过</strong>（<code>?room=bathroom</code> 真的直接开在浴室、浴缸真的建出来了、控制台 0 异常）；回归：小屋聊天 34/34、自主生活 37/37、缓存 8/8、入口 13/13。</li>
-          <li><strong>我验不了的</strong> —— <strong>大小这件事只有你一眼能判断</strong>，所以右边浏览器那一眼才是最终裁决；而且这批<strong>还没推上线</strong>，线上暂时看不到浴缸。</li>
+          <li><strong>我验不了的</strong> —— <strong>大小这件事只有你一眼能判断</strong>，所以右边浏览器那一眼才是最终裁决（你已经看过三轮：先放大一倍、你说太大、再缩掉三分之一，这就是定稿）；而且这批<strong>还没推上线</strong>，线上暂时看不到浴缸。</li>
           <li><strong>浴室地图是占位图</strong>（地板墙面的图层是整块铺满的），<strong>不能拿来定位家具</strong>，所以浴缸的位置是我截图一遍遍挪出来的，不是按地图算的。</li>
         </ul>
       </div>
