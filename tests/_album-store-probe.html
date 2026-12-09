@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>probe-loading</title>
+</head>
+<body>
+<pre id="out">running...</pre>
+<script src="../modules/couple-album-store.js?v=0.0.1"></script>
+<script>
+/* 临时探针: 用真浏览器量「相册图片压缩」的真实效果 + 真实 localStorage 配额。
+   跑法: msedge --headless=new --dump-dom --virtual-time-budget=30000 "file:///.../tests/_album-store-probe.html" */
+var lines = [];
+function say(k, v) {
+  lines.push(k + ' = ' + v);
+  document.getElementById('out').textContent = lines.join('\n');
+}
+
+function approxBytes(dataUrl) {
+  if (typeof dataUrl !== 'string') return 0;
+  var i = dataUrl.indexOf(',');
+  if (i < 0) return 0;
+  var b64 = dataUrl.slice(i + 1);
+  var pad = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+  return Math.max(0, Math.floor(b64.length * 3 / 4) - pad);
+}
+
+// 造一张"像 AI 图"的 1024x1792: 渐变 + 几个色块 + 细噪声 (比纯色难压得多)
+function makeFakePhoto(w, h) {
+  var c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  var x = c.getContext('2d');
+  var g = x.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#2b6cb0');
+  g.addColorStop(0.5, '#e0533d');
+  g.addColorStop(1, '#f6ad55');
+  x.fillStyle = g;
+  x.fillRect(0, 0, w, h);
+  for (var i = 0; i < 40; i++) {
+    x.fillStyle = 'rgba(' + Math.floor(Math.random() * 255) + ',' + Math.floor(Math.random() * 255) + ',' + Math.floor(Math.random() * 255) + ',0.35)';
+    x.beginPath();
+    x.arc(Math.random() * w, Math.random() * h, 20 + Math.random() * 120, 0, Math.PI * 2);
+    x.fill();
+  }
+  // 细噪声 (照片质感)
+  var img = x.getImageData(0, 0, w, h);
+  var d = img.data;
+  for (var p = 0; p < d.length; p += 4) {
+    var n = (Math.random() * 26 - 13) | 0;
+    d[p] += n; d[p + 1] += n; d[p + 2] += n;
+  }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+
+function realLocalStorageQuota() {
+  // 真的往 localStorage 里塞, 看它什么时候报 QuotaExceededError
+  var chunk = 'x'.repeat(64 * 1024);
+  var written = 0;
+  try {
+    for (var i = 0; i < 200; i++) {
+      localStorage.setItem('__probe_quota', chunk.repeat(i + 1));
+      written = (i + 1) * 64 * 1024;
+    }
+  } catch (e) {
+    localStorage.removeItem('__probe_quota');
+    return { bytes: written, error: e.name };
+  }
+  localStorage.removeItem('__probe_quota');
+  return { bytes: written, error: null };
+}
+
+(async function () {
+  try {
+    say('module', window.CoupleAlbumStore ? 'loaded' : 'MISSING');
+    if (!window.CoupleAlbumStore) { document.title = 'FAIL'; return; }
+    var api = window.CoupleAlbumStore;
+
+    // ① 真实 localStorage 配额
+    var q = realLocalStorageQuota();
+    say('realLocalStorageQuotaBytes', q.bytes);
+    say('realLocalStorageQuotaMB', (q.bytes / 1024 / 1024).toFixed(2));
+    say('quotaErrorName', q.error);
+
+    // ② 1024x1792 的"AI 图"原体积 (PNG base64)
+    var photo = makeFakePhoto(1024, 1792);
+    var pngUrl = photo.toDataURL('image/png');
+    say('origPngBase64Bytes', approxBytes(pngUrl));
+    say('origPngBase64MB', (approxBytes(pngUrl) / 1024 / 1024).toFixed(2));
+
+    // ③ 压完多大
+    var t0 = performance.now();
+    var out = await api.compress(pngUrl);
+    var t1 = performance.now();
+    say('compressedMime', out.slice(5, out.indexOf(';base64')));
+    say('compressedBytes', approxBytes(out));
+    say('compressedKB', (approxBytes(out) / 1024).toFixed(1));
+    say('compressMs', Math.round(t1 - t0));
+    say('shrinkRatio', (approxBytes(pngUrl) / Math.max(1, approxBytes(out))).toFixed(1) + 'x');
+
+    // ④ 压完的图真的能存进 localStorage 吗
+    var key = '__probe_album';
+    localStorage.removeItem(key);
+    var res = await api.saveAlbumPhotosToStorage(key, [
+      { id: 'p1', description: '测试', imageData: out, type: 'ai_gen', tags: [] }
+    ], {});
+    say('saveOk', res.ok);
+    say('saveDegraded', res.degraded);
+    var back = JSON.parse(localStorage.getItem(key) || '[]');
+    say('savedCount', back.length);
+    say('savedImageBytes', back[0] ? approxBytes(back[0].imageData) : -1);
+    say('savedDescription', back[0] ? back[0].description : '(none)');
+
+    // ⑤ 压完的图还能正常显示吗 (尺寸对不对)
+    var img = new Image();
+    await new Promise(function (res) {
+      img.onload = function () { res(); };
+      img.onerror = function () { res(); };
+      img.src = out;
+    });
+    say('decodedWidth', img.naturalWidth);
+    say('decodedHeight', img.naturalHeight);
+
+    // ⑥ 用【原始未压缩】的大图去存, 看是不是真的写不进去 (复现原 bug)
+    localStorage.removeItem(key);
+    var res2 = await api.saveAlbumPhotosToStorage(key, [
+      { id: 'p1', description: '原图', imageData: pngUrl, type: 'ai_gen', tags: [] }
+    ], { slim: false });
+    say('uncompressedSaveOk', res2.ok);
+    say('uncompressedError', res2.error ? res2.error.name : '(none)');
+    localStorage.removeItem(key);
+
+    // ⑦ 【用户的真实场景】连续画两张, 旧逻辑 vs 新逻辑
+    var key2 = '__probe_two';
+    var p1 = { id: 'd1', description: '第一张', imageData: pngUrl, type: 'ai_gen', tags: [] };
+    var p2 = { id: 'd2', description: '第二张', imageData: pngUrl, type: 'ai_gen', tags: [] };
+
+    // 旧逻辑: 不压图
+    localStorage.removeItem(key2);
+    var old1 = await api.saveAlbumPhotosToStorage(key2, [p1], { slim: false, degradeOldest: false });
+    var old2 = await api.saveAlbumPhotosToStorage(key2, [p1, p2], { slim: false, degradeOldest: false });
+    say('OLD_firstPhotoSaved', old1.ok);
+    say('OLD_secondPhotoSaved', old2.ok);
+    say('OLD_secondError', old2.error ? old2.error.name : '(none)');
+    say('OLD_photosInAlbum', JSON.parse(localStorage.getItem(key2) || '[]').length);
+    localStorage.removeItem(key2);
+
+    // 新逻辑: 压图
+    var new1 = await api.saveAlbumPhotosToStorage(key2, [p1], {});
+    var new2 = await api.saveAlbumPhotosToStorage(key2, [p1, p2], {});
+    say('NEW_firstPhotoSaved', new1.ok);
+    say('NEW_secondPhotoSaved', new2.ok);
+    var savedNew = JSON.parse(localStorage.getItem(key2) || '[]');
+    say('NEW_photosInAlbum', savedNew.length);
+    say('NEW_totalKB', (savedNew.reduce(function (n, p) { return n + approxBytes(p.imageData); }, 0) / 1024).toFixed(1));
+    say('NEW_bothHaveImage', savedNew.every(function (p) { return !!p.imageData; }));
+    localStorage.removeItem(key2);
+
+    document.title = 'DONE';
+  } catch (e) {
+    say('ERROR', (e && e.message) || e);
+    document.title = 'FAIL';
+  }
+})();
+</script>
+</body>
+</html>

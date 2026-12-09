@@ -166,11 +166,36 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.71 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.71</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">生图站出了图，PWA 里却哪哪都看不见</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>今天看生图站的生成记录，今天早上实际上 330 几个 PWA 是调用了生图模型画了两张图的，接口是 openai 兼容那个，但是我在 PWA 里哪哪都没看见图</strong>」。</li>
+          <li><strong>真凶找到了</strong> —— 情侣空间的相册把整张图<strong>原样转成 base64 塞进 localStorage</strong>。我在这台机器上用真浏览器量过：<strong>localStorage 的配额只有 4.94MB，而一张 1024×1792 的图转出来就是 3.61MB</strong> —— <strong>一张就吃掉七成，第二张必然写不进去</strong>。</li>
+          <li><strong>为什么一点动静都没有</strong> —— 旧代码把「空间不够」这个异常<strong>接住就扔了</strong>（只打一行控制台）。写不进去的照片<strong>整条都没存</strong> —— 连配文卡片都没有。你看到的不是「有卡片没图」，是「什么都没有」，这正是整条被丢掉的特征。</li>
+          <li><strong>改法</strong> —— 存之前先把图<strong>压小</strong>：长边 1024 + webp/jpeg，同一张图从 <strong>3.61MB 压到 56KB（缩小 66 倍）</strong>，耗时不到 0.2 秒。<strong>老照片也一起瘦身</strong>（老的不腾地方，新的照样写不进去）；<strong>实在写不下</strong>，就把最早一张带图的降级成纯文字（配文、标签都留着），先把新照片保住。</li>
+          <li><strong>顺手补了几个静默坑</strong> —— ① 自动相册生图那个<strong>空的 catch</strong>，现在失败会弹提示，不会再悄无声息；② 生图站返回<strong>图片链接</strong>而浏览器跨域拦下来时，不再整张丢掉，改成先把链接存着（至少图能显示出来）；③ 存储写不下时<strong>明确弹提示</strong>，不再假装没事。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 用真浏览器（Edge 无头）量了真数据：配额 4.94MB、单图原体积 3.61MB、压后 56KB；<strong>并把「连画两张」原样复现了</strong> —— 旧逻辑第一张成功、第二张 QuotaExceededError 失败，新逻辑两张都进去、总共 111.9KB。另有 48 项单元测试（压缩算法 + 配额兜底 + 新图不许被降级）全过。</li>
+          <li><strong>我验不了的</strong> —— <strong>你手机那份已经被撑满的存储</strong>：这版推上去、你重新进一次相册时，老照片会自动瘦身腾出地方；<strong>在你手机上真正跑通，还是得你实测一次</strong>（你那边的浏览器和我说的一台机器不一定一样）。</li>
+          <li><strong>压过图会掉一点画质</strong>（长边 1024，手机相册里看够用）。要是你想留原图，就得把图整个搬进 IndexedDB —— 那是另一套改法，这次没做。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.70 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.70</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-08</span>
       </div>
       <div class="section">
         <div class="section-title new">浴室多了你新画的浴缸</div>

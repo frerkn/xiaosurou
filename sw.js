@@ -2876,12 +2876,34 @@
 //        删了用户以前调好的坐姿会丢, 公开 API 也会坏。
 //     ?v= bump: room/room.css pose7→pose8、room/main.js pose48→pose49、
 //     scenes/RoomScene.js pose56→pose57 (main.js 里 import 那行)。
-const CACHE_VERSION = 'v0.2.179.0';
+//
+// v0.2.180.0 (2026-12-09): 修「生图站出了图, PWA 里哪哪都看不见图」。
+//   症状: 用户实测生图站有 2 条生成记录 (1024x1792), 但相册/朋友圈/聊天里都没有图。
+//   根因: 情侣空间相册把整张 base64 图【原样塞进 localStorage】(coupleAlbum_<charId>)。
+//     浏览器给 localStorage 的总上限约 5MB, 一张 1024x1792 的图转 base64 就有 3~5MB
+//     ⇒ setItem 必抛 QuotaExceededError; 而旧代码把它 catch 掉只打一行 console
+//     ⇒ 照片【整条】没落库 (连配文都没了), 用户全程不知情, 图也白花了。
+//   改动:
+//   · 新增 modules/couple-album-store.js —— 统一压缩 (长边 1024 + webp/jpeg, 目标 ≤140KB)
+//     + 落库兜底 (父页面和相册子页共用这一份实现),
+//     父页面和 330--main/index.html 两边共用;
+//   · couple-space.js: 落库前压图 + 把老照片一起瘦身 + 配额满了把最早一张降级成文字 + 明确报错;
+//   · 330--main/index.html: saveAlbumPhotos 改成 async(压图+兜底), 所有调用点改 await;
+//   · 自动相册生图那个【空的 catch】补上报 (生图失败不再无声无息);
+//   · 生图站返回【图片链接】时 fetch 跨域失败不再整张丢掉, 退回存链接 (至少 <img> 能显示)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first;
+//     330--main/index.html 也不带 ?v= (走 '/index.html' 那条 cache-first)
+//     ⇒ 不 bump 手机上还是旧版, 改动等于没改。
+//   ?v= bump: couple-space.js 0.0.42→0.0.43 (新挂 modules/couple-album-store.js?v=0.0.1)。
+const CACHE_VERSION = 'v0.2.180.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
   './index.html',
   './online-app.css',
+  // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩。
+  //   父页面 + 330--main/index.html 两边都要用 —— 断网时相册也得能看/能存。
+  './modules/couple-album-store.js',
   // 🔴 2026-11-27: './script.js' 从这里删掉了 —— 那个 3.1MB 的混淆旧包
   //   全项目【没有任何 HTML 加载它】(读档见 _reports/reading-room-audit-2026-11-01.md),
   //   属于纯死文件, 用户已确认删除。下面的 activate 会清掉带它的旧缓存。
@@ -3143,6 +3165,9 @@ self.addEventListener('fetch', event => {
      url.includes('/online-app.css') ||
      url.includes('/modules/hot-news.js') ||
      url.includes('/modules/runtime-diagnostics.js') ||
+     // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩 —— 带 ?v= 走 network-first
+     //   (改了立刻生效, 断网回落到预缓存那份)。
+     url.includes('/modules/couple-album-store.js') ||
      // v0.1.28 新增：AI 唱歌模块
      url.includes('/modules/ai-music.js') ||
        // v0.1.29 新增：AI 原创曲存储层

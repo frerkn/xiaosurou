@@ -217,22 +217,56 @@ function sendOrSaveCoupleSpaceData(charId, msgObj, storageKey, itemToSave) {
 //   父页面永远先把数据写进 localStorage(带 id 去重), 再发消息让 iframe 刷新;
 //   iframe 收到后按 id 覆盖, 不会变成两张。
 //   未读红点也只在【真的落库成功】之后才记 —— 不再出现「有红点但没内容」。
-function persistCoupleSpaceItem(charId, storageKey, item) {
+// 🔴 2026-12-09: 相册的图【不再原样 base64 塞 localStorage】。
+//   根因: 浏览器给 localStorage 的总上限约 5MB, 而一张 AI 竖图 (1024x1792)
+//   转 base64 就有 3~5MB —— 写进去必抛 QuotaExceededError。
+//   旧代码把异常 catch 掉只打一行 console ⇒ 生图站已经出图(钱花了),
+//   PWA 里却连配文卡片都没有, 用户全程不知情。
+//   (用户实测: 生图站有 2 条生成记录, PWA 里相册/朋友圈/聊天哪哪都看不见图。)
+//   现在: ① 写之前统一压图 (modules/couple-album-store.js)
+//         ② 连老照片一起瘦身 —— 老的不腾地方, 新的照样写不进去
+//         ③ 还是写不下 → 把最早一张带图的降级成纯文字, 保住新照片
+//         ④ 实在不行 → 明确报错, 不再静默
+async function persistCoupleSpaceAlbumItems(charId, photo) {
+  const key = 'coupleAlbum_' + charId;
+
+  let items;
   try {
-    const items = JSON.parse(localStorage.getItem(storageKey + charId) || '[]');
-    if (!Array.isArray(items)) return false;
-    let merged = false;
-    if (item && item.id) {
-      const idx = items.findIndex(x => x && x.id === item.id);
-      if (idx >= 0) { items[idx] = item; merged = true; }
-    }
-    if (!merged) items.push(item);
-    localStorage.setItem(storageKey + charId, JSON.stringify(items));
-    return true;
+    items = JSON.parse(localStorage.getItem(key) || '[]');
   } catch (e) {
-    console.error('[情侣空间] 落库失败:', (e && e.message) || e);
+    console.error('[情侣空间相册] 读旧相册失败:', (e && e.message) || e);
     return false;
   }
+  if (!Array.isArray(items)) {
+    console.error('[情侣空间相册] 旧相册数据不是数组, 不覆盖(保护原数据)');
+    return false;
+  }
+
+  // ① 按 id 去重 / 覆盖 (父页面先落库, iframe 收到后再覆盖一次, 不会变成两张)
+  let merged = false;
+  if (photo && photo.id) {
+    const idx = items.findIndex(x => x && x.id === photo.id);
+    if (idx >= 0) { items[idx] = photo; merged = true; }
+  }
+  if (!merged && photo) items.push(photo);
+
+  // ② 写(含压图 + 配额兜底) —— 父页面和相册子页共用这一份实现
+  const store = window.CoupleAlbumStore;
+  if (!store || typeof store.saveAlbumPhotosToStorage !== 'function') {
+    console.error('[情侣空间相册] 图片存储模块没加载, 这张图存不进去');
+    return false;
+  }
+  const res = await store.saveAlbumPhotosToStorage(key, items, {
+    protectId: photo && photo.id      // 新加的图不许被降级掉
+  });
+
+  if (res.degraded) {
+    console.warn('[情侣空间相册] 空间不够, 已把最早一张图降级为文字');
+  }
+  if (!res.ok) {
+    console.error('[情侣空间相册] 落库失败:', (res.error && res.error.message) || res.error);
+  }
+  return res.ok;
 }
 
 /**
@@ -241,10 +275,10 @@ function persistCoupleSpaceItem(charId, storageKey, item) {
  * @param {object} photo   完整的照片对象(必须带 id)
  * @param {string} msgType 通知 iframe 用的消息类型
  */
-function saveCoupleSpaceAlbumPhoto(charId, photo, msgType) {
+async function saveCoupleSpaceAlbumPhoto(charId, photo, msgType) {
   if (!photo) return false;
 
-  const saved = persistCoupleSpaceItem(charId, 'coupleAlbum_', photo);
+  const saved = await persistCoupleSpaceAlbumItems(charId, photo);
 
   const iframe = document.getElementById('couple-space-iframe');
   const iframeOpen = iframe && iframe.src && iframe.src.includes('330--main/index.html')
@@ -262,8 +296,18 @@ function saveCoupleSpaceAlbumPhoto(charId, photo, msgType) {
     } catch (e) { console.error('markCoupleSpaceUnread error:', e); }
   } else {
     console.error('[情侣空间相册] 落库失败, 未记录未读标记');
+    coupleSpaceAlbumStorageNotice('本地空间不够, 照片没存上');
   }
   return saved;
+}
+
+// 存储类失败的提示 (区别于「生图失败」)
+function coupleSpaceAlbumStorageNotice(msg) {
+  const text = '相册存不下: ' + (msg || '未知原因');
+  try {
+    if (typeof window.showToast === 'function') window.showToast(text, 'error', 8000);
+  } catch (e) { /* ignore */ }
+  console.error('[情侣空间相册]', text);
 }
 
 // 通用定时补执行工具：检查今天是否已过设定时间但还没执行过，如果是则立即补执行
@@ -1736,6 +1780,35 @@ function coupleSpaceImageGenNotice(err) {
   console.error('[情侣空间相册生图]', msg);
 }
 
+/**
+ * 生图站可能返回【图片链接】而不是 base64。
+ *   链接的好处: 不占本地存储; 坏处: 跨域 fetch 会被浏览器拦掉, 而且链接可能过期。
+ * 旧代码 fetch 失败就【整张丢掉】(catch 里只有一行 console) ⇒ 生图站出了图,
+ * 相册里却只剩一张纯文字卡片, 用户看着像"根本没生图"。
+ * 现在: 先试着抓回来变成本地图(永久保存); 抓不到就【原样存链接】——
+ *       至少 <img> 能显示出来, 总比整条丢掉强。
+ */
+async function resolveAlbumImageData(imageUrl) {
+  if (!imageUrl) return null;
+  if (typeof imageUrl === 'string' && imageUrl.startsWith('data:')) return imageUrl;
+  try {
+    const imgResp = await fetch(imageUrl);
+    if (imgResp.ok) {
+      const blob = await imgResp.blob();
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+    console.warn('[情侣空间相册] 图片链接取不回来 (HTTP ' + imgResp.status + '), 先按链接存着');
+  } catch (e) {
+    console.warn('[情侣空间相册] 图片链接跨域取不回来:', (e && e.message) || e);
+  }
+  return imageUrl;
+}
+
 async function handleCoupleSpaceAlbumAiRequest(data) {
   const iframe = document.getElementById('couple-space-iframe');
   if (!iframe || !iframe.contentWindow) return;
@@ -1787,21 +1860,8 @@ async function handleCoupleSpaceAlbumAiRequest(data) {
           throw new Error('generateOpenAICompatibleImageFromPrompt 未定义');
         }
         const ocResult = await generateOpenAICompatibleImageFromPrompt(result.imagePrompt);
-        if (ocResult && ocResult.imageUrl) {
-          if (ocResult.imageUrl.startsWith('data:')) {
-            imageData = ocResult.imageUrl;
-          } else {
-            const imgResp = await fetch(ocResult.imageUrl);
-            if (imgResp.ok) {
-              const blob = await imgResp.blob();
-              imageData = await new Promise(resolve => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.readAsDataURL(blob);
-              });
-            }
-          }
-        }
+        if (!ocResult || !ocResult.imageUrl) throw new Error('生图返回空结果');
+        imageData = await resolveAlbumImageData(ocResult.imageUrl);
       } catch(e) {
         console.error('Album OpenAI compat gen failed:', e);
         coupleSpaceImageGenNotice(e);
@@ -1821,7 +1881,7 @@ async function handleCoupleSpaceAlbumAiRequest(data) {
       tags: result.tags || [],
       imagePrompt: result.imagePrompt || ''
     };
-    saveCoupleSpaceAlbumPhoto(data.charId, photo, 'coupleSpaceAlbumAiResult');
+    await saveCoupleSpaceAlbumPhoto(data.charId, photo, 'coupleSpaceAlbumAiResult');
   } catch(err) {
     console.error('Album AI error:', err);
     iframe.contentWindow.postMessage({ type: 'coupleSpaceAlbumAiResult', error: true }, '*');
@@ -2051,39 +2111,31 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
             reader.readAsDataURL(blob);
           });
         }
-      } catch(e) {}
+      } catch(e) { console.error('Album Pollinations gen failed:', e); coupleSpaceImageGenNotice(e); }
     } else if (genMode === 'nai' && result.imagePrompt) {
       try {
         const naiResult = await generateNaiImageFromPrompt(result.imagePrompt, charId);
         if (naiResult && naiResult.base64) imageData = 'data:image/png;base64,' + naiResult.base64;
-      } catch(e) {}
+      } catch(e) { console.error('Album NAI gen failed:', e); coupleSpaceImageGenNotice(e); }
     } else if (genMode === 'imagen' && result.imagePrompt) {
       try {
         const imagenResult = await generateGoogleImagenFromPrompt(result.imagePrompt);
         if (imagenResult && imagenResult.base64) imageData = 'data:image/png;base64,' + imagenResult.base64;
-      } catch(e) {}
+      } catch(e) { console.error('Album Imagen gen failed:', e); coupleSpaceImageGenNotice(e); }
     } else if (genMode === 'openai_compat' && result.imagePrompt) {
       try {
         if (typeof generateOpenAICompatibleImageFromPrompt !== 'function') {
           throw new Error('generateOpenAICompatibleImageFromPrompt 未定义');
         }
         const ocResult = await generateOpenAICompatibleImageFromPrompt(result.imagePrompt);
-        if (ocResult && ocResult.imageUrl) {
-          if (ocResult.imageUrl.startsWith('data:')) {
-            imageData = ocResult.imageUrl;
-          } else {
-            const imgResp = await fetch(ocResult.imageUrl);
-            if (imgResp.ok) {
-              const blob = await imgResp.blob();
-              imageData = await new Promise(resolve => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.readAsDataURL(blob);
-              });
-            }
-          }
-        }
-      } catch(e) {}
+        if (!ocResult || !ocResult.imageUrl) throw new Error('生图返回空结果');
+        imageData = await resolveAlbumImageData(ocResult.imageUrl);
+      } catch(e) {
+        // 🔴 2026-12-09: 原来这里是【空的 catch】—— 生图失败/取图失败全都无声无息,
+        //   用户只看到「什么都没发生」, 根本不知道是接口挂了还是图丢了。
+        console.error('Album OpenAI compat gen failed:', e);
+        coupleSpaceImageGenNotice(e);
+      }
     }
 
     const newPhoto = {
@@ -2100,7 +2152,7 @@ async function triggerAutoAlbumPost(charId, isTimer = false) {
     // 🔴 2026-11-30: 改走 saveCoupleSpaceAlbumPhoto —— 先落库再通知 iframe。
     //   改前走 sendOrSaveCoupleSpaceData(只 postMessage 不落库), iframe 一旦没收到
     //   这条动态就永久丢了, 但红点已经记上 ⇒ 「有更新提示, 进去什么都没有」。
-    saveCoupleSpaceAlbumPhoto(charId, newPhoto, 'coupleSpaceAlbumAutoResult');
+    await saveCoupleSpaceAlbumPhoto(charId, newPhoto, 'coupleSpaceAlbumAutoResult');
   } catch(err) {
     console.error('Auto album post failed:', err);
   }

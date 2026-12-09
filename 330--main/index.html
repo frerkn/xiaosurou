@@ -1898,7 +1898,8 @@ function openCsPurgeConfirm(feature) {
 }
 
 // 确认执行删除
-function confirmCsPurge(feature) {
+// 🔴 2026-12-09: 改成 async —— 相册的 save 变成异步(要压图), 不等它写完就 get() 会读到旧数据
+async function confirmCsPurge(feature) {
   const cfg = CS_PURGE_CFG[feature];
   if (!cfg) return;
   const input = document.getElementById('cs-purge-keep-input');
@@ -1926,9 +1927,9 @@ function confirmCsPurge(feature) {
     items.sort(function(a, b) { return (b[cfg.tsField] || 0) - (a[cfg.tsField] || 0); });
     if (keep <= 0) {
       removed = items.length;
-      cfg.save([]);
+      await cfg.save([]);
     } else {
-      cfg.save(items.slice(0, keep));
+      await cfg.save(items.slice(0, keep));
       removed = items.length - keep;
     }
     items = cfg.get() || [];
@@ -2405,6 +2406,8 @@ window.addEventListener('message', function(e) {
   }
 });
 </script>
+
+<script src="../modules/couple-album-store.js?v=0.0.1"></script>
 
 <script>
 // ========== DIARY SYSTEM ==========
@@ -3343,9 +3346,33 @@ function getAlbumPhotos() {
   try { return JSON.parse(localStorage.getItem('coupleAlbum_' + currentCharId)) || []; }
   catch(e) { return []; }
 }
-function saveAlbumPhotos(list) {
-  if (!currentCharId) return;
-  localStorage.setItem('coupleAlbum_' + currentCharId, JSON.stringify(list));
+// 🔴 2026-12-09: 存之前先把图压小 —— localStorage 总上限只有约 5MB,
+//   而一张 AI 竖图 (1024x1792) 转 base64 就有 3~5MB, 写进去必炸 QuotaExceededError。
+//   旧代码直接 setItem, 异常【整个抛出去】或【catch 掉只打一行 console】
+//   ⇒ 生图站已经出图(钱花了), 相册里却连卡片都没有 (用户实测: 生图站有记录, PWA 哪哪都没图)。
+//   现在: ① 压图(新图 + 老照片一起瘦身 —— 老的不腾地方, 新的照样写不进去)
+//         ② 还是写不下 → 把最早一张带图的降级成纯文字, 保住新照片
+//         ③ 明确提示, 不再静默
+function saveAlbumPhotos(list, protectId) {
+  if (!currentCharId) return Promise.resolve(false);
+  var key = 'coupleAlbum_' + currentCharId;
+  var store = window.CoupleAlbumStore;
+  if (!store || typeof store.saveAlbumPhotosToStorage !== 'function') {
+    console.error('[相册] 图片存储模块没加载, 照片存不进去');
+    showAlbumToast('相册存储模块没加载, 请刷新页面');
+    return Promise.resolve(false);
+  }
+  return store.saveAlbumPhotosToStorage(key, list, { protectId: protectId }).then(function (res) {
+    if (res.degraded) {
+      console.warn('[相册] 空间不够, 已把最早一张图降级为文字');
+      showAlbumToast('空间不够, 最早一张图改成文字了');
+    }
+    if (!res.ok) {
+      console.error('[相册] 存不下:', (res.error && res.error.message) || res.error);
+      showAlbumToast('本地空间不够, 照片没存上');
+    }
+    return res.ok;
+  });
 }
 function getAlbumSettings() {
   if (!currentCharId) return {};
@@ -3480,7 +3507,7 @@ function handleAlbumFileSelect(e) {
   reader.readAsDataURL(file);
 }
 
-function submitAlbumUpload(mode) {
+async function submitAlbumUpload(mode) {
   var desc = document.getElementById('album-upload-desc').value.trim();
   if (mode === 'local' && !albumUploadImageData) {
     showAlbumToast('请先选择一张图片');
@@ -3513,10 +3540,12 @@ function submitAlbumUpload(mode) {
 
   var photos = getAlbumPhotos();
   photos.push(photo);
-  saveAlbumPhotos(photos);
+  var saved = await saveAlbumPhotos(photos, photo.id);
   closeAlbumUpload();
   renderAlbumList();
-  showAlbumToast('已发布');
+  if (saved) {
+    showAlbumToast('已发布');
+  }
 
   // Request AI to comment on user's photo
   requestAiAlbumComment(photo);
@@ -3627,7 +3656,7 @@ function updateAlbumCommentSendBtn() {
   if (input.value.trim()) { btn.classList.remove('disabled'); } else { btn.classList.add('disabled'); }
 }
 
-function submitAlbumComment() {
+async function submitAlbumComment() {
   var input = document.getElementById('album-comment-input');
   var text = input.value.trim();
   if (!text || !currentAlbumPhotoId) return;
@@ -3640,7 +3669,7 @@ function submitAlbumComment() {
     content: text,
     timestamp: Date.now()
   });
-  saveAlbumPhotos(photos);
+  await saveAlbumPhotos(photos);
   renderAlbumDetail();
   // If this is a char's photo, request AI to respond to user's comment
   if (photo.author === 'char') {
@@ -3677,7 +3706,7 @@ function requestAiAlbumCommentReply(photo, userComment) {
   }, '*');
 }
 
-function handleAiAlbumCommentResult(data) {
+async function handleAiAlbumCommentResult(data) {
   if (data.error || !data.comment) return;
   var photos = getAlbumPhotos();
   var photo = photos.find(function(p){ return p.id === data.photoId; });
@@ -3688,7 +3717,7 @@ function handleAiAlbumCommentResult(data) {
     content: data.comment,
     timestamp: Date.now()
   });
-  saveAlbumPhotos(photos);
+  await saveAlbumPhotos(photos);
   // If currently viewing this photo, refresh
   if (currentAlbumPhotoId === data.photoId) {
     renderAlbumDetail();
@@ -3705,11 +3734,11 @@ function showAlbumDeleteConfirm() {
   document.getElementById('app').appendChild(overlay);
 }
 
-function deleteAlbumPhoto() {
+async function deleteAlbumPhoto() {
   if (!currentAlbumPhotoId) return;
   var photos = getAlbumPhotos();
   photos = photos.filter(function(p) { return p.id !== currentAlbumPhotoId; });
-  saveAlbumPhotos(photos);
+  await saveAlbumPhotos(photos);
   document.querySelectorAll('.sig-overlay').forEach(function(el) { el.remove(); });
   closeAlbumDetail();
   renderAlbumList();
@@ -3730,13 +3759,13 @@ function editCurrentAlbumPhoto() {
   var textarea = overlay.querySelector('#album-edit-desc'); textarea.focus();
   overlay.querySelector('#album-edit-cancel').onclick = function() { overlay.remove(); };
   overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.remove(); });
-  overlay.querySelector('#album-edit-confirm').onclick = function() {
+  overlay.querySelector('#album-edit-confirm').onclick = async function() {
     var val = textarea.value.trim();
     var photos2 = getAlbumPhotos();
     var idx = photos2.findIndex(function(p){ return p.id === currentAlbumPhotoId; });
     if (idx >= 0) {
       photos2[idx].description = val;
-      saveAlbumPhotos(photos2);
+      await saveAlbumPhotos(photos2);
       renderAlbumDetail();
       renderAlbumList();
     }
@@ -3891,7 +3920,7 @@ function showAlbumToast(msg) {
 //   (手动「让TA发一张」走的是顶层字段, 所以那条路一直是对的 —— 只有自动相册坏)
 //   修法: 两种形状都认 (e.data.photo || e.data), 并按 id 去重/覆盖,
 //   这样父页面即使已经先落库了库, 这里再收一次也不会变成两张。
-function csAlbumUpsert(src) {
+async function csAlbumUpsert(src) {
   var photo = {
     id: src.id || ('ap_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6)),
     author: src.author || 'char',
@@ -3909,18 +3938,18 @@ function csAlbumUpsert(src) {
   } else {
     photos.push(photo);
   }
-  saveAlbumPhotos(photos);
+  await saveAlbumPhotos(photos, photo.id);
   renderAlbumList();
   return photo;
 }
 
-window.addEventListener('message', function(e) {
+window.addEventListener('message', async function(e) {
   if (e.data && e.data.type === 'coupleSpaceAlbumAiResult') {
     if (e.data.error) {
       showAlbumToast('生成失败，请重试');
       return;
     }
-    var photo = csAlbumUpsert(e.data.photo || e.data);
+    var photo = await csAlbumUpsert(e.data.photo || e.data);
     showAlbumToast((csCharName || 'TA') + '发了一张照片');
   }
 
@@ -4584,7 +4613,7 @@ function showAnnivToast(msg) {
 }
 
 // --- Handle AI anniversary heart from parent ---
-window.addEventListener('message', function(e) {
+window.addEventListener('message', async function(e) {
   if (e.data && e.data.type === 'coupleSpaceAnnivHeartResult') {
     if (e.data.liked) {
       var annivs = getAnniversaries();
@@ -4641,7 +4670,7 @@ window.addEventListener('message', function(e) {
     };
     var photos = getAlbumPhotos();
     photos.push(photo);
-    saveAlbumPhotos(photos);
+    await saveAlbumPhotos(photos, photo.id);
     renderAlbumList();
     showAlbumToast((csCharName || 'TA') + '截了一张聊天记录');
   }
@@ -4670,7 +4699,7 @@ function checkTodayAnniversaries() {
 }
 
 // --- Generate Anniversary Card Image ---
-function generateAnnivCard() {
+async function generateAnnivCard() {
   if (!currentViewingAnnivId) return;
   var annivs = getAnniversaries();
   var a = annivs.find(function(x) { return x.id === currentViewingAnnivId; });
@@ -4769,7 +4798,7 @@ function generateAnnivCard() {
   // Save to album
   var imgData = canvas.toDataURL('image/png');
   var photos = getAlbumPhotos();
-  photos.push({
+  var cardPhoto = {
     id: 'ap_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
     author: 'user',
     timestamp: Date.now(),
@@ -4777,8 +4806,10 @@ function generateAnnivCard() {
     imageData: imgData,
     type: 'local',
     tags: ['纪念日卡片', a.title]
-  });
-  saveAlbumPhotos(photos);
+  };
+  photos.push(cardPhoto);
+  await saveAlbumPhotos(photos, cardPhoto.id);
+  renderAlbumList();
 
   // Download
   var link = document.createElement('a');

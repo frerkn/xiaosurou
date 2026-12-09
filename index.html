@@ -451,7 +451,9 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="period-tracker.js?v=0.0.36" defer></script>
   <script src="focus-timer.js?v=0.0.37" defer></script>
   <!-- 情侣空间（从内联 script 拆分） -->
-  <script src="couple-space.js?v=0.0.42"></script>
+  <!-- 🔴 2026-12-09: 相册图片压缩 —— localStorage 只有约 5MB, 原图 base64 塞不下 → 生图出了图却存不进来 -->
+  <script src="modules/couple-album-store.js?v=0.0.1"></script>
+  <script src="couple-space.js?v=0.0.43"></script>
   <script src="force-update.js?v=0.0.36" defer></script>
   <script src="modules/floating-ball.js?v=0.0.42" defer></script>
   
