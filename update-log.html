@@ -166,11 +166,36 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.79 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.79</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">影院「剧情记忆」页的「关闭」，被顶栏的「退出」压住了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>她的手机新系统不能全屏，导致记忆页面那个关闭和退出重合了，每次关不了记忆页面只能退出，给这个页面稍微挪下去一点点吧，反正是可以拉动的</strong>」。</li>
+          <li><strong>真凶</strong> —— 剧情记忆页的高度上限<strong>写死 82vh</strong>。攒了几段剧情、内容一长，它的顶边就顶到屏幕顶部；而房间顶栏那排按钮的层级（<strong>99996</strong>）永远压着所有底部面板（<strong>99995</strong>）→ 顶栏的「退出」正好盖在面板的「关闭」上面，<strong>手指点过去命中的是顶栏</strong>，所以「关闭」怎么点都没反应，只能退出影院。</li>
+          <li><strong>她那台为什么更容易撞上</strong> —— 新系统不能全屏，页面可视高度比全屏矮一大截。顶栏本身还占着刘海/状态栏那一块，<strong>页面顶得更高，正好撞进顶栏那一行</strong>。全屏时页面矮一点，反而碰不到。</li>
+          <li><strong>改法</strong> —— 高度上限改成<strong>「顶栏下沿以下」</strong>：<code>calc(100% - var(--cinema-topbar-h) - 10px)</code>。顶栏多高，页面就矮多少，<strong>页面整体往下挪一点</strong>（正文本来就能滚，挪下去照样看得到全部内容），「关闭」跟顶栏那排按钮彻底分开。</li>
+          <li><strong>层级一个字没动</strong> —— 顶栏仍然压在面板上面。反过来把面板抬到顶栏之上的话，顶栏的「退出 / 设置 / 聊天」就都点不到了，那个毛病更严重（2026-10-06 修过一次）。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 真浏览器里按她那台手机量（393×660）复现了：老写法下页面头顶<strong>压住顶栏 20px</strong>、点「关闭」命中的是<strong>顶栏</strong>；新写法下差 10px、命中的是<strong>按钮本身</strong>。另外补了 18 项回归测试，<strong>拿旧 CSS 跑同一个测试报红 3 项</strong>。</li>
+          <li><strong>没做的</strong> —— 「片单」面板是<strong>同一个结构</strong>（也是 82vh + 层级低于顶栏），片子多了会有一样的毛病；这版<strong>只改了剧情记忆页</strong>，要不要一起改你说一声。</li>
+          <li><strong>我验不了的</strong> —— 她那台真机（不能全屏的新系统）上到底挪够不够，只有她能试。数值上已经保证「页面顶边」永远在顶栏底边之下，但<strong>这版还没推上线</strong>，你手机上要等推了才有。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.78 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.78</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">影院里的 Gemini Live 密钥，退出就没了</div>

@@ -3043,7 +3043,22 @@
 //   ⚠️ CACHE_VERSION 必须 bump: cinema-sandbox/index.html 被上面 '/index.html'
 //     那条命中 → 走 cache-first, 不 bump 手机上还是旧沙盒页 (key 还是存不住)。
 //   ?v= bump: cinema-room.js 0.35.6→0.35.7 (index.html + cinema-sandbox/index.html 同步)。
-const CACHE_VERSION = 'v0.2.187.0';
+//
+// v0.2.188.0 (2026-12-09): 影院「剧情记忆」页的「关闭」按钮被房间顶栏压住, 点不到。
+//   用户原话: 「她的手机新系统不能全屏, 导致记忆页面那个关闭和退出重合了,
+//     每次关不了记忆页面只能退出, 给这个页面稍微挪下去一点点吧, 反正是可以拉动的」
+//   真凶: .cinema-plot-sheet 的高度上限写死 82vh。内容一长 (攒了几段剧情),
+//     它的顶边就顶到屏幕顶部; 而房间顶栏的 z-index (99996) 永远压着所有面板
+//     (99995) → 顶栏那排按钮正好盖在面板的「关闭」上面, 手指点过去命中的是顶栏。
+//     她那台不能全屏 → 页面可视高度比全屏矮一大截 → 顶得更高 → 正好撞上。
+//   改法: 高度上限改成【顶栏下沿以下】—— calc(100% - var(--cinema-topbar-h) - 10px)
+//     页面整体往下挪一点 (正文本来就能滚), 「关闭」跟顶栏那排按钮彻底分开。
+//     ⚠️ 用 100% 不用 vh: 100% 是【房间自己】的高度, 顶栏和面板同一个坐标系。
+//     ⚠️ 层级一个字没动 —— 顶栏仍然压在面板上 (反过来的话顶栏按钮也点不到, 更严重)。
+//   ⚠️ CACHE_VERSION 必须 bump: cinema-sandbox/index.html 被上面 '/index.html'
+//     那条命中 → 走 cache-first, 不 bump 手机上还是旧沙盒页 (引的还是旧 CSS 的 ?v=)。
+//   ?v= bump: cinema-room.css 0.39.2→0.39.3 (index.html + cinema-sandbox/index.html 同步)。
+const CACHE_VERSION = 'v0.2.188.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

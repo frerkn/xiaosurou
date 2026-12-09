@@ -318,7 +318,11 @@ function makeSandbox(cfg) {
     //   这个断言就红了, 跟"宠物说的话刷进影院"没关系, 是【测试自己过期了】。
     //   → 跟上面几行一样改成"不低于": 守住"必须 bump 过"这件事, 又不被后面的 bump 打脸。
     check('影院沙盒页的 cinema-live.js ≥ 2.5.3', vAtLeast(sandboxCinema, 'cinema-live.js', '2.5.3'));
-    check('影院沙盒页的 cinema-room.css 对齐 0.39.2', /cinema-room\.css\?v=0\.39\.2/.test(sandboxCinema));
+    // ⚠️ 这里原来写死 '0.39.2' —— 2026-12-09 给「剧情记忆页的关闭按钮被顶栏压住」
+    //   把 cinema-room.css bump 到 0.39.3 时这个断言就红了, 跟"宠物说的话刷进影院"
+    //   没关系, 是【测试自己过期了】。→ 跟上面几行一样改成"不低于": 守住"必须 bump 过",
+    //   又不被后面的 bump 打脸。
+    check('影院沙盒页的 cinema-room.css ≥ 0.39.3', vAtLeast(sandboxCinema, 'cinema-room.css', '0.39.3'));
     check('读书屋沙盒页的 reading-sandbox.js 对齐 0.1.8', /reading-sandbox\.js\?v=0\.1\.8/.test(sandboxReading));
     check('读书屋沙盒页的 reading-sandbox.css 对齐 0.1.7', /reading-sandbox\.css\?v=0\.1\.7/.test(sandboxReading));
 
