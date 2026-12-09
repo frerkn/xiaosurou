@@ -273,7 +273,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/card-import.js?v=0.0.36" defer></script>
   <script src="modules/character-export.js?v=0.0.36" defer></script>
   <script src="modules/data-management.js?v=0.0.39" defer></script>
-  <script src="modules/misc-features.js?v=0.0.46" defer></script>
+  <script src="modules/misc-features.js?v=0.0.47" defer></script>
   <script src="modules/system-settings-home.js?v=0.0.37" defer></script>
   <!-- 第八层：初始化（必须在所有模块之后） -->
   <!-- 数据定义（无依赖） -->
@@ -302,7 +302,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 事件绑定和功能（依赖 state, db） -->
   <script src="modules/init-event-bindingsA.js?v=0.0.62" defer></script>
   <script src="modules/init-event-bindingsB.js?v=0.0.51" defer></script>
-  <script src="modules/init-features.js?v=0.0.48" defer></script>
+  <script src="modules/init-features.js?v=0.0.49" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
        旧「一起看电影」已于 2026-10-07 整体删除(代码+入口), 只保留本模块。
        Gemini 协议层仍是 live-client.js (与旧观影共用过, 现为影院独占)。
@@ -3921,6 +3921,29 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
               <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
               <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
             </svg></button>
+<!-- 旅行社 / 花园小屋 (2026-12-09): 主聊天框下面的快捷功能里加两个入口。
+     图标跟桌面上那两个一模一样 (旅行社 = 折起来的地图, 花园小屋 = 带烟囱的房子)。
+     ⚠️ 这两个用【内联 onclick】, 跟桌面图标同一个写法: 函数由 cove-walk-host.js /
+        room-host.js 定义, 用户点的时候早就加载好了。
+        没有走别的那种"在 init-features 里逐个 addEventListener"的路子 ——
+        那个列表漏一个元素就是 TypeError, 会把后面整个初始化带崩 (2026-11 踩过)。
+     ⚠️ 两个 id 同时要登记在 modules/misc-features.js 的 DEFAULT_BUTTON_ORDER 里,
+        否则「外观设置 → 聊天工具栏 → 按钮排序」里看不到它们。 -->
+<button id="open-cove-walk-btn" class="chat-action-icon-btn action-button" title="旅行社" onclick="openCoveWalk()">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 3 3 5.5v15L9 18l6 3 6-2.5v-15L15 6 9 3z"></path>
+                <path d="M9 3v15"></path>
+                <path d="M15 6v15"></path>
+              </svg>
+            </button>
+<button id="open-garden-room-btn" class="chat-action-icon-btn action-button" title="花园小屋" onclick="openGardenRoom()">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 10.5 12 3l9 7.5"></path>
+                <path d="M5 9.8V21h14V9.8"></path>
+                <path d="M9.5 21v-5.5h5V21"></path>
+                <path d="M17 6.2V4h2.5"></path>
+              </svg>
+            </button>
 <button id="open-quick-reply-btn" class="chat-action-icon-btn action-button" title="快捷回复">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>

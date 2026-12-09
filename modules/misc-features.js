@@ -2820,7 +2820,9 @@
 
 
 
-    let buttonOrder = state.globalSettings.chatActionButtonsOrder || DEFAULT_BUTTON_ORDER;
+    // ⚠️ 用 resolveButtonOrder(): 老存档里没有的【新】按钮要自动补上,
+    //    否则新加的按钮在排序编辑器里根本不出现。
+    let buttonOrder = resolveButtonOrder();
 
     buttonOrder.forEach(buttonId => {
       const originalButton = document.getElementById(buttonId);
@@ -2941,6 +2943,7 @@
   function applyButtonOrder() {
     const buttonOrder = state.globalSettings.chatActionButtonsOrder;
     if (!buttonOrder || !Array.isArray(buttonOrder) || buttonOrder.length === 0) {
+      // 没存过自定义顺序 → 就按 index.html 里的先天顺序, 不动 DOM。
       return;
     }
 
@@ -2948,7 +2951,10 @@
     if (!container) return;
 
 
-    buttonOrder.forEach(buttonId => {
+    // ⚠️ 用 resolveButtonOrder() 而不是直接遍历存档: 老存档里没有的新按钮
+    //    (2026-12-09 的旅行社 / 花园小屋) 不会被 appendChild 挪过来,
+    //    就会卡在 DOM 里某个奇怪的位置。resolveButtonOrder 会把漏掉的补到末尾。
+    resolveButtonOrder().forEach(buttonId => {
       const button = document.getElementById(buttonId);
       if (button) {
         container.appendChild(button);
@@ -2968,12 +2974,34 @@
     'werewolf-game-btn',
 
     'read-together-btn',
+    // 2026-12-09: 旅行社 / 花园小屋 也放进快捷功能 (原来只有桌面图标进得去)
+    'open-cove-walk-btn',
+    'open-garden-room-btn',
     'open-truth-game-btn',
     'open-todo-list-btn',
     'open-quick-reply-btn',
     'narration-btn',
     'stop-api-call-btn'
   ];
+
+
+  /**
+   * 实际生效的按钮顺序 = 用户存过的顺序 + 漏掉的新按钮。
+   *
+   * 【为什么需要这一步】
+   *   用户一旦拖过顺序, state.globalSettings.chatActionButtonsOrder 就固定下来了 ——
+   *   之后新加的按钮不在那份旧清单里, 排序编辑器里【看不到】它 (只能靠 DOM 里的原位置)。
+   *   以前加「一起读书」时就是这个毛病。这里把默认清单里漏掉的补到末尾,
+   *   旧存档自动跟上, 不用让用户点一次「恢复默认」(那会把他排好的顺序全冲掉)。
+   */
+  function resolveButtonOrder() {
+    const saved = state.globalSettings.chatActionButtonsOrder;
+    const base = (Array.isArray(saved) && saved.length) ? saved.slice() : DEFAULT_BUTTON_ORDER.slice();
+    DEFAULT_BUTTON_ORDER.forEach((id) => {
+      if (!base.includes(id)) base.push(id);
+    });
+    return base;
+  }
 
 
   async function resetButtonOrder() {

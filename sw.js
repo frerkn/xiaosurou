@@ -3104,7 +3104,29 @@
 //     (模块的 ?v= 管不到 index.html 本身), 不 bump 手机上还是旧 index.html。
 //   ?v= bump: appearance-theme.js 0.0.90→0.0.91 (index.html)。
 //     ⚠️ 这个文件【不在】URLS_TO_CACHE 里 (查过了), 靠 index.html 的 ?v= 生效。
-const CACHE_VERSION = 'v0.2.190.0';
+//
+// v0.2.191.0 (2026-12-09): 主聊天框下面的快捷功能里, 加「旅行社 / 花园小屋」两个入口。
+//   用户原话: 「再帮我给旅行社和花园小屋在主聊天框下面的快捷键那里安排两个入口」
+//   以前这两个只能从桌面图标进 —— 聊着天想带 AI 出门/进屋, 得先退回桌面。
+//   改法:
+//     · index.html 的 #chat-input-actions-top 加两个按钮 (id: open-cove-walk-btn /
+//       open-garden-room-btn), 图标直接用桌面上那两个的 SVG, 名字 ≤4 字挂 data-fn-label
+//       (手机没有悬停, 名字靠 CSS ::after{content:attr(data-fn-label)} 显示在图标下面)。
+//     · ⚠️ 用【内联 onclick】而不是在 init-features 里 addEventListener ——
+//       那个列表漏一个元素就是 TypeError, 会把后面整个初始化带崩 (2026-11 踩过)。
+//     · modules/misc-features.js: 两个 id 登记进 DEFAULT_BUTTON_ORDER;
+//       另加 resolveButtonOrder() —— 用户拖过顺序后 chatActionButtonsOrder 就固定了,
+//       新按钮不在旧清单里 → 排序编辑器里看不到它 ("一起读书"当年就是这个毛病)。
+//       现在老存档会自动补上新按钮, 不用点「恢复默认」(那会把用户排好的顺序全冲掉)。
+//     · modules/init-features.js: 两个按钮的中文名补进 LABELS。
+//   验: 新增 _reports/probe_chat_shortcuts.mjs (14 项) —— 真去点这两个按钮:
+//     旅行社 → cove-walk-active 起来了; 花园小屋 → iframe 100% 可见 + ready。
+//     顺带验了排序编辑器里两项都在 (26 项)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v= 且 SW 对它 cache-first,
+//     模块的 ?v= 管不到 index.html 本身 (新按钮是加在 index.html 里的)。
+//   ?v= bump: misc-features.js 0.0.46→0.0.47、init-features.js 0.0.48→0.0.49 (index.html)。
+//     ⚠️ 这两个文件【不在】URLS_TO_CACHE 里 (查过了), 靠 index.html 的 ?v= 生效。
+const CACHE_VERSION = 'v0.2.191.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

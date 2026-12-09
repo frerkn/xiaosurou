@@ -2230,6 +2230,9 @@ window.initFeatures = function(state, db) {
         'show-announcement-board-btn': '公告',
         'werewolf-game-btn': '狼人杀',
         'read-together-btn': '一起读',
+        // 2026-12-09: 旅行社 / 花园小屋 的快捷入口 (图标下面的中文名)
+        'open-cove-walk-btn': '旅行社',
+        'open-garden-room-btn': '花园小屋',
         'open-quick-reply-btn': '快捷语',
         'narration-btn': '旁白',
         'open-todo-list-btn': '待办',
