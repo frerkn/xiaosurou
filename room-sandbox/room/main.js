@@ -28,7 +28,8 @@ const RUNTIME_CONFIG_URLS = {
   // 2026-10-30 晚: 宠物区原图抠干净黑点后重出贴图 (路径加 ?v=2) -> v=furniture7
   // 2026-10-31: 吧凳换成用户新画的「两张高背吧椅」(同路径换内容, stool 贴图加 ?v=1) -> v=furniture8
   // 2026-12-08: 浴室新增用户新画的「浴缸」(新目录 bathtub/back.png) -> v=furniture9
-  furnitureManifest: "room/assets/room-v2/config/furniture-manifest.json?v=furniture9",
+  // 2026-12-09: 浴室新增用户新画的「洗漱台 / 浴室地毯 / 装饰花盆」 -> v=furniture10
+  furnitureManifest: "room/assets/room-v2/config/furniture-manifest.json?v=furniture10",
   // 角色帧表缓存 ?v= 要跟 main.js 的 pose 号同步。改 character-pack.json (换动作贴图)
   // 时只 bump 这个号就够了, 不必再靠 Ctrl+Shift+R —— 否则改完看着"没反应"很难查。
   // 2026-10-13: 站姿/走路体型 ×0.85 (owner 360x570→306x485, companion 351x555→298x472) → v=pose17

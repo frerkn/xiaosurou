@@ -3003,7 +3003,47 @@
 //     './modules/room-host.js' 和 './modules/room-proactive.js' 都在预缓存清单里。
 //   ?v= bump: room-host.js 0.2.0→0.2.1、room-proactive.js 0.1.0→0.1.1 (index.html)。
 //   新增回归: _reports/probe_room_chat_noactive.mjs (17 项; 旧代码跑同一个探针 6/17 红)
-const CACHE_VERSION = 'v0.2.185.0';
+//
+// v0.2.186.0 (2026-12-09): 浴室多了三件用户新画的家具。
+//   用户原话: 「帮我把这三个素材放到浴室里去，洗漱台放马桶和浴缸中间，
+//   浴室地毯放浴缸前的空地上，稍微大一点，花瓶扔进去就行」
+//   改动:
+//   · room-sandbox/room/data/rooms/bathroom/initial-state.json 加三件家具:
+//     bathroom-washbasin-1 (洗漱台, 柜体 111cm 宽, 摆马桶和浴缸中间)
+//     bathroom-bath-rug-1   (浴室地毯, 90cm 宽, 铺在浴缸前面的空地上, 地板层不挡路)
+//     bathroom-flower-pot-1 (装饰花盆, 127cm 高, 浴缸左前方)
+//   · room-sandbox/room/assets/room-v2/config/furniture-manifest.json 加三个贴图键:
+//     v2-washbasin-back / v2-bath-rug-back / v2-flower-pot-back
+//   · room-sandbox/room/scenes/RoomScene.js: FURNITURE_NAMES 加三个中文名
+//     (AI 得认得出屋里有啥, 跟别的家具一个路子)
+//   · 三张贴图【不进预缓存】(运行时加载, 跟浴缸那张一个待遇) —— 三张加起来 4MB,
+//     塞进 install 期会把安装拖垮; '/room-sandbox/' 的 fetch 拦截会自动把它们缓存起来。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/room/data/rooms/bathroom/initial-state.json'
+//     在预缓存清单里 —— 不 bump, 手机上还是旧的种子数据 (只有浴缸, 没有这三件)。
+//   ?v= bump: main.js 的 furnitureManifest furniture9→furniture10;
+//     RoomScene.js 的 initial-state.json v=9→v=10。
+//
+// v0.2.187.0 (2026-12-09): 影院设置的 Gemini Live API Key 存不住 (点保存, 退出又没了)。
+//   用户原话: 「我有一个朋友玩这个一直说那个 live 的 key 保存不下来,
+//   在设置里点了保存, 退出又没了, 但我没这问题, 你看看代码有没有什么问题」
+//   真凶: 影院跑在 iframe 沙盒 (cinema-sandbox/index.html) 里, 沙盒那个假的
+//     cdb.chats.put 只写自己的 localStorage, 从来不告诉宿主 ——
+//     用户保存 key → key 只落在沙盒本地副本 → 退出影院, 宿主真库里的 key 还是空的
+//     → 下次进影院, 宿主 cinema:init 发下来的是【空 key】, 盖掉本地那份 → 没了。
+//     宿主那边的接收口 ('cinema:keyChanged' 分支) 从 2026-10-09 建成起就没人发过。
+//   为什么用户自己没事: 他这把 key 是沙盒架构上线【之前】存的 (那时房间装在宿主页面里,
+//     写的是宿主真库的 chats 表), 一直活到今天, 宿主每次 init 都把它发下去。
+//   改法:
+//     · cinema-sandbox/index.html: 新增 syncKeyToHost() —— key 变了就 post
+//       {type:'cinema:keyChanged', key, chatId} 给宿主; init 时记下宿主那份 key,
+//       宿主没存着但本机存着时把本地的接上并推上去 (朋友的 key 就是这么捡回来的)。
+//     · modules/cinema-room.js: 'cinema:keyChanged' 分支认 chatId —— 影院开着时
+//       proactive-wake.js / room-host.js 都会改 state.activeChatId, 光认 activeChatId
+//       会把 key 写进别的聊天。
+//   ⚠️ CACHE_VERSION 必须 bump: cinema-sandbox/index.html 被上面 '/index.html'
+//     那条命中 → 走 cache-first, 不 bump 手机上还是旧沙盒页 (key 还是存不住)。
+//   ?v= bump: cinema-room.js 0.35.6→0.35.7 (index.html + cinema-sandbox/index.html 同步)。
+const CACHE_VERSION = 'v0.2.187.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

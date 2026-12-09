@@ -221,6 +221,10 @@ const FURNITURE_NAMES = {
   "cinema-sofa": "影院沙发",
   // 2026-12-08: 用户新画的浴缸 (浴室)。
   bathtub: "浴缸",
+  // 2026-12-09: 用户新画的三件浴室家具 (洗漱台 / 浴室地毯 / 装饰花盆)。
+  washbasin: "洗漱台",
+  "bath-rug": "浴室地毯",
+  "flower-pot": "装饰花盆",
 };
 const INTERACTION_ACTIONS = {
   sleep: "sleeping",
@@ -348,7 +352,8 @@ export class RoomScene extends Phaser.Scene {
       // 2026-10-30 晚: 吧凳加「坐下」交互槽 (sit_bar) → v=7 破缓存
       // 2026-10-31: 吧台/橱柜放大 20% (transform.scale 1.2) + 吧凳占地按新贴图重算 → v=8 破缓存
       // 2026-10-31 晚: study 的门 approach 从 (10,72) 挪到 (10,73) (被影院沙发占地压住, 门不可达) → v=9 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=9`);
+      // 2026-12-09: 浴室新增洗漱台 / 浴室地毯 / 装饰花盆 (用户新画的) → v=10 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=10`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=3`);

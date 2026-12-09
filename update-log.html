@@ -166,11 +166,62 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.78 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.78</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">影院里的 Gemini Live 密钥，退出就没了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>我有一个朋友玩这个一直说那个live的key保存不下来，在设置里点了保存，退出又没了，但我没这问题，你看看代码有没有什么问题</strong>」。</li>
+          <li><strong>真凶</strong> —— 影院整个跑在 iframe 沙盒（<strong>cinema-sandbox/index.html</strong>）里，沙盒里那个<strong>假的数据库</strong>保存时只写自己的本地副本，<strong>从来不告诉宿主</strong>。于是：填 key → 点保存 → 界面弹「已保存」（<strong>它确实存了，只是存错了地方</strong>）→ 退出影院，宿主那边的真库<strong>压根不知道有过这回事</strong>，key 还是空的 → 下次进影院，宿主把那份<strong>空 key</strong> 发下来，盖掉沙盒本地那份 → 没了。</li>
+          <li><strong>宿主那边的接收口是死的</strong> —— 宿主其实早就写好了「收到 key 就存进真库」这段（<strong>cinema:keyChanged</strong>），但从 2026-10-09 影院改成 iframe 沙盒那天起，<strong>就没人发过这条消息</strong>。整条回传链路建好以后一次都没被用上。</li>
+          <li><strong>为什么你自己没事</strong> —— 你这把 key 是 2026-10-09 沙盒架构上线<strong>之前</strong>存的：那时候影院还装在主页面里，保存直接写的是宿主真库，<strong>一直活到今天</strong>，所以你每次进影院宿主都把它发下去。你朋友是架构切换<strong>之后</strong>才填的 → 只落在沙盒里 → 退出就没。</li>
+          <li><strong>改法</strong> —— 沙盒里 key 一变就<strong>回传给宿主</strong>，宿主收到就写进真库，下次进影院自然还在。回传时<strong>带上是哪个聊天</strong>（影院开着的时候，主动消息和小屋都可能把当前聊天切走，只认「当前聊天」会把 key 存到别的对话里去）。另外：宿主那边没存着、但这台机器上存着时，<strong>把本机那份接上并推上去</strong> —— 你朋友上次填的那把能自动捡回来，不用重填。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 补了 23 项回归测试（沙盒回传 / 宿主写库 / 认聊天 id / 端到端「下次进影院 payload 带着 key」），<strong>拿旧代码跑同一个测试 9 项报红</strong>，确认这测试真能抓到这个 bug。全量测试 42 个文件，没回归。</li>
+          <li><strong>没做的</strong> —— key 仍然是<strong>按聊天存</strong>的：在 A 聊天里填的，切到 B 聊天再开影院还是没有。这是老规矩，这版<strong>没改</strong>。</li>
+          <li><strong>我验不了的</strong> —— 「退出影院再进来」这一下要在<strong>真浏览器里过一遍宿主 + iframe</strong> 才算数，我这边只能验到代码这一层。<strong>这版也还没推上线</strong>，你手机上要等推了才有。</li>
+        </ul>
+      </div>
+    </div>
+    <!-- 4.77 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.77</span>
+        <span class="version-date">2026-12-09</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">浴室多了洗漱台、地毯和花盆</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>帮我把这三个素材放到浴室里去，洗漱台放马桶和浴缸中间，浴室地毯放浴缸前的空地上，稍微大一点，花瓶扔进去就行</strong>」。</li>
+          <li><strong>洗漱台摆在马桶和浴缸【正中间】</strong> —— 这屋墙脚线在 world y≈602，马桶（画在背景图里的）右边 world 240，浴缸左边 world 579，中间正好 339px 放得下一个 111cm 宽的柜子。柜面高 85cm，跟旁边 70cm 高的马桶一比，比例是对的。</li>
+          <li><strong>地毯铺在浴缸前面那块空地上</strong> —— 90cm 宽（普通浴垫 60cm 大一圈），后沿贴着浴缸底边。你说「稍微大一点」，所以没用 60cm 那档。地毯是<strong>地板层</strong>，人能踩上去，不会挡路。</li>
+          <li><strong>花盆往浴缸左前方一扔</strong> —— 127cm 高，摆在浴缸左前方、挨着地毯左边，正好把那块空地填上。</li>
+          <li><strong>AI 也认得出这三件</strong> —— 屋里的家具名补了中文（洗漱台 / 浴室地毯 / 装饰花盆），不然 330 的 AI 只看见一串英文 id，认不出哪个是干什么用的。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 浴室在真浏览器里渲染出来看过了：马桶 → 洗漱台 → 浴缸 一字排开，地毯在浴缸前，花盆在左前方；小屋的探针也全过，<strong>没回归</strong>。</li>
+          <li><strong>尺寸是按真人比例算的</strong> —— 这屋的比例尺是 3.05 px/cm（沙发 616px↔200cm、角色 485px↔160cm 交叉验证过）。洗漱台柜面 85cm、地毯 90cm 宽、花盆 127cm 高，都照这个尺子算的。</li>
+          <li><strong>没做的</strong> —— 洗漱台和花盆<strong>还不能坐 / 不能交互</strong>（跟浴缸一样，interactions 是空的）；花盆是按「扔进去」随便找的位置，没去挑最合适的角落。</li>
+          <li><strong>我验不了的</strong> —— <strong>真机 PWA 上那一眼得你自己看</strong>：这版<strong>还没推上线</strong>，推了之后你手机上才有。进浴室站门口看一眼三件东西的位置对不对。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.76 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.76</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">花园小屋：从桌面进屋，一句话也说不出去</div>

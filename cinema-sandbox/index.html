@@ -166,10 +166,51 @@
       if (window.state) window.state.apiConfig = hostApiConfig;
     } catch (e) { /* noop */ }
   }
+  // ===================== 4b. Gemini Live API Key: 回传给宿主 =====================
+  //
+  // 🔴 2026-12-09 (朋友反馈): 影院设置里点了「保存」, 退出影院又没了。
+  //
+  // 【真凶】沙盒的 cdb.chats.put 只写自己那份 localStorage, 从来不告诉宿主。
+  //   → 用户在设置面板保存 key → key 只落在沙盒的本地副本里;
+  //   → 退出影院, 宿主那边完全不知道这件事 (宿主真库里的 key 还是空的);
+  //   → 下次进影院, 宿主在 cinema:init 里把【它那份空的 key】发下来,
+  //     boot() 用它换掉本地那份 → key 没了。
+  //
+  // 【为什么用户自己没这问题】他这把 key 是 2026-10-09 沙盒架构上线【之前】存的:
+  //   那时候房间就装在宿主页面里, setGeminiKey() 写的是宿主真库的 chats 表,
+  //   一直活到今天 → 宿主每次 cinema:init 都把这份真 key 发下去, 所以他那把每次都在。
+  //   朋友是架构切换【之后】才填的 → 只落在沙盒里 → 退出就没。
+  //
+  // 【修法】沙盒把 key 变更回传宿主。宿主那边早就写好了接收口
+  //   (modules/cinema-room.js 的 'cinema:keyChanged' 分支), 但从建成那天起
+  //   就没人发过这条消息 —— 整条回传链路是死代码。
+  //   消息里带 chatId: 影院开着的时候 proactive-wake.js / room-host.js
+  //   都会改 state.activeChatId → 光认 activeChatId 会把 key 写进别的聊天。
+  var lastHostKey = null;   // 宿主最后一次给我们的 key; null = 还没跟宿主对过账
+
+  function chatKeyOf(c) {
+    try {
+      return String((c && c.watchTogetherSettings && c.watchTogetherSettings.geminiApiKey) || '').trim();
+    } catch (e) { return ''; }
+  }
+
+  /** key 变了就告诉宿主 (宿主写进真库, 下次进影院就还在) */
+  function syncKeyToHost(c) {
+    try {
+      var k = chatKeyOf(c);
+      if (k === lastHostKey) return;            // 没变, 不去打扰宿主
+      if (lastHostKey === null && !k) return;    // 还没对过账 + 又没填 → 别去清宿主那份
+      lastHostKey = k;
+      post({ type: 'cinema:keyChanged', key: k, chatId: (c && c.id) || '' });
+    } catch (e) { /* noop */ }
+  }
+
   cdb.chats = {
     put: function (c) {
       currentChat = c;
       try { localStorage.setItem(LS_CHAT, JSON.stringify(c)); } catch (e) {}
+      // 🔴 2026-12-09: key 变了要回传宿主, 否则退出影院就没了 (见上面 4b)。
+      syncKeyToHost(c);
       // ⚠️⚠️ 2026-10-28: 这里【不再】把 longTermMemory 的最后一条发给宿主。
       //
       //   以前"导出到长期记忆"是靠这个 postMessage 完成的, 但它只带【最后一条】——
@@ -179,7 +220,8 @@
       //
       //   → 现在走显式的 cinema:exportMemory 通道: 沙盒把【全部】chunk 发给宿主,
       //     宿主写进真实长期记忆并回 ack, 沙盒收到 ack 才清账。
-      //   这里只留个本地副本, 不再通知宿主。
+      //   这里只留个本地副本 (长期记忆不再通知宿主)。
+      //   ⚠️ 但 Gemini Live API Key 是【要】通知宿主的 —— 见上面 4b 的 syncKeyToHost。
       return Promise.resolve();
     },
     get: function () { return Promise.resolve(currentChat || fallbackChat()); },
@@ -293,6 +335,24 @@
   window.addEventListener('message', function (e) {
     var d = e.data || {};
     if (d.type === 'cinema:init' && d.chat) {
+      // 🔴 2026-12-09: 记下宿主给的那份 key —— 变了才回传 (见 4b 的 syncKeyToHost)。
+      var hostKey = chatKeyOf(d.chat);
+      lastHostKey = hostKey;
+      // 宿主没存着 key, 但这台机器上存着 (上次填过, 只是当时没回传成功)
+      //   → 把本地的接上, 并且顺手推给宿主 —— 推上去之后, 下次进影院宿主自己就有 key 了。
+      //   (朋友的 key 就是这么捡回来的: 他上次填的那把一直躺在沙盒的 localStorage 里)
+      //   ⚠️ 只接【同一个聊天】的那份 —— localStorage 里躺着的是"上次用过的那个聊天",
+      //     换个聊天进来就把它带过来, 等于把一把 key 复制到了别的对话里。
+      if (!hostKey) {
+        var localChat = fallbackChat();
+        var localKey = (localChat && localChat.id === d.chat.id) ? chatKeyOf(localChat) : '';
+        if (localKey) {
+          d.chat.watchTogetherSettings = d.chat.watchTogetherSettings || {};
+          d.chat.watchTogetherSettings.geminiApiKey = localKey;
+          lastHostKey = localKey;
+          post({ type: 'cinema:keyChanged', key: localKey, chatId: d.chat.id || '' });
+        }
+      }
       // 宿主可能已经把主 API 配置一起带过来了 (解析快的时候)
       if (d.chat.apiConfig) applyApiConfig(d.chat.apiConfig);
       // 全局设置也顺手刷一下 (boot() 只在第一次生效, 第二次 init 是补发的)
@@ -314,7 +374,9 @@
       if (currentChat) {
         currentChat.watchTogetherSettings = currentChat.watchTogetherSettings || {};
         currentChat.watchTogetherSettings.geminiApiKey = d.key || '';
-        post({ type: 'cinema:keyChanged', key: d.key || '' });
+        // 🔴 2026-12-09: 记下宿主给的值, 免得下面这条回传被当成"用户又改了"。
+        lastHostKey = String(d.key || '').trim();
+        post({ type: 'cinema:keyChanged', key: d.key || '', chatId: currentChat.id || '' });
       }
     } else if (d.type === 'cinema:petSay') {
       // 🔴 2026-11-25: 宿主那边的宠物开口了 → 补一条气泡进影院聊天框。
@@ -423,7 +485,7 @@
 <script src="../modules/live-client.js?v=0.6.0"></script>
 <script src="../modules/cinema-storage.js?v=0.5.4"></script>
 <script src="../modules/cinema-img.js?v=0.1.0"></script>
-<script src="../modules/cinema-room.js?v=0.35.6"></script>
+<script src="../modules/cinema-room.js?v=0.35.7"></script>
 <script src="../modules/cinema-live.js?v=2.5.3"></script>
 <!-- 2026-10-23 影院陪聊层 (陪聊改走主 API) -->
 <!-- 2026-11-25: ?v= 对齐宿主的 0.2.6 (原来漏在 0.2.5, cinema-host-context 测试一直报红) -->

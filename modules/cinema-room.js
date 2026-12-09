@@ -3303,9 +3303,19 @@
       }
       else if (d.type === 'cinema:keyChanged') {
         // 用户在影院设置面板里改了 key → 写回当前聊天记录
+        //
+        // 🔴 2026-12-09 (朋友反馈: 设置里点了保存, 退出影院又没了):
+        //   这条分支从 2026-10-09 建成那天起就【没人发过】—— 沙盒的 cdb.chats.put
+        //   只写自己的 localStorage, 整条回传链路是死代码, 宿主真库里的 key 永远是空的。
+        //   现在沙盒会发这条消息了 (cinema-sandbox/index.html 的 syncKeyToHost)。
+        //
+        // ⚠️ 用 d.chatId, 不要光认 state.activeChatId:
+        //   影院开着的时候 proactive-wake.js / room-host.js 都会改 state.activeChatId
+        //   → key 会写进【别的聊天】里去。沙盒带 chatId 过来就是防这个的。
         try {
-          if (typeof state !== 'undefined' && state && state.activeChatId && state.chats) {
-            const c = state.chats[state.activeChatId];
+          if (typeof state !== 'undefined' && state && state.chats) {
+            const cid = (d.chatId && state.chats[d.chatId]) ? d.chatId : state.activeChatId;
+            const c = cid ? state.chats[cid] : null;
             if (c) {
               c.watchTogetherSettings = c.watchTogetherSettings || {};
               c.watchTogetherSettings.geminiApiKey = d.key || '';
