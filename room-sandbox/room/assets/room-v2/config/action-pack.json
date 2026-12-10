@@ -45,6 +45,24 @@
         "y": -27,
         "scale": 0.463
       }
+    },
+    {
+      "id": "bathe",
+      "furniture": "bathtub",
+      "path": "room/assets/room-v2/game/duo/bathe-duo-sheet.png?v=2",
+      "sprite": {
+        "frameWidth": 512,
+        "frameHeight": 341,
+        "frameCount": 9,
+        "frameRate": 4,
+        "repeat": -1
+      },
+      "_note": "2026-12-10 用户画的「泡澡双人.GIF」(512x341, 9 帧, 250ms/帧, 带透明通道) 拆成的 3x3 多帧大图。Phaser 4.2.1 不播 GIF (vendor/phaser/phaser.min.js 里 load.gif / GIFTexture 出现 0 次), 所以 GIF 只能在构建期拆帧, 运行时走标准 spritesheet 动画。frameRate 4 = GIF 原始 250ms/帧; repeat -1 = 无限循环 (泡澡是持续动作, 离缸才停)。⚠️ 这张 PNG 必须是「浏览器 canvas 导出」的那一版 (见 _reports/export_sheet_via_browser.mjs) —— Phaser 4.2.1 的 PNG 解析器读不了 node 手写的 PNG (报 Failed to process file, 纹理进不来 -> 整间房起不来)。transform 按「泡沫带顶对齐缸内水面后沿」反推, 跟单人泡澡同一套规则: 泡沫带顶在源图 y=306, 浴缸贴图 1350x788 scale 0.5067 -> 缸内水面世界 y473..540, 缸口水域世界 x671..1170; sprite origin(0.5,1) -> world_y(306) = 700 + transform.y - 35*scale = 473 -> transform.y = -227 + 35*scale; 内容中心 (源图 x37..498 -> 中心 267.5) 对齐水域中心 920.5 -> transform.x = -0.5 - 11.5*scale。2026-12-10 用户看效果图后说「太大了, 把图缩小一点」-> 出了 0.72 / 0.80 / 0.88 三档给他挑, 他回「用0.7」-> 取 0.72 (transform.x -9.7->-8.78, transform.y -199->-201.8), 泡沫带顶仍精确落在水面后沿 473。图已水平翻转 (糖糖在左), 跟单人泡澡版 owner 恒在左一致。",
+      "transform": {
+        "x": -8.78,
+        "y": -201.8,
+        "scale": 0.72
+      }
     }
   ]
 }

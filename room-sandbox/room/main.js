@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose62";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose65";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store1";
 
 const Phaser = globalThis.Phaser;
@@ -49,7 +49,12 @@ const RUNTIME_CONFIG_URLS = {
   // -35 → -40 → -50 → -110 全是越改越高(错), 现在 -20。往下要往 0 / 正数走。
   // 2026-10-15: 双人睡觉图 scale 1 -> 1.15, transform.y 16 -> 71 (下移 55)。-> v=pose27
   // 2026-10-16: 新增 cinema-sofa 双人坐条目 (书房影院沙发, 沙发画在背景图里, 用全透明贴图顶交互)。-> v=pose28
-  actionPack: "room/assets/room-v2/config/action-pack.json?v=pose28",
+  // 2026-12-10: 双人泡澡 GIF -> 3x3 spritesheet 动画条目 (bathtub/bathe) -> v=pose29
+  // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe); 帧在 RoomScene 里手动切 -> v=pose30
+  // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画 -> v=pose31
+  // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画; 缩到 0.8 -> v=pose32
+  // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画; 缩到 0.72 -> v=pose33
+  actionPack: "room/assets/room-v2/config/action-pack.json?v=pose33",
   roomBundle: "room/data/bundle.json",
 };
 const ACTIVITY_LABELS = {

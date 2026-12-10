@@ -166,11 +166,39 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.87 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.87</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">你画的双人泡澡动起来了 —— GIF 拆成 9 帧循环播</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>双人泡澡动作可以用 GIF 图做吗</strong>」，然后你画了 <code>泡澡双人.GIF</code> 放进素材文件夹。</li>
+          <li><strong>先直接回答你的问题：GIF 不能直接播，但你要的效果能做出来</strong> —— 小屋用的是 <strong>Phaser 4.2.1</strong>，它<strong>压根没有 GIF 播放器</strong>（引擎代码里 <code>load.gif</code> / <code>GIFTexture</code> 出现 <strong>0 次</strong>），GIF 直接丢进去只会被当成静态图取第一帧。所以走的是另一条路：<strong>GIF → 拆成 9 帧 → 拼成一张 3×3 大图 → 用引擎标准动画循环播</strong>，看起来就是 GIF 该有的样子。</li>
+          <li><strong>你的素材规格（实测，不是目测）</strong> —— <strong>512×341</strong>、<strong>9 帧</strong>、每帧 <strong>250ms</strong>（合 <strong>4fps</strong>）、<strong>带透明通道</strong>。拆完拼成 <strong>1536×1023</strong> 的大图，播放节奏<strong>按你 GIF 的原速 1:1 还原</strong>，<strong>无限循环</strong>（泡澡是持续动作，<strong>谁离开缸就自动停</strong>）。</li>
+          <li><strong>位置还是量出来的</strong> —— 缸里的水面在<strong>世界 y473..540</strong>、缸口水域在 <strong>x671..1170</strong>。你这张图里那团泡沫的上沿在源图 y306，所以把它<strong>对齐水面后沿（473）</strong> —— 跟单人泡澡版用的是<strong>同一套规则</strong>。实测<strong>误差 0</strong>。</li>
+          <li><strong>我顺手把整张图水平翻了</strong> —— 你画的是<strong>沈清越在左、糖糖在右</strong>，但单人泡澡版里糖糖恒在左，所以整张图<strong>左右翻了个</strong>，让糖糖回到左边，两版对得上。想反过来说一声，一句话就能换回去。</li>
+          <li><strong>尺寸按你的话又调了一遍</strong> —— 你看效果图说「<strong>太大了，把图缩小一点</strong>」。我出了 <strong>0.72 / 0.80 / 0.88</strong> 三档给你挑，你回「<strong>用0.7</strong>」→ 落 <strong>0.72</strong>（横向从几乎占满缸口变成约三分之二）。位置<strong>按公式跟着走</strong>，泡沫上沿仍然精确落在水面后沿。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新增 <strong>16 项</strong>检查：双人条目配置对、贴图确实是 9 帧、两人都在缸里时双人图接管、<strong>动画帧号真的在变</strong>（实测采到 8→2→5）、两个人的单人贴图正确隐藏、动画无限循环、双人图落在缸口内、<strong>泡沫上沿误差 0</strong>、只有糖糖在缸里时仍走单人贴图、沈清越出缸后双人图自动撤掉并还原单人版、控制台 0 异常。另跑 <strong>19 个</strong>原有房间探针合计 <strong>269 项</strong>（含 Service Worker 那 8 项）也全过，<strong>20 个探针加起来 285 项</strong>。</li>
+          <li><strong>顺手修了一个会误报的探针</strong> —— 「我的人物」那个探针把槽位数写死成 <strong>21</strong>、动作数写死成 <strong>5</strong>，那是<strong>加泡澡动作之前</strong>的数（加了以后是 22 / 6）。我拿线上已推的版本对照跑了一遍确认<strong>不是我这次改坏的</strong>，才把期望值跟上 —— <strong>产品行为一个字没动</strong>。</li>
+          <li><strong>两个人都在缸里才用这张图</strong> —— <strong>一个人泡还是各自原来的单人贴图</strong>，不受影响。</li>
+          <li><strong>踩过的两个坑（已经修好，记在这儿免得再踩）</strong> —— ① <strong>Phaser 4 读不了 node 手写的 PNG</strong>：报 <code>Failed to process file</code>，纹理进不来，<strong>整间房直接起不来</strong>；换成用浏览器 canvas 导出就正常（跟压缩级别、IDAT 分块都无关，是编码细节）。② <strong>改完引擎代码必须 bump <code>?v=</code></strong>，不然浏览器拿的是缓存里的旧代码，看着像「改了没反应」。</li>
+          <li><strong>我验不了的</strong> —— <strong>文件偏大</strong>（这张大图 <strong>1.7MB</strong>，只在两人同时泡澡时才加载，不进预缓存），<strong>你手机上会不会卡</strong>我电脑测不出来；另外<strong>动画节奏是按你 GIF 的 250ms/帧 1:1 还原的</strong>，你觉得慢或快说一声，帧率在配置里改一行就行。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.86 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.86</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-10</span>
       </div>
       <div class="section">
         <div class="section-title new">浴室的浴缸能泡澡了 —— 你点一下，自己就进缸</div>
@@ -181,6 +209,7 @@
           <li><strong>尺寸和位置是按浴缸量出来的，不是目测</strong> —— 浴缸的世界范围是 x579..1263、y301..700，<strong>缸里的水面在世界 y473..540</strong>。贴图里那条<strong>水面线</strong>现在正好落在 <strong>470</strong>（误差 0）—— 所以泡沫泡在水里，<strong>不会再糊到墙上</strong>。尺寸也从 0.5 降到 <strong>0.32</strong>（你说「有点大了」）。</li>
           <li><strong>糖糖的位置按你的话又调了一遍</strong> —— 你原话「<strong>女娃的泡沫也有点悬空，把她往下挪一点，然后往左挪，让她的手去靠浴缸左侧的缸壁</strong>」。所以糖糖的贴图<strong>往下挪了 49px、往左挪了 60px</strong>（锚点 x-60→<strong>-120</strong>、y-99→<strong>-50</strong>）。调完<strong>泡沫带正好卡在缸里的水面上</strong>（不再悬空），<strong>手指左边正好搭上缸内左壁</strong>。</li>
           <li><strong>相机自己会让路</strong> —— 浴缸在浴室最右边，默认视角只看得到它一半。之前人虽然进了缸，屏幕上只剩半个人。现在<strong>动作一开始，如果这件家具没被看全，相机就横向挪过去</strong>；家具本来就在画面里的老交互（坐沙发、开关电视……）相机<strong>纹丝不动</strong>。</li>
+          <li><strong>顺带把我上条说错的两件事纠正一下</strong> —— ①<strong>糖糖泡完，点一下缸外面的地板就会出缸</strong>，这个本来就有（我上条说「还没做」是我记错了）；②<strong>AI 让沈清越自己泡澡那条路，已经接到 330 的 AI 指令上了</strong> —— AI 发一条 <code>room_action</code>，宿主把它翻成命令发给小屋，<strong>沈清越就会自己走过去泡</strong>，这条我整条跑通了，不是半截。</li>
         </ul>
       </div>
       <div class="section">
@@ -188,7 +217,7 @@
         <ul class="item-list">
           <li><strong>本地验过的</strong> —— 新增 <strong>14 项</strong>检查：点浴缸出按钮、按钮派给<strong>糖糖而不是沈清越</strong>、点了确实换成泡澡贴图、人落在浴缸范围内、人物高度占浴缸 25%~70%、<strong>水面线误差 ≤ 12</strong>、相机挪动、人完整在画面里、控制台 0 异常。另加 11 个原有探针合计 <strong>174 项</strong>、加上 Service Worker 那 8 项，也全过（12 个探针合计 <strong>196 项</strong>）。</li>
           <li><strong>顺手修的两个坑</strong> —— ① 预载姿势时<strong>这个角色没配就跳过</strong>（原来直接抛异常，整间房起不来，白屏）；② 家具操作按钮<strong>优先派给自己的角色</strong>（上一版是「取槽位里的第一个角色」，结果你一点泡澡就把 AI 男娃指挥进了浴缸 —— 你原话「怎么我也能指挥男娃了」）。</li>
-          <li><strong>没做的</strong> —— 你的<strong>浴室布局一个坐标没动</strong>（浴缸还在房间最右边，右半截其实超出房间墙 63px，那是原来就有的）；女娃泡完之后<strong>怎么出来</strong>也还没做；AI 让男娃自己泡澡那条路做通了，但<strong>没接到 330 的 AI 指令上</strong>。</li>
+          <li><strong>没做的</strong> —— 你的<strong>浴室布局一个坐标没动</strong>（浴缸还在房间最右边，右半截其实超出房间墙 63px，那是原来就有的）。</li>
           <li><strong>我验不了的</strong> —— <strong>贴图的最终尺寸和左右位置得你 eyes 看</strong>：我没有标准，就按「水面线对齐 + 人物占缸高一半」定的。你要是觉得人偏左/偏右、或者还是大/还是小，告诉我，我按具体数值调（比例和偏移都能给几个具体值让你挑）。</li>
         </ul>
       </div>

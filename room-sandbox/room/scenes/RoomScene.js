@@ -384,7 +384,20 @@ export class RoomScene extends Phaser.Scene {
       this.load.image(`furniture-${key}`, path);
     }
     for (const item of this.actionPack.duoActions ?? []) {
-      this.load.image(this.duoActionTextureKey(item.furniture, item.id), item.path);
+      const duoKey = this.duoActionTextureKey(item.furniture, item.id);
+      if (item.sprite?.frameWidth) {
+        // 2026-12-10: 双人泡澡用「GIF 拆出来的 3x3 多帧大图」, 走标准 spritesheet 动画。
+        // ⚠️ 这张 PNG 必须是「浏览器 canvas 导出的」那一版 (见 _reports/export_sheet_via_browser.mjs)。
+        //    Phaser 4.2.1 的 PNG 解析器读不了 node 手写的 PNG (手写版报
+        //    "Failed to process file: image ..." -> 纹理进不来 -> 整间房起不来),
+        //    跟 zlib 压缩级别、IDAT 切块都无关, 就是编码细节不同。
+        this.load.spritesheet(duoKey, item.path, {
+          frameWidth: item.sprite.frameWidth,
+          frameHeight: item.sprite.frameHeight,
+        });
+      } else {
+        this.load.image(duoKey, item.path);
+      }
     }
     for (const [id, role] of Object.entries(this.characterPack.roles)) {
       for (const [outfitId, outfit] of Object.entries(role.outfits)) {
@@ -2554,6 +2567,10 @@ export class RoomScene extends Phaser.Scene {
 
   placeDuoAtFurnitureAction(entry, definition, actors) {
     const textureKey = this.duoActionTextureKey(definition.furniture, definition.id);
+    if (definition.sprite?.frameWidth) {
+      this.placeAnimatedDuoAction(entry, definition, actors, textureKey);
+      return;
+    }
     if (!entry.actionSprite) {
       entry.actionSprite = this.add.image(0, 0, textureKey).setOrigin(0.5, 1);
     } else {
@@ -2564,6 +2581,50 @@ export class RoomScene extends Phaser.Scene {
     // blanket-front (front 层 = sortY+2.01) 永远压在这张图上面。
     // 改成支持 transform.depthOffset 覆盖: 双人图按 sortY + 偏移 落层,
     // 偏移给够就浮到所有层之上。缺省 0 = 老行为 (地毯那张照旧, 不受影响)。
+    const depthOffset = Number(definition.transform.depthOffset) || 0;
+    entry.actionSprite
+      .setPosition(
+        entry.state.position.x + definition.transform.x,
+        entry.state.position.y + definition.transform.y,
+      )
+      .setScale(definition.transform.scale)
+      .setDepth(this.furnitureSortY(entry) + depthOffset)
+      .setVisible(true);
+    for (const actor of actors) {
+      actor.sprite.setVisible(false);
+      actor.label.setVisible(false);
+      actor.actionBadge.setVisible(false);
+    }
+  }
+
+  /**
+   * 2026-12-10: 双人动作的「动画版」。
+   * 静态 duo 贴图用 add.image, 这条走 add.sprite + anims.create, 播 spritesheet 的每一帧。
+   * 帧数/帧率/循环次数都来自 action-pack.json 里这条 duoAction 的 sprite 字段,
+   * 不想动代码就能改速度。
+   */
+  placeAnimatedDuoAction(entry, definition, actors, textureKey) {
+    const cfg = definition.sprite;
+    const animKey = `duo-anim-${definition.furniture}-${definition.id}`;
+    if (!this.anims.exists(animKey)) {
+      const frames = [];
+      for (let i = 0; i < (cfg.frameCount ?? 1); i += 1) {
+        // 帧名是 configureDuoActionTextures 里 texture.add(String(i), ...) 建的
+        frames.push({ key: textureKey, frame: String(i) });
+      }
+      this.anims.create({
+        key: animKey,
+        frames,
+        frameRate: cfg.frameRate ?? 4,
+        repeat: cfg.repeat ?? -1,
+      });
+    }
+    if (!entry.actionSprite) {
+      entry.actionSprite = this.add.sprite(0, 0, textureKey, "0").setOrigin(0.5, 1);
+    }
+    // ignoreIfPlaying = true: refreshFurnitureActionVisual 会被频繁调用,
+    // 不加这个每次刷新都会从头播, 动画永远停在第一帧。
+    entry.actionSprite.play(animKey, true);
     const depthOffset = Number(definition.transform.depthOffset) || 0;
     entry.actionSprite
       .setPosition(
@@ -4038,7 +4099,8 @@ export class RoomScene extends Phaser.Scene {
       if (!this.textures.exists(textureKey)) {
         throw new Error(`Missing Room duo action texture: ${textureKey}`);
       }
-      this.textures.get(textureKey).setFilter(Phaser.Textures.FilterMode.LINEAR);
+      const texture = this.textures.get(textureKey);
+      texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
     }
   }
 
