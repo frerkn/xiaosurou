@@ -3275,7 +3275,23 @@
 //       把隐藏小屋拉起来, 还没 ready 就用 waitForRoomReady() 等 (最多 60 秒) 再跑这一轮;
 //     · 平时 (非 force) 保持原样 —— 没开过小屋就不懒加载 (省电)。
 //   ⚠️ CACHE_VERSION 必须 bump; ?v= bump: room-proactive.js 0.2.2→0.2.3。
-const CACHE_VERSION = 'v0.2.202.0';
+// v0.2.203.0 (2026-12-10): 朋友圈评论改成「有人回复了你, 你才回」。
+//   用户原话: 「不管谁的贴，起码要有人回复了你再回复嘛」
+//     「他经常发了贴以后，我回复过一次，后续就一直不停的在下面评论，哪怕我没在回复他」
+//     「像发什么就开新的」
+//   查到的根因 (不是「AI 知道用户在逛朋友圈」—— 全仓没有这句话):
+//     · ai-group.js:680「即使你已经评论过…也应该主动去回复…以保持对话的持续性」
+//     · ai-group.js:739「上次是发动态 → 这次优先考虑评论」
+//     · ai-group.js:718 每轮开头「你已经有一段时间没有和用户互动了」
+//     · 触发层完全不查「有没有人回复过他」(NPC 路径有, AI 角色路径没有)
+//   改法 (modules/ai-group.js):
+//     · 新增 window.qzoneCommentGate(post, aiOriginalName): AI 评论过 + 之后又有人评论 → 可回一次;
+//       从没评论过 / 回过之后没人再说话 → 不许评;
+//     · 动态列表里逐条标注 ⚠️可回 / 🚫禁止;
+//     · 「社交义务指南」整段重写 + 行为多样性那句不再逼他换去评论;
+//     · 执行层兜底: 不合闸门的 qzone_comment 直接丢弃 (模型不一定听话)。
+//   ⚠️ CACHE_VERSION 必须 bump; ?v= bump: ai-group.js 0.0.53→0.0.54。
+const CACHE_VERSION = 'v0.2.203.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

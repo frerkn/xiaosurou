@@ -495,6 +495,11 @@ ${linkedContents}
         }
 
         postsContext += `- (ID: ${post.id}) 作者: ${authorName}, 内容: "${contentSummary}"\n`;
+        // 【用户 2026-12-10】这条现在能不能评论 —— 直接写在列表里, AI 一眼能看到
+        const commentGate = qzoneCommentGate(post, chat.originalName);
+        postsContext += commentGate.ok
+          ? `  ⚠️【有人回复了你，你还没回】—— 这一轮【可以】回一次，回完就等别人再说话\n`
+          : `  🚫【${commentGate.reason}】—— 这一轮【禁止】评论这条；想说话就自己发一条新动态\n`;
 
 
         if (post.comments && post.comments.length > 0) {
@@ -671,13 +676,11 @@ ${bgActs.msg ? `    - **重要**: 查看手机后，你【应该】结合看到�
     const hasQzoneActs = !!(bgActs.qzonePost || bgActs.qzoneInteract || bgActs.qzoneDelete);
 
     const qzoneSocialGuide = hasQzoneActs ? `
-        # 【社交义务指南 】
-        1.  **【社交互动】**: 当你发现"最近的动态列表"中有你感兴趣的帖子时，**可以考虑**去评论或点赞，这是一种很好的互动方式。
-        2.  **【自我表达 (同样重要！)】**: 如果你此刻有强烈的想法或情绪想要分享，或者觉得没有帖子值得回应，那么**你应该优先发布自己的新动态**。不要总是等待别人，要主动分享你的生活！当你决定要发布新动态时，你【必须】尝试使用不同的帖子类型来丰富你的主页！
-        3.  特别是当一条动态【没有任何评论】时，你的评论会是第一个，这会让作者感到开心。
-        4.  **【回复铁律 (终极版)】**:
-            -   当你决定回复动态中的某条评论时，你【必须】使用"方式4 (回复评论)"的指令格式。你【必须】正确填写 'replyTo' 字段为被回复者的"本名"。
-            -   **即使你之前已经评论过某条动态，但如果现在看到了【新的、你感兴趣的】评论，你【也应该】主动去回复他们，以保持对话的持续性！**
+        # 【社交义务指南 (2026-12-10 改: 有人回复了你, 你才回)】
+        1.  **【回复铁律 (最高优先级)】**: 评论 / 回复【只】用来回应「有人回复了你」的动态 —— 就是下面列表里标了「⚠️ 有人回复了你，你还没回」的那几条。**每条最多回一次**，回完就等别人再说话。
+        2.  **【绝对禁止】**: 列表里标了「🚫」的动态【一律不许评论 / 回复】—— 不管是你自己发的帖、别人的帖、还是一条评论都没有的帖。哪怕你很想说点什么，也不行。
+        3.  **【想说话就发新动态】**: 有想法、有情绪、想分享生活 → 【发一条自己的新动态】(qzone_post / 文字图 / 带图 / 转发)。这才是你表达自己的方式。
+        4.  **【回复格式】**: 真要回复某条评论时，你【必须】使用"方式4 (回复评论)"的指令格式，并正确填写 'replyTo' 为被回复者的"本名"。
 ` : '';
 
     const qzoneStickerGuide = bgActs.qzoneInteract ? `
@@ -736,7 +739,7 @@ ${(longTimeNoSee && bgActs.msg) ? `【重要提示】你们已经很久没聊天
         2.  **【内容多样性铁律】**: 你的行动【必须】具有逻辑和多样性。${bgActs.qzonePost ? '你【绝对不能】发布与下方"内容禁忌"列表或"最近的动态列表"中内容相似或主题重复的动态。' : ''}
         3.  **【行为多样性指南 (至关重要)】**:
             - 你的上一次独立行动是：**${chat.lastActionType || '无'}**。
-            - 为了让你的行为看起来更真实，你本次的行动【必须】选择一个与上次【不同类型】的指令。${bgActs.qzonePost ? `例如，如果上次是发动态(qzone_post)，这次就应该优先考虑评论(qzone_comment)、点赞(qzone_like)${bgActs.msg ? '或发消息(text)' : ''}。` : ''}
+            - 为了让你的行为看起来更真实，你本次的行动【必须】选择一个与上次【不同类型】的指令。${bgActs.qzonePost ? `例如，如果上次是发动态(qzone_post)，这次可以再发一条不同类型的新动态。**不要**为了「换类型」去评论 —— 评论只在有人回复了你的时候才用${bgActs.msg ? '或发消息(text)' : ''}。` : ''}
             - 如果上次是 sing_song（唱歌），这次【必须】换别的类型；唱歌是稀有事件，不要连续触发。
         4.  **【行为组合指南 (最高级技巧)】**:
             -   你可以在一次行动中执行【多个不同类型的指令】，同时可以搭配【更新状态】来展现自己，让你的行为更丰富、更主动。
@@ -1078,6 +1081,13 @@ ${qzoneStickerGuide}
           case 'qzone_comment': { // 使用块级作用域
             const postToComment = await db.qzonePosts.get(parseInt(action.postId));
             if (postToComment) {
+              // 【用户 2026-12-10】「不管谁的贴，起码要有人回复了你再回复嘛」
+              //   模型不一定听话, 所以执行层再拦一道: 不合闸门的评论直接丢弃。
+              const commentGate = qzoneCommentGate(postToComment, chat.originalName);
+              if (!commentGate.ok) {
+                console.warn(`[动态防御] 角色 "${chat.originalName}" 想评论动态 #${action.postId}，但${commentGate.reason} —— 已丢弃`);
+                continue;
+              }
               if (!postToComment.comments) postToComment.comments = [];
 
               // 防御：如果模型错误地填了用户的名字，强制纠正为角色本名
@@ -1669,6 +1679,48 @@ ${stickerContext}
     };
   }
   window.buildProactiveContext = buildProactiveContext;
+
+  /**
+   * 朋友圈评论闸门 (2026-12-10)
+   *
+   * 【用户原话】「不管谁的贴，起码要有人回复了你再回复嘛」
+   *   「他经常发了贴以后，我回复过一次，后续就一直不停的在下面评论，哪怕我没在回复他」
+   *
+   * 判据: 这条动态下 ——
+   *   · 你自己评论过 (lastAiTs > 0), 并且
+   *   · 在那之后又有人评论了 (lastOtherTs > lastAiTs)
+   *   才允许回。每条最多回一次 —— 回完 lastAiTs 就是最新, 同一轮第二条自然被拦。
+   *
+   *   从没评论过 → 不许主动开评 (包括去评论别人的帖 / 没人评论的帖);
+   *   回过之后没人再说话 → 不许再评。
+   *
+   * ⚠️ 只能靠 commenterName 字符串比对 (评论结构里没有 isUser / authorId):
+   *    AI 的评论被强制纠正成 chat.originalName (见下面 qzone_comment 的防御),
+   *    其它人 (用户 / NPC / 别的角色) 一律算「别人」。
+   *
+   * @param {object} post 一条动态
+   * @param {string} aiOriginalName AI 角色的本名
+   * @returns {{ok: boolean, reason: string}}
+   */
+  function qzoneCommentGate(post, aiOriginalName) {
+    const comments = (post && Array.isArray(post.comments)) ? post.comments : [];
+    let lastAiTs = 0;
+    let lastOtherTs = 0;
+    for (const c of comments) {
+      if (!c || typeof c !== 'object') continue;
+      const ts = Number(c.timestamp || 0);
+      if (!ts) continue;   // 老数据没时间戳 → 不参与判断
+      if (c.commenterName === aiOriginalName) {
+        if (ts > lastAiTs) lastAiTs = ts;
+      } else if (ts > lastOtherTs) {
+        lastOtherTs = ts;
+      }
+    }
+    if (!lastAiTs) return { ok: false, reason: '你还没在这条动态下说过话（不许主动开评）' };
+    if (lastOtherTs <= lastAiTs) return { ok: false, reason: '你回过之后没人再说话' };
+    return { ok: true, reason: '有人回复了你，你还没回' };
+  }
+  window.qzoneCommentGate = qzoneCommentGate;
 
 
   async function triggerGroupAiAction(chatId) {
