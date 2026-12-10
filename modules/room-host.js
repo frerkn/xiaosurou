@@ -39,6 +39,25 @@
   /** 只有小屋开着时才把「行动指令」那段给 AI —— 没住进屋就别教它发号施令。 */
   var cachedRulesEnabled = false;
 
+  /**
+   * 房间 id -> 中文名。
+   *
+   * ⚠️ 房间清单的权威是沙盒里的 initial-state.json (5 间房),
+   *    这里只负责「id 翻译成中文名」—— 名字给 AI 看, 免得它只看到英文 id
+   *    不知道「bedroom」是卧室。
+   */
+  var ROOM_LABELS = {
+    home: '客厅',
+    bedroom: '卧室',
+    study: '书房',
+    bathroom: '卫生间',
+    garden: '花园'
+  };
+
+  /** 全屋地图缓存 (每间房 + 能交互的家具) —— 自主生活提示词要靠它。 */
+  var cachedHouseMap = null;
+  var cachedHouseMapAt = 0;
+
   // ---------------------------------------------------------------- 宿主静默
 
   function pauseHostTimers() {
@@ -408,9 +427,7 @@
       return lines.join('\n');
     }
 
-    var roomLabel = {
-      home: '客厅', bedroom: '卧室', study: '书房', bathroom: '卫生间', garden: '花园'
-    }[describe.room] || describe.room;
+    var roomLabel = ROOM_LABELS[describe.room] || describe.room;
     lines.push('- 你现在在**' + roomLabel + '**。');
 
     if (state && state.characters && state.characters.length) {
@@ -678,6 +695,65 @@
   /** 执行一批解析出来的动作 (AI 回复里的 room_action)。 */
   global.gardenRoomRunActions = function (actions) {
     return runActions(actions);
+  };
+
+  /**
+   * 全屋地图: 每间房 + 那间房里【能交互】的家具。
+   *
+   * 【为什么必须有】
+   *   gardenRoomContext() 只有**当前这间房**的家具 (小屋一次只装一间房)。
+   *   AI 要「自己挑一个房间做点什么」, 就得先知道别的房间里有什么。
+   *
+   * @param {{force?:boolean}} options force=true 时忽略缓存重新拉
+   * @returns {Promise<Array|null>} [{roomId, furniture:[{id,label,interactions}], doors:[...]}]
+   */
+  global.gardenRoomHouseMap = async function (options) {
+    var force = !!(options && options.force);
+    var fresh = cachedHouseMap && (Date.now() - cachedHouseMapAt) < 5 * 60 * 1000;
+    if (!force && fresh) return cachedHouseMap;
+    if (!frame || !ready) return cachedHouseMap;
+    var r = await requestCommand({ kind: 'houseMap' }, 8000);
+    if (r && r.ok && r.state && Array.isArray(r.state.rooms)) {
+      cachedHouseMap = r.state.rooms;
+      cachedHouseMapAt = Date.now();
+    }
+    return cachedHouseMap;
+  };
+
+  /**
+   * 把 AI (companion) 送到某间房, **并把画面切到那间房**。
+   *
+   * ⚠️ 只有「用户不在小屋里」时才可以调 —— 画面一切, 用户正在看的房间就变了,
+   *    糖糖也会跟着瞬移过去 (owner 的房间恒等于用户视野)。
+   *    调用方 (room-proactive.js) 负责判断用户在不在这屋里。
+   */
+  global.gardenRoomTravel = async function (roomId) {
+    if (!frame || !ready) return { ok: false, error: 'room_not_ready' };
+    var r = await requestCommand({ kind: 'travel', roomId: roomId }, 20000);
+    if (r && r.ok) refreshContext();
+    return r;
+  };
+
+  /**
+   * 房间 id -> 中文名 (给 AI 看的那份清单用)。
+   */
+  global.gardenRoomRoomLabel = function (roomId) {
+    return ROOM_LABELS[roomId] || String(roomId || '');
+  };
+
+  /**
+   * AI (companion) 现在的状态: 在哪间房 / 在干什么 / 正用哪件家具。
+   * 「在不在睡觉」就是靠它判断的 (activity === 'sleep')。
+   */
+  global.gardenRoomCompanionState = async function () {
+    if (!frame || !ready) return null;
+    var r = await requestCommand({ kind: 'state' }, 8000);
+    if (!r || !r.ok || !r.state) return null;
+    var chars = r.state.characters || [];
+    for (var i = 0; i < chars.length; i++) {
+      if (chars[i] && chars[i].id === 'companion') return chars[i];
+    }
+    return null;
   };
 
   /** 把 AI 说的话同步到小屋头顶气泡 (仅用户正在小屋里时)。 */

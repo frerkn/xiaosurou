@@ -3226,7 +3226,7 @@
 //   ⚠️ CACHE_VERSION 必须 bump: bathroom/initial-state.json 在预缓存清单里。
 // 2026-12-10: 双人泡澡 GIF 拆成多帧大图接进小屋 (action-pack.json 加了一条 bathtub/bathe 动画条目)。
 //   action-pack.json 在预缓存清单里, 必须 bump; 新增的 bath-duo-sheet.png 由 Phaser 运行时按需加载, 不进预缓存。
-const CACHE_VERSION = 'v0.2.197.0';
+const CACHE_VERSION = 'v0.2.198.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

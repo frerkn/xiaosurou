@@ -166,11 +166,40 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.88 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.88</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">AI 开始自己过日子了 —— 每一轮自己挑一个房间 + 一件事做</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>你给AI写个提示词，告诉它现在是你在花园小屋里独自生活，user现在不在，你应该自己决定现在做什么事，但每次必须选择一个房间和交互，当然如果在睡觉，还可以继续选择睡觉继续睡</strong>」。</li>
+          <li><strong>提示词整段重写了</strong> —— 以前那段只说「你现在不在跟用户说话，你在自己住的小屋里过日子」，AI 看完还是不知道该干什么、能选哪些东西。现在开头就把身份摆明：<strong>「你自己住在这间小屋里，屋里只有你一个人，用户这会儿不在家，没人在等你回话，你自己决定接下来做什么」</strong>。你在屋里的时候它也知道：<strong>「用户就站在你旁边看着你，这一轮就留在现在这间屋里做」</strong>。</li>
+          <li><strong>加了「每轮必须挑一个房间 + 那间房里一件东西的交互」这条死规矩</strong> —— 只能挑一个，而且<strong>只能从清单里挑，不许自己编家具名</strong>；还告诉它「别站着发呆，走过去、坐下、躺下、泡个澡，像个真住在屋里的人那样过日子」。</li>
+          <li><strong>「在睡觉可以继续睡」写成了提示词里明确的一条分支</strong> —— 原话进提示词：<strong>「你现在躺在床上睡着的话，这一轮可以选『继续睡』——还是那张床的 sleep，只是接着睡，不用起来。睡够了就换件事做」</strong>。</li>
+          <li><strong>全屋清单（以前只给当前这一间房）</strong> —— 现在提示词里给的是<strong>整间屋子 5 间房 + 每间房里能用的东西</strong>：客厅（沙发 sit 坐下、吧凳 sit_bar 坐到吧台上）、卧室（地毯 sit、粉色欧式大床 sleep 睡觉 / rest 躺下休息）、书房（影院沙发 sit）、卫生间（浴缸 bathe 泡澡）、花园（空的，没有能交互的东西）。</li>
+          <li><strong>顺手解决了一个「选了也白选」的硬伤</strong> —— 小屋是<strong>一次只装一间房</strong>的，家具表只有当前这间房的。所以以前 AI 就算选了卧室的床，直接执行也是 <code>furniture_not_found</code>，<strong>指令白跑</strong>。现在多了一条<strong>换房</strong>动作：<strong>先把 AI 送到那间房、把画面切过去，再去用那件东西</strong>（实测：从客厅选卧室的床 → 画面切到卧室 → 真的躺上床睡了）。</li>
+          <li><strong>夜里不再整轮冻住</strong> —— 以前一到夜里（23:00~08:00）<strong>整轮直接跳过</strong>，AI 从 23 点起就站在原地不动，既没法自己上床也没法「选择继续睡」。现在只保留一条：<strong>它已经在睡的时候不打扰</strong>（顺带省一次后台 API），<strong>醒着的时候照常问它要干什么</strong>，提示词里会告诉它现在几点、夜深了。</li>
+          <li><strong>你在屋里看着的时候，它不换房间</strong> —— 画面一切，你的视野和糖糖的位置就变了。所以<strong>你在屋里时它只在当前这间屋做</strong>，别的房间等你不在了再说。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新写了 <strong>52 项</strong>检查全过：全屋清单 5 间房对得上（沙发/吧凳/地毯/床/浴缸/影院沙发都对，茶几这类不能用的没混进去）、提示词 <strong>18 条措辞逐句断言</strong>（独自生活 / 用户不在 / 只能挑一个 / 只能从清单里挑 / 继续睡那条分支 / 输出格式 / 用户在场时不换房间 都在）、夜间门禁 3 条（白天不跳、夜里+睡着才跳、夜里+醒着照常问）、<strong>跨房间真的睡上了床</strong>、<strong>「继续睡」再触发一次没被弹起来也没报槽位冲突</strong>、你在屋里时跨房间指令被正确跳过、控制台 0 异常。另跑 <strong>21 个</strong>房间探针全量回归 21 个探针合计 337 项断言全过（另外 2 个是纯信息 dump 探针，本来就没有断言行）。</li>
+          <li><strong>没验的（只能你手上验）</strong> —— <strong>没调真实模型跑一轮</strong>：探针里是直接喂规范动作去测「选中别的房间能不能落地」，<strong>真实模型回的 JSON 每次都严格照格式</strong>这件事得看你后台活动 API 的实际表现（模型偶尔不按 JSON 写，代码里有容错解析，但没测过真模型跑偏的样子）。另外<strong>真机 PWA 上跑满一个 10 分钟轮询</strong>也没做（要烧你的后台活动 API 额度）。</li>
+          <li><strong>没动的</strong> —— 单人泡澡那张贴图、双人泡澡 GIF 动画、相机取景规则<strong>一个字没改</strong>；330 聊天里 AI 下指令那条老路（用户在场时）也<strong>还是老行为</strong>，没被这次的换房逻辑带跑。</li>
+        </ul>
+      </div>
+    </div>
+
     <!-- 4.87 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.87</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-10</span>
       </div>
       <div class="section">
         <div class="section-title new">你画的双人泡澡动起来了 —— GIF 拆成 9 帧循环播</div>
@@ -2276,6 +2305,4 @@
         document.documentElement.style.setProperty('--accent-color', '#0a84ff');
       }
     }
-  </script>
-</body>
-</html>
+  

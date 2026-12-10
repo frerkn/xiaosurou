@@ -82,6 +82,12 @@
    *   { kind: 'identity',  owner: { name }, companion: { name } }
    *     ↑ 2026-12-07: 宿主改了「我的人物」名字 → 立刻改小屋里的头顶显示。
    *       (名字的权威存在 IndexedDB, 这条只是让已经在跑的房间马上跟上)
+   *   { kind: 'houseMap' }
+   *     ↑ 2026-12-10: 全屋地图 —— 每间房 + 那间房里能交互的家具。
+   *       宿主靠它给 AI 拼「你可以选哪个房间的哪件东西」。
+   *   { kind: 'travel', roomId }
+   *     ↑ 2026-12-10: 把 companion 送到某间房 (并且把画面切过去)。
+   *       小屋一次只装一间房, 不切画面就用不了别间房的家具。
    */
   function runCommand(cmd) {
     var client = globalThis.__roomServiceClient;
@@ -111,6 +117,10 @@
             : client.sayCompanion(cmd.text, cmd.options || {});
         } else if (kind === 'describe') {
           promise = client.describeRoom();
+        } else if (kind === 'houseMap') {
+          promise = Promise.resolve(client.houseMap());
+        } else if (kind === 'travel') {
+          promise = client.travelCompanion(cmd.roomId);
         } else if (kind === 'state') {
           promise = Promise.resolve(client.getState());
         } else {

@@ -65,6 +65,109 @@
     };
   }
 
+  // ---------------------------------------------------------------- 提示词素材
+
+  /** 交互名 -> 中文 (AI 看中文更容易挑, 但输出的还是英文原名)。 */
+  const INTERACTION_LABELS = {
+    sit: '坐下',
+    sit_bar: '坐到吧台上',
+    sleep: '睡觉',
+    rest: '躺下休息',
+    work: '工作',
+    read: '看书',
+    toggle_tv: '看电视',
+    bathe: '泡澡'
+  };
+
+  /** 角色活动状态 -> 中文 (RoomServiceClient.ACTIVITY_BY_ACTION 那套名字)。 */
+  const ACTIVITY_LABELS = {
+    idle: '闲着',
+    moving: '在走动',
+    sit: '坐着',
+    sleep: '在睡觉',
+    rest: '躺着休息',
+    work: '在工作',
+    read: '在看书',
+    watch_tv: '在看电视',
+    bathing: '在泡澡'
+  };
+
+  function roomLabel(roomId) {
+    if (typeof window.gardenRoomRoomLabel === 'function') {
+      try { return window.gardenRoomRoomLabel(roomId); } catch (e) { /* 兜底 */ }
+    }
+    return String(roomId || '');
+  }
+
+  /** 「正在睡觉」= activity 是 sleep, 或者正用床的 sleep 交互。 */
+  function isSleepingState(companion) {
+    if (!companion) return false;
+    if (String(companion.activity || '') === 'sleep') return true;
+    return String(companion.interaction || '') === 'sleep';
+  }
+
+  /**
+   * 全屋清单: 每间房 + 那间房里能交互的家具。
+   *
+   * 【为什么必须有】
+   *   gardenRoomContext() 只有**当前这间房**的家具 (小屋一次只装一间房),
+   *   AI 看不见别的房间有什么 —— 「你自己挑一个房间做点什么」就无从谈起。
+   */
+  function formatHouseMap(houseMap) {
+    const lines = [];
+    lines.push('# 这屋都有啥 (所有房间 · 能用的东西)');
+    if (!Array.isArray(houseMap) || !houseMap.length) {
+      lines.push('（暂时读不到屋里的家具清单 —— 这一轮就在原地待着。）');
+      return lines.join('\n');
+    }
+    lines.push('下面是每一间房, 以及那间房里**能交互**的东西 (括号里是它能做的事)。');
+    for (const room of houseMap) {
+      lines.push('- ' + roomLabel(room.roomId) + '（' + room.roomId + '）');
+      const items = room.furniture || [];
+      if (!items.length) {
+        lines.push('  · （这间是空的, 没有能交互的东西）');
+        continue;
+      }
+      for (const item of items) {
+        const acts = (item.interactions || []).map((name) => {
+          const label = INTERACTION_LABELS[name];
+          return label ? name + '（' + label + '）' : name;
+        });
+        lines.push('  · ' + item.label + '（' + item.id + '）—— 可以：' + acts.join(' / '));
+      }
+    }
+    return lines.join('\n');
+  }
+
+  /** 「我现在在哪 / 在干什么」—— AI 得知道自己现在的状态, 才知道该不该接着睡。 */
+  function formatSelfState(state, companion) {
+    const roomId = (state && state.scene && state.scene.id)
+      || (companion && companion.current_room) || '';
+    const lines = [];
+    lines.push('# 你现在的状态');
+    lines.push('- 你在**' + (roomLabel(roomId) || '屋里') + '**（' + (roomId || '?') + '）。');
+    if (isSleepingState(companion)) {
+      lines.push('- 你正躺在床上睡着 (状态: 正在睡觉)。');
+    } else {
+      const act = (companion && companion.activity) || 'idle';
+      lines.push('- 你现在' + (ACTIVITY_LABELS[act] || act) + ', 没在做别的事。');
+    }
+    return lines.join('\n');
+  }
+
+  /** 现在的钟点 + 白天黑夜 —— AI 得知道夜里该去睡。 */
+  function formatClock() {
+    const now = new Date();
+    const h = now.getHours();
+    const clock = String(h).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    let period = '深夜';
+    if (h >= 5 && h < 11) period = '早上';
+    else if (h >= 11 && h < 14) period = '中午';
+    else if (h >= 14 && h < 18) period = '下午';
+    else if (h >= 18 && h < 23) period = '晚上';
+    return '- 现在是 ' + period + ' ' + clock + (isSleepTime() ? ' (该睡了)' : '');
+  }
+
   function isSleepTime() {
     const settings = (window.state && window.state.globalSettings) || {};
     if (settings.inAppProactiveSleepEnabled === false) return false;
@@ -236,7 +339,73 @@
     };
   }
 
+  /**
+   * 夜里要不要跳过这一轮。
+   *
+   * 【2026-12-10 改】以前一到夜里 (23:00~08:00) 就整轮 return ——
+   *   AI 一到夜里就冻住, 既没法自己上床, 也没法「选择继续睡」。
+   *   现在只有一种情况跳过: 【它已经在睡】——
+   *   睡着时别叫醒它 (也省一次后台 API), 它就这么接着睡;
+   *   醒着的时候照常问它要干什么 (提示词里会告诉它夜深了, 该上床了)。
+   */
+  function shouldSkipNightTick(companion) {
+    return isSleepTime() && isSleepingState(companion);
+  }
+
   // ---------------------------------------------------------------- 调 LLM
+
+  /**
+   * 自主生活这一轮的提示词。
+   *
+   * 【用户原话】(2026-12-10)
+   *   「你给AI写个提示词, 告诉它现在是你在花园小屋里独自生活, user现在不在,
+   *    你应该自己决定现在做什么事, 但每次必须选择一个房间和交互,
+   *    当然如果在睡觉, 还可以继续选择睡觉继续睡」
+   *
+   * 三件事必须都在提示词里:
+   *   ① 身份: 你在自己住的小屋里过日子, 用户不在, 没人等你回话
+   *   ② 规矩: 每轮必须挑「一个房间 + 那间房里一件东西的交互」, 只能挑一个
+   *   ③ 分支: 正在睡觉时, 「继续睡」是合法选项 (还是那张床的 sleep)
+   *
+   * @param {{scene:string, visible:boolean, houseMapText:string, selfState:string, clock:string}} p
+   * @returns {string}
+   */
+  function buildAutonomyPrompt(p) {
+    const visible = !!(p && p.visible);
+    return `【花园小屋 · 你自己过日子】
+
+现在不是「等用户来找你说话」—— 是**你自己住在这间小屋里**, 屋里只有你一个人。
+用户${visible ? '就站在你旁边看着你' : '这会儿不在家, 屋里就你一个'}。
+没有人在等你回话, 你自己决定接下来做什么。
+${visible ? '（用户就在旁边 —— 这一轮就留在现在这间屋里做, 别换房间。）' : '（你自己说了算, 想在哪间屋过日子就在哪间屋。）'}
+
+${(p && p.scene) || ''}
+
+${(p && p.selfState) || ''}
+
+${(p && p.clock) || ''}
+
+${(p && p.houseMapText) || ''}
+
+【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
+1. **必须挑一个房间 + 那间房里的一件东西和它的交互**, 只能挑一个。
+   只能从上面「这屋都有啥」那张表里挑 —— 别自己编家具名, 也别挑没列出来的东西。
+2. 别站着发呆: 走过去、坐下、躺下、泡个澡, 像个真住在屋里的人那样过日子。
+3. 台词想写就写一句, 不写也行; 写了要短, 像自言自语, 别写汇报。
+
+【如果你正在睡觉】
+- 你现在躺在床上睡着的话, 这一轮可以选「继续睡」——
+  还是那张床的 sleep, 只是接着睡, 不用起来。
+- 睡够了就换件事做 (换个房间、坐坐、泡个澡都算)。
+
+只输出严格 JSON 数组, 格式跟平时回复一样:
+[{"type":"text","content":"你这一刻会说的那句话"},{"type":"room_action","action":"use","furniture_id":"表里的家具id","interaction":"表里的交互名"}]
+
+要求:
+- 动作只发一个, 用 use (用表里那件东西)。
+- furniture_id 和 interaction 必须跟上面表里**原样一样** (英文原名, 不要翻译, 不要自己编)。
+- 不许空数组, 不许只说不做。`;
+  }
 
   /**
    * 问一次后台活动 API: 让 AI 决定这会儿在屋里干什么。
@@ -249,8 +418,20 @@
    *   → 还是用 buildProactiveContext 那套完整的:
    *     人设 / 预置提示词 / 记忆 / 世界书 / 多层总结 / 关联记忆 / 亲属卡 / 表情包 / 历史
    *   → 只把【发请求的地址/密钥/模型】换成后台活动槽位。
+   *
+   * 【2026-12-10 提示词重写】用户原话:
+   *   「你给AI写个提示词, 告诉它现在是你在花园小屋里独自生活, user现在不在,
+   *    你应该自己决定现在做什么事, 但每次必须选择一个房间和交互,
+   *    当然如果在睡觉, 还可以继续选择睡觉继续睡」
+   *   → 提示词里加了三样东西:
+   *     ① 「你自己过日子」的身份 (不是等用户搭话的助手)
+   *     ② 全屋清单 (每间房 + 能交互的家具) —— 以前只给当前这间房, AI 选不了别的房间
+   *     ③ 「正在睡觉 → 这一轮可以选继续睡」这条明确的分支
+   *
+   * @param {object} chat 当前会话
+   * @param {{state?:object, companion?:object, houseMap?:Array}} info 小屋现状
    */
-  async function askLLM(chat) {
+  async function askLLM(chat, info) {
     if (typeof window.buildProactiveContext !== 'function') {
       throw new Error('buildProactiveContext 不可用 (ai-group.js 可能没加载)');
     }
@@ -269,23 +450,14 @@
     // 上下文: 主聊天框那套完整的 (人设/记忆/世界书/多层总结/关联记忆/亲属卡/表情包)
     const ctx = await window.buildProactiveContext(chat, { queryText: '花园小屋自主生活' });
 
-    const prompt = `【系统提示：花园小屋自主生活】
-
-你现在不在跟用户说话 —— 你在自己住的小屋里过日子。
-用户${window.isGardenRoomVisible && window.isGardenRoomVisible() ? '就在你旁边看着' : '这会儿不在家'}。
-
-${scene}
-
-请决定你接下来【一个】动作, 并且想一句你会说的话 (可以不说)。
-
-只输出严格 JSON 数组, 格式跟平时回复一样:
-[{"type":"text","content":"你这一刻会说的那句话"},{"type":"room_action","action":"move|use|enter|say|stop", ...}]
-
-要求:
-- 动作只能有一个, 别贪心。
-- \`use\` 的 furniture_id / interaction 必须是上面「这屋里有这些可以用的东西」里列出来的。
-- 台词要短, 像自言自语, 别写汇报。
-- 你只是在自己过日子, 所以有可能这一轮就只是走两步或坐下, 什么都不说也行。`;
+    const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
+    const prompt = buildAutonomyPrompt({
+      scene: scene,
+      visible: visible,
+      houseMapText: formatHouseMap(info && info.houseMap),
+      selfState: formatSelfState(info && info.state, info && info.companion),
+      clock: formatClock()
+    });
 
     const messages = [
       { role: 'system', content: ctx.systemPrompt },
@@ -385,6 +557,89 @@ ${scene}
     } catch (e) { /* noop */ }
   }
 
+  // ---------------------------------------------------------------- 小屋现状
+
+  /** 拉一次小屋状态 (谁在哪间房 / 在干什么)。本地 postMessage, 不烧 API。 */
+  async function fetchRoomState() {
+    try {
+      if (typeof window.gardenRoomRequest !== 'function') return null;
+      const r = await window.gardenRoomRequest({ kind: 'state' }, 8000);
+      if (r && r.ok) return r.state || null;
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  /** 从状态里挑出 AI 自己 (companion) 那条。 */
+  function pickCompanion(state) {
+    const chars = (state && state.characters) || [];
+    for (const c of chars) {
+      if (c && c.id === 'companion') return c;
+    }
+    return null;
+  }
+
+  /** 全屋清单 (每间房 + 能交互的家具)。 */
+  async function fetchHouseMap() {
+    try {
+      if (typeof window.gardenRoomHouseMap !== 'function') return null;
+      return await window.gardenRoomHouseMap();
+    } catch (e) { return null; }
+  }
+
+  /** 这件家具在哪间房 (从全屋清单里查)。查不到就回空串。 */
+  function roomOfFurniture(houseMap, furnitureId) {
+    if (!Array.isArray(houseMap)) return '';
+    for (const room of houseMap) {
+      for (const item of (room.furniture || [])) {
+        if (item.id === furnitureId) return room.roomId;
+      }
+    }
+    return '';
+  }
+
+  /**
+   * 执行 AI 选的动作 —— 但先解决「它选的东西在别的房间」这件事。
+   *
+   * 【为什么必须有这一层】
+   *   小屋一次只装一间房 (RoomScene.cleanupRoom + loadRoomData),
+   *   家具表 scene.furniture 只有当前这间房的。
+   *   AI 挑了卧室的床而它人在客厅 → 直接 use 一定报 furniture_not_found, 指令白跑。
+   *   所以: 先把 AI 送到那间房 (顺便把画面切过去), 再用。
+   *
+   * 【什么时候不送】
+   *   用户正在小屋里看着 → 不切画面 (切了用户的视野就变了, 糖糖也会瞬移过去)。
+   *   这时候就只在当前这间屋里做, 别的房间下一轮再说。
+   */
+  async function runAutonomyActions(actions, houseMap, currentRoomId) {
+    if (!Array.isArray(actions) || !actions.length) return [];
+    if (typeof window.gardenRoomRunActions !== 'function') return [];
+
+    const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
+    const results = [];
+    for (const action of actions) {
+      if (action && action.action === 'use' && action.furnitureId) {
+        const targetRoom = roomOfFurniture(houseMap, action.furnitureId);
+        if (targetRoom && currentRoomId && targetRoom !== currentRoomId) {
+          if (visible) {
+            console.log('[花园小屋] 用户正在屋里看着, 不换房间 —— 这一轮只在'
+              + roomLabel(currentRoomId) + '里做');
+            continue;
+          }
+          const moved = await window.gardenRoomTravel(targetRoom);
+          if (!moved || !moved.ok) {
+            console.warn('[花园小屋] 换房失败:', (moved && moved.error) || 'unknown');
+            results.push({ ok: false, error: 'travel_failed:' + targetRoom });
+            continue;
+          }
+          currentRoomId = targetRoom;
+        }
+      }
+      const one = await window.gardenRoomRunActions([action]);
+      for (const r of (one || [])) results.push(r);
+    }
+    return results;
+  }
+
   // ---------------------------------------------------------------- 单次巡视
 
   /**
@@ -398,10 +653,6 @@ ${scene}
       const config = getConfig();
       if (!config.enabled) {
         console.log('[花园小屋] 自主生活已关闭, 跳过');
-        return null;
-      }
-      if (isSleepTime()) {
-        console.log('[花园小屋] 睡眠时间, 跳过');
         return null;
       }
       if (!options.force) {
@@ -432,18 +683,33 @@ ${scene}
         return null;
       }
 
-      const raw = await askLLM(chat);
+      // 小屋现状: 它在哪间房 / 在干什么 + 全屋清单 (给 AI 挑房间用)
+      const state = await fetchRoomState();
+      const companion = pickCompanion(state);
+      const houseMap = await fetchHouseMap();
+
+      // 夜间不再整轮跳过 (2026-12-10):
+      //   用户要求「独自生活」+「在睡觉可以继续睡」——
+      //   以前一到夜里 (23:00~08:00) 就整轮 return, AI 直接冻住,
+      //   既没法自己上床, 也没法「选择继续睡」。
+      //   现在只做一件事: 【它已经在睡就别打扰】——
+      //   睡着时这一轮不调 LLM (省一次后台 API), 它就这么接着睡;
+      //   醒着的时候照常问它要干什么 (提示词里会告诉它夜深了)。
+      if (shouldSkipNightTick(companion)) {
+        console.log('[花园小屋] 夜里它在睡觉, 这一轮不打扰 (它会接着睡)');
+        return null;
+      }
+
+      const raw = await askLLM(chat, { state, companion, houseMap });
       const parsed = parseAutonomy(raw);
       if (!parsed.actions.length && !parsed.text) {
         console.log('[花园小屋] AI 这一轮什么都没说也没做');
         return null;
       }
 
-      // 执行动作 (指令由宿主转给小屋)
-      let results = [];
-      if (parsed.actions.length && typeof window.gardenRoomRunActions === 'function') {
-        results = await window.gardenRoomRunActions(parsed.actions);
-      }
+      // 执行动作 (跨房间的先换房, 指令由宿主转给小屋)
+      const currentRoomId = (state && state.scene && state.scene.id) || '';
+      const results = await runAutonomyActions(parsed.actions, houseMap, currentRoomId);
 
       // 用户在小屋里 → 台词冒气泡 (applyEmbeddedRoomActions 没参与, 这里自己来)
       const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
@@ -456,7 +722,12 @@ ${scene}
       }
 
       lastActionAt = Date.now();
-      console.log(`[花园小屋] ✅ 自主行动: ${parsed.actions.map(a => a.action).join(',') || '(只是说话)'}`
+      // ⚠️ 动作被跳过时别打 ✅ —— 用户在屋里 + 选了别的房间的家具 = 指令没执行。
+      const actionNames = parsed.actions.map(a => a.action).join(',') || '(只是说话)';
+      const okCount = results.filter(r => r && r.ok).length;
+      const executed = parsed.actions.length ? okCount > 0 : true;
+      console.log(`[花园小屋] ${executed ? '✅' : '⚠️'} 自主行动: ${actionNames}`
+        + (parsed.actions.length && !executed ? ' (没执行成 —— 用户在屋里, 跨房间的指令被跳过)' : '')
         + ` / 台词: ${parsed.text ? '「' + parsed.text.substring(0, 30) + '」' : '(无)'}`
         + ` / 用户${visible ? '在小屋里' : '不在小屋里'}`
         + ` / API: ${lastApiInfo ? (lastApiInfo.sameAsMain ? '⚠️主API(后台槽位没单独配)' : '后台活动槽位')
@@ -503,7 +774,18 @@ ${scene}
     parseAutonomy: parseAutonomy,
     // 2026-12-08: 给探针/调试用 —— 确认后台巡视真的走后台活动槽位
     resolveBackgroundApi: resolveBackgroundApi,
-    getLastApiInfo: () => lastApiInfo
+    getLastApiInfo: () => lastApiInfo,
+    // 2026-12-10: 给探针/调试用 —— 提示词素材 + 跨房间执行
+    formatHouseMap: formatHouseMap,
+    formatSelfState: formatSelfState,
+    formatClock: formatClock,
+    buildAutonomyPrompt: buildAutonomyPrompt,
+    shouldSkipNightTick: shouldSkipNightTick,
+    isSleepingState: isSleepingState,
+    roomOfFurniture: roomOfFurniture,
+    runAutonomyActions: runAutonomyActions,
+    fetchHouseMap: fetchHouseMap,
+    fetchRoomState: fetchRoomState
   };
 
   // 页面加载后自动启动

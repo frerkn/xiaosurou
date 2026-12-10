@@ -595,6 +595,111 @@ export class RoomServiceClient {
   }
 
   /**
+   * 全屋地图: 每个房间 + 那间房里【能交互】的家具。
+   *
+   * 【为什么必须有这个】
+   *   宿主拿到的 gardenRoomContext() 只有**当前这间房**的家具 (RoomScene
+   *   一次只装一间房, describeRoom 只报当前房)。AI 看不到别的房间有什么,
+   *   「你自己挑一个房间做点什么」就无从谈起。
+   *   这里把 preload 已经缓存好的 5 间房 initial-state 全扫一遍,
+   *   只留带 interactions 的家具 (= 真能用的), 交给宿主拼进提示词。
+   *
+   * 【数据来源】
+   *   preload 阶段就把 home/bedroom/study/bathroom/garden 的 initial-state
+   *   全部 load.json 进了 cache (键 `room-<roomId>-initial`), 所以这里
+   *   只是读缓存, 不发网络请求。
+   */
+  houseMap() {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const bundleRooms = scene.roomBundle?.rooms ?? [];
+    const rooms = [];
+    for (const bundleRoom of bundleRooms) {
+      const roomId = bundleRoom.roomId;
+      const initial = scene.cache?.json?.get(`room-${roomId}-initial`);
+      if (!initial) continue;
+      const furniture = [];
+      for (const item of (initial.furniture ?? [])) {
+        const interactions = Array.isArray(item.interactions)
+          ? item.interactions.filter(Boolean)
+          : [];
+        // 只报「能交互」的 —— 茶几、地毯这种摆着好看的家具对 AI 没意义
+        if (!interactions.length) continue;
+        furniture.push({
+          id: item.id,
+          label: typeof scene.furnitureLabel === "function" ? scene.furnitureLabel(item) : item.id,
+          interactions: interactions.slice(),
+        });
+      }
+      const doors = (initial.doors ?? []).map((door) => ({
+        id: door.id,
+        targetRoom: door.targetRoom ?? door.to ?? null,
+      }));
+      rooms.push({ roomId, furniture, doors });
+    }
+    return { rooms };
+  }
+
+  /**
+   * 把 companion 送到另一间房, **并且把画面切到那间房**。
+   *
+   * 【为什么必须切画面】
+   *   小屋是「一次只装一间房」的单场景 (cleanupRoom + loadRoomData),
+   *   家具表 scene.furniture 只有当前这间房的。
+   *   所以 AI 想用别间房的家具, 必须先把画面切过去 ——
+   *   否则 use 一定报 furniture_not_found: <id>。
+   *
+   * 【为什么 owner(糖糖) 也要跟着走】
+   *   owner 的房间恒等于「用户当前视野」(RoomScene.applyAuthorityState 的
+   *   不对称规则: owner 不参与 current_room 过滤)。画面切到卧室而 owner
+   *   还记着客厅坐标的话, 糖糖就会出现在卧室的客厅坐标上 (人站在墙里)。
+   *   所以 owner 跟着切 —— 用户人不在屋里时没人看见; 用户在屋里的时候
+   *   宿主根本不会调这条命令 (见 modules/room-proactive.js)。
+   *
+   * 【顺序不能反】
+   *   ① 先下发快照 → RoomScene.authorityCharacterRooms 更新 → 两个角色
+   *      都被算作「属于 target 房」;
+   *   ② 再 switchRoom → loadRoomData 才会把他们建在新房间里
+   *      (companion 在别处时 loadRoomData 会直接跳过不建它);
+   *   ③ 最后再补一次快照 → 把新房间里实际站的位置记回本地。
+   */
+  async travelCompanion(roomId) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const target = String(roomId || "");
+    if (!scene.roomBundle?.rooms.some((room) => room.roomId === target)) {
+      throw new Error(`unknown_room: ${target}`);
+    }
+    const from = scene.currentRoomId;
+    if (from === target) {
+      return { ok: true, moved: false, from, to: target };
+    }
+
+    for (const actorId of ["owner", "companion"]) {
+      const record = this.ensureCharacterRecord(actorId);
+      record.room = target;
+      // 这间房没记过落点 → 留空, 让场景用 initial-state 的种子位置建人
+      delete record.positions[target];
+      if (actorId === "companion") {
+        // 换房 = 离开原来那件家具 (别把「正坐在沙发上」带进新房间)
+        record.active_furniture_id = null;
+        record.interaction = null;
+        record.slot_id = null;
+      }
+    }
+    this.scheduleSave();
+
+    // ① 让权威状态先知道「两个角色现在都属于 target」
+    this.applyState(this.buildSnapshot(), { capture: false });
+    // ② 切画面 (cleanupRoom + loadRoomData, 按种子位置重建两个角色)
+    scene.switchRoom(target);
+    // ③ 把新房间里实际站的位置记回本地
+    this.applyState(this.buildSnapshot());
+
+    return { ok: true, moved: true, from, to: target };
+  }
+
+  /**
    * 让 companion 说一句话 (头顶冒气泡)。
    * 2026-12-07: 330 的 AI 在小屋里说话走这条路 —— 气泡由 RoomScene.sayAs 画。
    */
