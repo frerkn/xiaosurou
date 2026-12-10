@@ -3291,7 +3291,15 @@
 //     · 「社交义务指南」整段重写 + 行为多样性那句不再逼他换去评论;
 //     · 执行层兜底: 不合闸门的 qzone_comment 直接丢弃 (模型不一定听话)。
 //   ⚠️ CACHE_VERSION 必须 bump; ?v= bump: ai-group.js 0.0.53→0.0.54。
-const CACHE_VERSION = 'v0.2.203.0';
+// v0.2.204.0 (2026-12-10): 修主屏幕第二页的「黑胶唱片机」装饰。
+//   用户原话: 「现在主屏幕第二页那个装饰唱片机怎么出问题了？」
+//   根因: beccf73 (2026-11-30「云中漫步上线 + 黑市整块下线」) 重写 css/features-2.css 时
+//     把「透明黑胶唱片机」那一整段样式删了 —— 现在 .vinyl-transparent-widget / .vinyl-disc-bg /
+//     .vinyl-cover / .vinyl-arm-wrapper 和它所在的 .right-column-stack 都没样式了,
+//     表现成: 唱片塌成 0 高 + 封面 display:none + 唱臂变成普通方块, 只剩一根白杆悬在玻璃框里。
+//   改法: css/features-2.css 末尾原样找回那几段规则 (原文件里是顶层作用域)。
+//   ⚠️ CACHE_VERSION 必须 bump; ?v= bump: features-2.css 0.0.37→0.0.38。
+const CACHE_VERSION = 'v0.2.204.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -2525,3 +2525,83 @@
 #phone-screen.dark-mode .gr-comments-popup-list::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.3);
 }
+
+/* ============================================================
+   🛠️ 主屏幕第二页 · 右侧列 + 黑胶唱片机装饰
+   ⚠️ 2026-12-10 修复: 这段样式在 beccf73 (2026-11-30「云中漫步上线 + 黑市整块下线」)
+      那笔重写 features-2.css 时被整段删掉了 —— 只剩 extra.css 里那条「第二三页卡片半透化」
+      的玻璃底规则, 唱片机本体和它所在的列容器都没了样式, 结果唱片塌成 0 高、
+      封面 display:none、唱臂变成普通方块。
+      原文件 (beccf73^:css/features-2.css) 里这些规则是顶层作用域, 这里原样找回。
+   ============================================================ */
+
+/* 右侧列容器 (上面那组 App 图标 + 下面的黑胶唱片机) */
+.right-column-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    min-width: 0;
+    /* 内部元素靠右对齐 (贴近屏幕右侧) */
+    align-items: flex-end;
+}
+
+/* --- 透明黑胶唱片机 --- */
+.vinyl-transparent-widget {
+    width: 155px !important;
+    height: 155px !important;
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    flex-shrink: 0;
+}
+
+/* 黑胶唱片纹理 */
+.vinyl-disc-bg {
+    width: 135px;
+    height: 135px;
+    border-radius: 50%;
+    background: repeating-radial-gradient(#111 0, #111 2px, #222 3px, #222 4px);
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.5);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    z-index: 1;
+    border: 3px solid #f5f5f5;
+}
+
+/* 中间可换图片 (圆形封面, 点一下能换) */
+.vinyl-cover {
+    width: 75px;
+    height: 75px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid #111;
+    cursor: pointer;
+    transition: opacity 0.2s;
+}
+
+.vinyl-cover:active {
+    opacity: 0.7;
+}
+
+/* 唱针装饰 */
+.vinyl-arm-wrapper {
+    position: absolute;
+    right: 0px;
+    top: 0px;
+    width: 50px;
+    height: 120px;
+    z-index: 2;
+    pointer-events: none;
+    filter: drop-shadow(3px 6px 8px rgba(0, 0, 0, 0.3));
+}
+
+/* 暗黑模式只调唱片外圈颜色 */
+#phone-screen.dark-mode .vinyl-disc-bg {
+    border-color: #3a3a3c;
+}
