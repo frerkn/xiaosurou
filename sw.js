@@ -3159,7 +3159,35 @@
 //   ?v= bump: room.css pose9→pose10 (room-sandbox/index.html)。
 //   验: _reports/probe_room_input_zoom.mjs 12 项 —— 改前红 4 项 (字号 13px / 两个 viewport
 //     都没有 maximum-scale / 字体膨胀没关), 改后 12 项全绿。
-const CACHE_VERSION = 'v0.2.193.0';
+// v0.2.194.0 (2026-12-10): 小屋改成【按屏幕真实像素渲染】—— 治「娃头上气泡字体很模糊」。
+//   用户原话: 「娃头上气泡字体很模糊, 整个这个小屋还有像素化效果吗」
+//     → 后续又补: 「不行, 第二张也看不清, 怎么办」。
+//   先分清两件事:
+//     · 像素化 —— 早就没了。2026-10-12 就把 pixelArt/antialias/roundPixels 全关了,
+//       画面是平滑放大, 不是马赛克。
+//     · 模糊 —— 真凶是【画布没按屏幕像素渲染】。
+//   Phaser 4 的 ScaleManager 在 RESIZE 模式下: canvas.width = 父容器【CSS 宽度】,
+//     一个 DPR 都不乘 → 手机 (DPR=3) 上浏览器把 398×630 的画布拉伸成 1194×1890 → 整屏都软。
+//     气泡文字最惨: 26px 的文字纹理被相机缩到 14.7 个画布像素, 笔画细节当场被抹掉;
+//     贴图源分辨率高所以不糊 —— 跟用户观察到「只有字糊」完全对上。
+//   改法:
+//     ① room-sandbox/room/main.js —— scale mode RESIZE → EXPAND, 且 config 尺寸 =
+//        父容器 CSS × dpr (上限 3)。EXPAND 给的正好是 backing = CSS×dpr 而
+//        canvas.style 仍是 CSS 尺寸 → 布局一点不动。
+//        取景规则 cameraBaseZoomFor = 画布宽 ÷ 864 → 画布 ×dpr → zoom 自动 ×dpr
+//        → 看到的世界范围不变 → 构图一点不动。
+//        外加 ResizeObserver: 父容器尺寸变了就把 config 尺寸同步成新的 CSS × dpr。
+//     ② room-sandbox/room/scenes/RoomScene.js —— 给 HTML 用的尺寸 (家具操作面板
+//        anchor / 视口宽高) 全部 ÷ dpr, 否则面板会飞到屏幕外面。
+//     ③ room-sandbox/room/main.js —— room:ready / room:camera 里的视口尺寸 ÷ dpr。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js' 都在预缓存清单里。
+//   ?v= bump: room-sandbox/index.html 里 main.js pose50→pose51;
+//     room/main.js 里 RoomScene.js pose57→pose58。
+//   验: _reports/probe_room_hidpi.mjs 10 项 —— 改前红 3 项 (backing 只有 1x /
+//     canvas.style 没设 / 像素比没记全局), 改后 10 项全绿。
+//     另外 9 个原有探针 164 项全过。
+const CACHE_VERSION = 'v0.2.194.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

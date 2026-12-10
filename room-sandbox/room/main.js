@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose57";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose58";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store1";
 
 const Phaser = globalThis.Phaser;
@@ -174,7 +174,10 @@ function showReady(detail) {
   loading?.classList.add("is-ready");
   status?.classList.add("is-ready");
   engineSummary = `Phaser 4.2.1 · ${detail.renderer}`;
-  roomViewportSize = { width: detail.width, height: detail.height };
+  // ⚠️ detail.width/height 是 Phaser 的【画布像素】—— 高 DPI 模式下 = CSS 尺寸 × dpr,
+  // 而下面那些 HTML 按钮 (家具操作面板 / 退出键) 是按 CSS 像素摆的 → 这里换算回 CSS 尺寸。
+  const pr = globalThis.ROOM_PIXEL_RATIO || 1;
+  roomViewportSize = { width: detail.width / pr, height: detail.height / pr };
   renderCharacterStatus();
 }
 
@@ -278,9 +281,12 @@ window.addEventListener("room:notice", (event) => {
 });
 window.addEventListener("room:camera", (event) => {
   if (event.detail.viewportWidth && event.detail.viewportHeight) {
+    // ⚠️ 高 DPI: viewportWidth/Height 是【画布像素】(= CSS 尺寸 × dpr),
+    // 而这个值是拿去摆 HTML 按钮的 (CSS 像素) → 要换算回去。
+    const pr = globalThis.ROOM_PIXEL_RATIO || 1;
     roomViewportSize = {
-      width: event.detail.viewportWidth,
-      height: event.detail.viewportHeight,
+      width: event.detail.viewportWidth / pr,
+      height: event.detail.viewportHeight / pr,
     };
   }
   if (cameraSlider && document.activeElement !== cameraSlider) {
@@ -471,11 +477,43 @@ async function startRoom() {
       console.warn('[room-char] 套用用户人物素材失败, 这次用内置的', error);
     }
   }
-  new Phaser.Game({
+  // ─────────────────────────────────────────────────────────────
+  // 2026-12-10: 按【屏幕真实像素】渲染 (高 DPI) —— 别退回 RESIZE 模式。
+  //
+  //   症状 (用户原话): 「娃头上气泡字体很模糊, 整个这个小屋还有像素化效果吗」
+  //
+  //   先分清两件事:
+  //     · 像素化 —— 早就没了。2026-10-12 就把 pixelArt/antialias/roundPixels 全关了。
+  //     · 模糊 —— 这是另一回事, 真凶是【画布没按屏幕像素渲染】。
+  //
+  //   Phaser 4 的 ScaleManager 在 RESIZE 模式下是这么写的:
+  //       canvas.width  = 父容器的【CSS 宽度】;      // 一个 DPR 都不乘
+  //       canvas.height = 父容器的【CSS 高度】;
+  //   所以手机 (DPR=3) 上, 浏览器是把 398×630 的画布拉伸成 1194×1890 显示的 → 整屏都软。
+  //   气泡文字最惨: 它是 Phaser 现场栅格化的 26px 纹理, 被相机缩到 14.7 个画布像素,
+  //   笔画细节当场被抹掉 —— 贴图源分辨率高所以看着不糊, 只有字糊 (跟用户观察到的一致)。
+  //   ⚠️ 只给文字加 setResolution 治不了根 (实测): 画布上那 14.7 个像素能承载的信息就那么多,
+  //      再高的纹理分辨率也换不回信息量。
+  //
+  //   改法: 换 EXPAND 模式, 它的 config 尺寸按 dpr 放大后正好给出:
+  //       canvas.width  = config.width  (父容器 CSS × dpr)  → backing 是物理像素
+  //       canvas.style  = displaySize   (父容器 CSS)         → 布局一点不动
+  //   而且 RoomScene 的取景规则是 cameraBaseZoomFor = 画布宽 ÷ 864,
+  //   画布宽 ×dpr → zoom 自动 ×dpr → 看到的世界范围不变 → 【构图一点不动】。
+  //
+  //   ⚠️ dpr 上限取 3 —— 4x 屏的 backing 会到 16 倍像素量, 手机扛不住。
+  const gameParent = document.getElementById("room-game");
+  const pixelRatio = Math.min(Math.max(Number(window.devicePixelRatio) || 1, 1), 3);
+  globalThis.ROOM_PIXEL_RATIO = pixelRatio;
+  const parentRect = gameParent ? gameParent.getBoundingClientRect() : null;
+  const renderWidth = Math.max(1, Math.round((parentRect?.width || 398) * pixelRatio));
+  const renderHeight = Math.max(1, Math.round((parentRect?.height || 630) * pixelRatio));
+
+  const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: "room-game",
-    width: 1280,
-    height: 720,
+    width: renderWidth,
+    height: renderHeight,
     backgroundColor: "#edc59f",
     // 2026-10-12: 像素风全关。原来 pixelArt/antialias:false/roundPixels:true
     // 把全局默认贴图过滤设成最近邻并强制整数像素, 手绘的家具图缩放时细节被大量丢弃。
@@ -489,7 +527,9 @@ async function startRoom() {
       roundPixels: false,
     },
     scale: {
-      mode: Phaser.Scale.RESIZE,
+      // 🔴 2026-12-10: RESIZE → EXPAND。RESIZE 下 canvas.width 恒等于父容器 CSS 宽度,
+      //    一个 DPR 都不乘 → 高分屏上整屏被拉伸变软。EXPAND 才是高 DPI 该用的模式。
+      mode: Phaser.Scale.EXPAND,
     },
     input: {
       activePointers: 3,
@@ -503,6 +543,23 @@ async function startRoom() {
     },
     scene: [RoomScene],
   });
+
+  // 父容器尺寸变了 (旋转 / 窗口缩放 / 键盘弹出) → EXPAND 的基准尺寸要跟着更新成
+  // 新的 CSS 尺寸 × dpr, 否则 backing 和 CSS 的比例对不上, 画面会被拉变形。
+  if (gameParent && typeof ResizeObserver === "function") {
+    const syncRenderSize = () => {
+      const rect = gameParent.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const w = Math.round(rect.width * pixelRatio);
+      const h = Math.round(rect.height * pixelRatio);
+      if (game.config.width === w && game.config.height === h) return;
+      game.config.width = w;
+      game.config.height = h;
+      game.scale.refresh();
+    };
+    const observer = new ResizeObserver(syncRenderSize);
+    observer.observe(gameParent);
+  }
 }
 
 startRoom().catch((error) => {

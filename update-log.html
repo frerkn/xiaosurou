@@ -166,11 +166,37 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.85 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.85</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">小屋按屏幕真实像素重画一遍 —— 气泡的字终于不糊了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>娃头上气泡字体很模糊，整个这个小屋还有像素化效果吗</strong>」，后来又补一句「<strong>不行，第二张也看不清，怎么办</strong>」。</li>
+          <li><strong>先分清两件事</strong> —— <strong>像素化早就没了</strong>：2026-10-12 就把 pixelArt / antialias / roundPixels 全关了，你现在看到的是平滑放大，不是马赛克。<strong>模糊是另一回事</strong>，真凶在下面。</li>
+          <li><strong>真凶：画布没按屏幕像素渲染</strong> —— Phaser 在「跟随容器大小」模式下，画布的像素尺寸 = 容器的<strong>CSS 宽度</strong>，<strong>一个屏幕像素比都没乘</strong>。所以你手机上（DPR=3）是把这块 398×630 的画布<strong>硬拉成 1194×1890</strong> 显示的，整屏都是软的。</li>
+          <li><strong>为什么只有字糊、贴图不糊</strong> —— 气泡的字是 Phaser <strong>现场画出来的 26px 小图</strong>，被相机一缩只剩 <strong>14.7 个画布像素</strong>，笔画当场被抹掉；你画的家具贴图源分辨率高，缩完还有余量，所以看着没事 —— 跟你看到的一模一样。</li>
+          <li><strong>怎么改的</strong> —— 换用 Phaser 的高 DPI 模式：<strong>画布按屏幕真实像素出图，网页上的尺寸一点不变</strong>。文字在画布上从 14.7 个像素变成 <strong>44.2 个</strong>（整整 3 倍），笔画就回来了。</li>
+          <li><strong>你的画面一点没动</strong> —— 取景规则（一片视口 = 864 世界单位）算出来的相机缩放<strong>跟着画布自动放大</strong>，所以看到的房间范围、人物大小、家具位置<strong>完全照旧</strong>。我专门写了断言卡这个：改完之后世界可视宽还是 <strong>864</strong>，一个数没变。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新增 <strong>10 项</strong>检查：确认画布真的按 3 倍像素出图、网页尺寸没变、相机缩放跟着放大、<strong>世界可视宽仍是 864</strong>、家具操作面板的位置换算没漏。改之前跑同一套检查是<strong>红 3 项</strong>（画布只有 1 倍像素 / 画布的网页尺寸没设 / 像素比没记进全局），改完 <strong>10 项全绿</strong>。另外 9 个原有探针合计 <strong>164 项</strong>、加上 Service Worker 那 8 项，也全过。</li>
+          <li><strong>没做的</strong> —— 你的贴图、房间数据、家具摆位、取景规则（864 那个常量）<strong>一个字没改</strong>；桌面上（DPR=1）实测跟以前一模一样。</li>
+          <li><strong>我验不了的</strong> —— 画布按 3 倍出图 = 像素量变成 <strong>9 倍</strong>，<strong>手机上跑不跑得动、掉不掉帧</strong>，我电脑上测不出来。<strong>你在真机上进小屋看一眼顺不顺</strong>；要是卡，我再调（比如只按 2 倍出图，或者限个上限）。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.84 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.84</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-10</span>
       </div>
       <div class="section">
         <div class="section-title new">小屋里打字时屏幕突然变大、发送按钮点不到 —— 修好了</div>

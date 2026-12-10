@@ -2247,10 +2247,14 @@ export class RoomScene extends Phaser.Scene {
       x: entry.state.position.x,
       y: Math.max(24, topWorld - (floorLevelFurniture ? 44 : 12)),
     };
-    const viewport = { width: this.scale.width, height: this.scale.height };
+    // ⚠️ 2026-12-10 高 DPI: 现在 scale.width/height 和 camera.zoom 都是【画布像素】口径
+    //    (画布 backing = CSS 尺寸 × dpr), 而这个 anchor 是用来摆 HTML 按钮的 (CSS 像素)
+    //    → 全部除以像素比, 否则家具操作面板会飞到屏幕外面去。
+    const pixelRatio = globalThis.ROOM_PIXEL_RATIO || 1;
+    const viewport = { width: this.scale.width / pixelRatio, height: this.scale.height / pixelRatio };
     const screenAnchor = {
-      x: (anchorWorld.x - camera.worldView.x) * camera.zoom,
-      y: (anchorWorld.y - camera.worldView.y) * camera.zoom,
+      x: (anchorWorld.x - camera.worldView.x) * camera.zoom / pixelRatio,
+      y: (anchorWorld.y - camera.worldView.y) * camera.zoom / pixelRatio,
     };
     window.dispatchEvent(new CustomEvent("room:interaction", {
       detail: {
