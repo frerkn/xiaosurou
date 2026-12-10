@@ -51,6 +51,8 @@
   let lastActionAt = 0;
   /** 启动后延迟跑一次的定时器 (PWA 激活即跑一次) */
   let activationTimer = null;
+  /** 停聊补跑的一次性定时器 (最后一条真实对话 + chatPauseMin 到点就跑) */
+  let chatResumeTimer = null;
   /** 上一轮巡视实际用的 API (给日志看) */
   let lastApiInfo = null;
 
@@ -239,19 +241,64 @@
    * @param {object} config getConfig() 的结果
    * @returns {boolean} true = 正在聊, 这一轮别巡视
    */
+  /** 最后一条【真实对话】消息的时间戳 (播报 system 不算); 没有就返回 0。 */
+  function lastRealMessageAt(chat) {
+    if (!chat) return 0;
+    const role = chat.lastMessageRole || '';
+    if (role !== 'user' && role !== 'assistant') return 0;
+    const ts = Number(chat.lastMessageTimestamp || 0);
+    return ts > 0 ? ts : 0;
+  }
+
   function isMainChatBusy(chat, config) {
     // ① AI 正在回话
     if (window.isGenerating || window.inFlight || window.streaming || window.generating) return true;
-    if (!chat) return false;
     // ② 最后一条真实对话消息
-    const role = chat.lastMessageRole || '';
-    if (role !== 'user' && role !== 'assistant') return false;
-    const ts = Number(chat.lastMessageTimestamp || 0);
+    const ts = lastRealMessageAt(chat);
     if (!ts) return false;
     const pauseMin = (config && typeof config.chatPauseMin === 'number')
       ? config.chatPauseMin : DEFAULT_CHAT_PAUSE_MIN;
     const min = (Date.now() - ts) / 60000;
     return min < pauseMin;
+  }
+
+  function clearChatResume() {
+    if (chatResumeTimer) {
+      clearTimeout(chatResumeTimer);
+      chatResumeTimer = null;
+    }
+  }
+
+  /**
+   * 停聊补跑: 算准「最后一条真实对话 + chatPauseMin」那一刻, 单独定一个一次性定时器。
+   *
+   * 【用户 2026-12-10】「后续最好做到最后一条消息之后5分钟就跑，PWA活着的时间真不长」
+   *   以前只有 5 分钟的 setInterval 敲钟时才查门禁 —— 停聊之后实际要等 5~10 分钟,
+   *   PWA 可能中途就被系统杀了。现在被门禁拦下时就把这一轮排到准点。
+   *
+   * ⚠️ 定时器到点时照常走 runTick() 的全套检查 (门禁 / 小屋就绪 / 夜里睡着) ——
+   *    用户要是又聊上了, 到点那次照样会被拦下来并重新排。
+   */
+  function scheduleChatResume(chat, config) {
+    clearChatResume();
+    const pauseMin = (config && typeof config.chatPauseMin === 'number')
+      ? config.chatPauseMin : DEFAULT_CHAT_PAUSE_MIN;
+    const ts = lastRealMessageAt(chat);
+    let delayMs;
+    if (ts) {
+      // +0.5 秒, 免得正好踩在边界上又被判成「还在聊」
+      delayMs = (ts + pauseMin * 60000) - Date.now() + 500;
+      if (delayMs < 1000) delayMs = 1000;
+    } else {
+      // AI 正在生成中, 还没有「最后一条消息」→ 20 秒后再看一眼
+      delayMs = 20000;
+    }
+    chatResumeTimer = setTimeout(() => {
+      chatResumeTimer = null;
+      Promise.resolve(runTick())
+        .catch(e => console.warn('[花园小屋] 停聊补跑失败:', (e && e.message) || e));
+    }, delayMs);
+    console.log(`[花园小屋] 已排停聊补跑: ${Math.round(delayMs / 1000)} 秒后 (停聊满 ${pauseMin} 分钟就跑)`);
   }
 
   // ---------------------------------------------------------------- 解析
@@ -868,10 +915,15 @@ ${(p && p.houseMapText) || ''}
       //   【用户 2026-12-10】「主聊天在聊的时候停止巡视」「停止聊天五分钟就巡视」
       //   → 人跟 AI 聊得正热闹的时候, 别在背后自己活动 (割裂感)。
       //   → 聊完停够 chatPauseMin 分钟 (默认 5) 才恢复。
-      if (isMainChatBusy(chat, config)) {
+      // 【用户 2026-12-10 追加】「PWA打开首跑不要受聊天限制，打开必须跑一次」
+      //   → force (激活首跑 / 手动触发) 无视门禁: 打开 App 就一定跑一次。
+      if (!options.force && isMainChatBusy(chat, config)) {
         console.log('[花园小屋] 主聊天在聊, 这一轮不巡视 (停聊 ' + config.chatPauseMin + ' 分钟后再巡)');
+        scheduleChatResume(chat, config);
         return null;
       }
+      // 真的开始跑了 → 之前排的停聊补跑作废 (免得跑完又补一次)
+      clearChatResume();
 
       // 小屋现状: 它在哪间房 / 在干什么 + 全屋清单 (给 AI 挑房间用)
       const state = await fetchRoomState();
@@ -961,8 +1013,8 @@ ${(p && p.houseMapText) || ''}
     // PWA 激活 → 立刻跑一次
     //   【用户 2026-12-10】「像宠物一样, PWA首次激活的时候跑一次」
     //   写法照宠物屋 modules/pet-nest.js:4897-4903 (startPatrol 之后延迟 2.5 秒 speakOnWake)。
-    //   force=true = 跳过「距上次行动至少 N 分钟」;
-    //   但【主聊天在聊】那个门照样拦得住 (人刚开 App 就在聊, 就别插播报了)。
+    //   force=true = 跳过「距上次行动至少 N 分钟」, 也【跳过聊天门禁】——
+    //   【用户 2026-12-10】「PWA打开首跑不要受聊天限制，打开必须跑一次」。
     if (activationTimer) clearTimeout(activationTimer);
     activationTimer = setTimeout(() => {
       activationTimer = null;
@@ -976,6 +1028,7 @@ ${(p && p.houseMapText) || ''}
       clearInterval(intervalId);
       intervalId = null;
     }
+    clearChatResume();
     console.log('[花园小屋] 自主生活停止');
   }
 

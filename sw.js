@@ -3251,7 +3251,21 @@
 //       (App 启动时如果是关的, room-proactive.js 压根没起定时器)。
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 和 ./modules/room-character-ui.js 都在预缓存清单里。
 //   ?v= bump: room-character-ui.js 0.2.0→0.2.1。
-const CACHE_VERSION = 'v0.2.200.0';
+// v0.2.201.0 (2026-12-10): 巡视时机 + 状态卡刷新。
+//   用户原话: 「PWA打开首跑不要受聊天限制，打开必须跑一次，这个更新状态，
+//     后续最好做到最后一条消息之后5分钟就跑，PWA活着的时间真不长」
+//   改法:
+//     · modules/room-proactive.js ——
+//         ① force (激活首跑 / 手动触发) 现在【跳过聊天门禁】: 打开 App 一定跑一次;
+//         ② 被门禁拦下时排一个一次性定时器 (scheduleChatResume),
+//            算准「最后一条真实对话 + 5 分钟」那一刻就跑 —— 不用再等 5 分钟 setInterval 敲钟;
+//         ③ stop() 顺手清掉补跑定时器。
+//     · room-sandbox/room/main.js —— 底部状态卡改成【每次 room:state 都重画】
+//       (以前是 `if (!latestAuthorityState)`, 权威快照启动就有 → 条件永远为假 → 卡片不刷新);
+//       实时状态里没有的角色退回权威快照那份。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html / ./modules/room-proactive.js / 沙盒都在预缓存清单里。
+//   ?v= bump: room-proactive.js 0.2.1→0.2.2、room-sandbox/room/main.js pose63→pose64。
+const CACHE_VERSION = 'v0.2.201.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -148,9 +148,13 @@ function localActivity(character) {
 function renderCharacterCards(characters) {
   if (!characterCards) return;
   const byId = new Map((characters || []).map((character) => [character.id, character]));
+  const authorityById = new Map(
+    ((latestAuthorityState && latestAuthorityState.characters) || []).map((character) => [character.id, character])
+  );
   for (const characterId of ["owner", "companion"]) {
     const card = characterCards.querySelector(`[data-character-card="${characterId}"]`);
-    const character = byId.get(characterId);
+    // 实时状态里没有这个角色 (它在别的房间) → 退回权威快照那份, 别让卡片空着
+    const character = byId.get(characterId) || authorityById.get(characterId);
     if (!card || !character) continue;
     // 名字的优先级: 实时身份 > 快照里的名字 > 角色包种子名。
     // ⚠️ 实时身份必须排第一: 权威快照是启动时拍的, 里面装的是种子名 ("Companion")。
@@ -229,7 +233,13 @@ window.addEventListener("room:state", (event) => {
   latestCharacters = event.detail.characters;
   clearTimeout(noticeTimer);
   renderCharacterStatus();
-  if (!latestAuthorityState) renderCharacterCards(latestCharacters);
+  // 【用户 2026-12-10】「这个更新状态」—— 卡片要跟着动作刷新。
+  //   以前这里是 `if (!latestAuthorityState) renderCharacterCards(...)`:
+  //   权威快照在小屋启动时就有了 → 这个条件永远为假 → 卡片只在启动时画一次,
+  //   之后上床 / 坐下 / 换房都不刷新。
+  //   实时状态 (RoomScene.publishState → actor.state) 字段跟快照一样;
+  //   名字那栏 renderCharacterCards 里本来就是「实时身份优先」, 所以直接照实时状态重画。
+  renderCharacterCards(latestCharacters);
 });
 window.addEventListener("room:authority-state", (event) => {
   latestAuthorityState = event.detail;
