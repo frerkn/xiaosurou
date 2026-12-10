@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose58";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose62";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store1";
 
 const Phaser = globalThis.Phaser;
@@ -43,7 +43,8 @@ const RUNTIME_CONFIG_URLS = {
   // 时只 bump 这个号就够了, 不必再靠 Ctrl+Shift+R —— 否则改完看着"没反应"很难查。
   // 2026-10-13: 站姿/走路体型 ×0.85 (owner 360x570→306x485, companion 351x555→298x472) → v=pose17
   // 2026-10-27: 走路帧裁到每方向 3 帧 (两角色共 24 张), pack 里不再有 12 帧 → v=pose29
-  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose30",
+  // 2026-12-10: 新增「泡澡」动作 (bathe, 走 free 原图尺寸通道); owner=女娃 / companion=男娃 两张贴图 → v=pose32
+  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose32",
   // 2026-10-13: 沙发双人图 transform.y。⚠️ 方向坑: position.y + transform.y, 负数=往上飞。
   // -35 → -40 → -50 → -110 全是越改越高(错), 现在 -20。往下要往 0 / 正数走。
   // 2026-10-15: 双人睡觉图 scale 1 -> 1.15, transform.y 16 -> 71 (下移 55)。-> v=pose27
@@ -87,6 +88,7 @@ const INTERACTION_LABELS = {
   work: "工作",
   read: "看书",
   toggle_tv: "开关电视",
+  bathe: "泡澡",
 };
 window.addEventListener("pointerdown", (pointerEvent) => {
   const actionButton = pointerEvent.target instanceof Element
@@ -96,7 +98,7 @@ window.addEventListener("pointerdown", (pointerEvent) => {
 
   pointerEvent.preventDefault();
   pointerEvent.stopImmediatePropagation();
-  const { furnitureId, interaction } = actionButton.dataset;
+  const { furnitureId, interaction, actorId } = actionButton.dataset;
   if (!furnitureId || !interaction) return;
 
   //
@@ -108,14 +110,14 @@ window.addEventListener("pointerdown", (pointerEvent) => {
   actions.replaceChildren();
 
   if (roomService.connected) {
-    roomService.useFurniture(furnitureId, interaction).catch((error) => {
+    roomService.useFurniture(furnitureId, interaction, actorId || "owner").catch((error) => {
       window.dispatchEvent(new CustomEvent("room:notice", {
         detail: { message: error.message || "家具暂时不能使用" },
       }));
     });
   } else {
     window.dispatchEvent(new CustomEvent("room:interact", {
-      detail: { furnitureId, interaction, actorId: "owner" },
+      detail: { furnitureId, interaction, actorId: actorId || "owner" },
     }));
   }
 }, { capture: true });
@@ -314,6 +316,15 @@ window.addEventListener("room:interaction", (event) => {
     button.className = "room-action-button";
     button.dataset.furnitureId = furniture.id;
     button.dataset.interaction = interaction;
+    // 🔴 2026-12-10: 这个动作【由谁演】—— 按钮是【用户】点的, 所以优先派给
+    //   用户自己的角色 (owner = 糖糖 = 女娃)。
+    //   踩过的坑: 第一版写成「取槽位里的第一个角色」, 而浴缸槽位配的是 companion
+    //   → 用户点一下泡澡, 把 AI 沈清越指挥进了浴缸 (用户原话: 「怎么我也能指挥男娃了」)。
+    //   现在: 槽位允许 owner 就派 owner; 只有明确不收 owner 时才退回槽位里的第一个角色。
+    //   AI 那条路 (RoomServiceClient 的 companion 控制层) 仍然可以让男娃自己泡澡。
+    const slots = furniture.interactionSlots?.[interaction] ?? [];
+    const allowed = slots[0]?.actorIds ?? [];
+    button.dataset.actorId = allowed.includes("owner") ? "owner" : (allowed[0] ?? "owner");
     button.textContent = interaction === "toggle_tv"
       ? (furniture.textureState === "on" ? "关电视" : "开电视")
       : (INTERACTION_LABELS[interaction] ?? interaction);

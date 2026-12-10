@@ -166,11 +166,38 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.86 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.86</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">浴室的浴缸能泡澡了 —— 你点一下，自己就进缸</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>然后咱们来做浴室里浴缸的交互，点击浴缸出现泡澡</strong>」「<strong>你先做男娃的，贴上去右边浏览器起个页面给我看看</strong>」，后来又补了一句「<strong>我点泡澡不应该是女娃去吗</strong>」。</li>
+          <li><strong>怎么用</strong> —— 在浴室点一下浴缸，缸上会冒出「<strong>泡澡</strong>」按钮；按下去，<strong>糖糖（你自己）会走到浴缸里泡起来</strong>。沈清越站在旁边看。</li>
+          <li><strong>贴图用的你给的原图</strong> —— 女娃用 <code>女娃泡澡.png</code>（tangtang），男娃用 <code>男娃泡澡.png</code>（沈清越），都是<strong>原图直接进仓</strong>，没有重新抠图也没有重新缩放，缩放靠房间里的参数控制。</li>
+          <li><strong>尺寸和位置是按浴缸量出来的，不是目测</strong> —— 浴缸的世界范围是 x579..1263、y301..700，<strong>缸里的水面在世界 y473..540</strong>。贴图里那条<strong>水面线</strong>现在正好落在 <strong>470</strong>（误差 0）—— 所以泡沫泡在水里，<strong>不会再糊到墙上</strong>。尺寸也从 0.5 降到 <strong>0.32</strong>（你说「有点大了」）。</li>
+          <li><strong>糖糖的位置按你的话又调了一遍</strong> —— 你原话「<strong>女娃的泡沫也有点悬空，把她往下挪一点，然后往左挪，让她的手去靠浴缸左侧的缸壁</strong>」。所以糖糖的贴图<strong>往下挪了 49px、往左挪了 60px</strong>（锚点 x-60→<strong>-120</strong>、y-99→<strong>-50</strong>）。调完<strong>泡沫带正好卡在缸里的水面上</strong>（不再悬空），<strong>手指左边正好搭上缸内左壁</strong>。</li>
+          <li><strong>相机自己会让路</strong> —— 浴缸在浴室最右边，默认视角只看得到它一半。之前人虽然进了缸，屏幕上只剩半个人。现在<strong>动作一开始，如果这件家具没被看全，相机就横向挪过去</strong>；家具本来就在画面里的老交互（坐沙发、开关电视……）相机<strong>纹丝不动</strong>。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新增 <strong>14 项</strong>检查：点浴缸出按钮、按钮派给<strong>糖糖而不是沈清越</strong>、点了确实换成泡澡贴图、人落在浴缸范围内、人物高度占浴缸 25%~70%、<strong>水面线误差 ≤ 12</strong>、相机挪动、人完整在画面里、控制台 0 异常。另加 11 个原有探针合计 <strong>174 项</strong>、加上 Service Worker 那 8 项，也全过（12 个探针合计 <strong>196 项</strong>）。</li>
+          <li><strong>顺手修的两个坑</strong> —— ① 预载姿势时<strong>这个角色没配就跳过</strong>（原来直接抛异常，整间房起不来，白屏）；② 家具操作按钮<strong>优先派给自己的角色</strong>（上一版是「取槽位里的第一个角色」，结果你一点泡澡就把 AI 男娃指挥进了浴缸 —— 你原话「怎么我也能指挥男娃了」）。</li>
+          <li><strong>没做的</strong> —— 你的<strong>浴室布局一个坐标没动</strong>（浴缸还在房间最右边，右半截其实超出房间墙 63px，那是原来就有的）；女娃泡完之后<strong>怎么出来</strong>也还没做；AI 让男娃自己泡澡那条路做通了，但<strong>没接到 330 的 AI 指令上</strong>。</li>
+          <li><strong>我验不了的</strong> —— <strong>贴图的最终尺寸和左右位置得你 eyes 看</strong>：我没有标准，就按「水面线对齐 + 人物占缸高一半」定的。你要是觉得人偏左/偏右、或者还是大/还是小，告诉我，我按具体数值调（比例和偏移都能给几个具体值让你挑）。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.85 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.85</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-10</span>
       </div>
       <div class="section">
         <div class="section-title new">小屋按屏幕真实像素重画一遍 —— 气泡的字终于不糊了</div>

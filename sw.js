@@ -3187,7 +3187,44 @@
 //   验: _reports/probe_room_hidpi.mjs 10 项 —— 改前红 3 项 (backing 只有 1x /
 //     canvas.style 没设 / 像素比没记全局), 改后 10 项全绿。
 //     另外 9 个原有探针 164 项全过。
-const CACHE_VERSION = 'v0.2.194.0';
+// v0.2.195.0 (2026-12-10): 浴室浴缸加【泡澡】交互 —— 点浴缸出「泡澡」按钮, 男娃换泡澡姿势。
+//   用户原话: 「然后咱们来做浴室里浴缸的交互, 点击浴缸出现泡澡,
+//     然后男娃女娃的泡澡素材如前, 你先做男娃的, 贴上去右边浏览器起个页面给我看看」
+//   改法:
+//     ① room-sandbox/room/assets/room-v2/config/character-pack.json ——
+//        actionCanvases.bathe = 'free' (走【原图尺寸】通道, 不套统一画布约定);
+//        companion 的 actions.bathe = 'room/assets/companion/poses/bathe.png'。
+//     ② room-sandbox/room/scenes/RoomScene.js —— INTERACTION_ACTIONS.bathe = 'bathing';
+//        ACTION_BADGES.bathing = '泡澡'; ACTION_POSES.bathe = { pose:'bathe', free:true };
+//        预载姿势列表加 'bathe'; initial-state.json?v=10 → v=11 (破缓存)。
+//     ③ room-sandbox/room/main.js —— INTERACTION_LABELS.bathee = '泡澡';
+//        按钮 dataset.actorId 改从家具 interactionSlots[].actorIds[0] 读
+//        (原来写死 owner —— 这才是「谁来演这个动作」);
+//        characterPack?v=pose30→pose31; RoomScene.js?v=pose58→pose59。
+//     ④ room-sandbox/room/data/rooms/bathroom/initial-state.json ——
+//        浴缸加 interactions:['bathe'] / actionScale:0.5 / actionAnchors.bathe /
+//        interactionSlots.bathe (actorIds:['companion']) —— 只接男娃, 女娃这轮不做。
+//     ⑤ room-sandbox/index.html —— room/main.js?v=pose51 → pose52。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js' / './room-sandbox/room/assets/room-v2/config/character-pack.json'
+//     / './room-sandbox/room/data/rooms/bathroom/initial-state.json' 都在预缓存清单里。
+//   新素材 room/assets/companion/poses/bathe.png (467KB) 不进预缓存清单 ——
+//     大 PNG 靠下面 fetch 拦截里的 '/room-sandbox/' 走 cache-first。
+//   验: _reports/probe_room_bathe.mjs。
+// v0.2.196.0 (2026-12-10): 女娃(糖糖)泡澡贴图重新定位 —— 往下挪 + 往左挪。
+//   用户原话: 「女娃的泡沫也有点悬空, 把她往下挪一点, 然后往左挪, 让她的手去靠浴缸左侧的缸壁」
+//   改法: room-sandbox/room/data/rooms/bathroom/initial-state.json 里
+//     浴缸 actionAnchors.bathe 与 interactionSlots.bathe[bath-owner].anchor
+//     由 {x:-60, y:-99} 改成 {x:-120, y:-50};
+//     RoomScene.js 里 initial-state.json?v=11 → v=12 (破缓存)。
+//   依据 (像素级量出来的, 不是目测):
+//     浴缸贴图 1350×788, scale 0.5067 → 世界 x579..1263 / y301..700;
+//     缸内蓝色水面区 = 源图 y337..472 → 世界 y473..540; 缸内左壁 = 世界 x671..741。
+//     女娃图 1536×1024, scale 0.32: 泡沫主团 = 源图 y463..669, 手指最左 = 源图 x370。
+//     规则: 泡沫带【顶】对齐缸内水面后沿 (世界 470) —— 和男娃同一套;
+//           手指左缘落到缸内左壁 (世界 ~673)。
+//   ⚠️ CACHE_VERSION 必须 bump: bathroom/initial-state.json 在预缓存清单里。
+const CACHE_VERSION = 'v0.2.196.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

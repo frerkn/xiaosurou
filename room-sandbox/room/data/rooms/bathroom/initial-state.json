@@ -62,8 +62,44 @@
         }
       ],
       "interactiveLayer": "back",
-      "interactions": [],
-      "actionScale": 1.0,
+      "interactions": [
+        "bathe"
+      ],
+      "actionScale": 0.32,
+      "actionAnchors": {
+        "bathe": {
+          "x": -120,
+          "y": -50
+        }
+      },
+      "interactionSlots": {
+        "bathe": [
+          {
+            "id": "bath-owner",
+            "anchor": {
+              "x": -120,
+              "y": -50
+            },
+            "facing": "down",
+            "actorIds": [
+              "owner"
+            ],
+            "scale": 0.32
+          },
+          {
+            "id": "bath-companion",
+            "anchor": {
+              "x": -100,
+              "y": -177
+            },
+            "facing": "down",
+            "actorIds": [
+              "companion"
+            ],
+            "scale": 0.32
+          }
+        ]
+      },
       "blocking": true,
       "runtime_id": "bathroom-bathtub-1",
       "semantic_role": "furniture",

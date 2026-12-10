@@ -234,6 +234,7 @@ const INTERACTION_ACTIONS = {
   work: "working",
   read: "reading",
   toggle_tv: "watching_tv",
+  bathe: "bathing",
 };
 const ACTION_BADGES = {
   sleeping: "Zzz",
@@ -242,6 +243,7 @@ const ACTION_BADGES = {
   working: "工作",
   reading: "看书",
   watching_tv: "看电视",
+  bathing: "泡澡",
 };
 const ACTION_POSES = {
   sleep: { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
@@ -258,6 +260,10 @@ const ACTION_POSES = {
   sit_bar: { pose: "sit_bar", free: true },
   work: { pose: "work", anchor: "hipAnchor", canvas: "seated" },
   read: { pose: "read", anchor: "hipAnchor", canvas: "seated" },
+  // 「泡澡」(2026-12-10): 走【原图尺寸】通道 (free) —— 泡澡图自带水面和泡泡,
+  //   人只露上半身, 所以不套 canvases/anchors 那套统一画布约定。
+  //   位置和大小全靠家具的 actionAnchors + actionScale 调。
+  bathe: { pose: "bathe", free: true },
 };
 
 /**
@@ -353,7 +359,9 @@ export class RoomScene extends Phaser.Scene {
       // 2026-10-31: 吧台/橱柜放大 20% (transform.scale 1.2) + 吧凳占地按新贴图重算 → v=8 破缓存
       // 2026-10-31 晚: study 的门 approach 从 (10,72) 挪到 (10,73) (被影院沙发占地压住, 门不可达) → v=9 破缓存
       // 2026-12-09: 浴室新增洗漱台 / 浴室地毯 / 装饰花盆 (用户新画的) → v=10 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=10`);
+      // 2026-12-10: 浴缸加「泡澡」交互 (interactions / actionAnchors / interactionSlots) → v=11 破缓存
+      // 2026-12-10: 女娃泡澡贴图重新定位 (往下挪+往左挪, 让手靠缸内左壁) → v=12 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=12`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=3`);
@@ -397,10 +405,19 @@ export class RoomScene extends Phaser.Scene {
         // sit_floor = 坐在【贴地】家具 (地毯) 上的姿势, 与 sit (沙发/椅子等有高度) 分开。
         // 两者几何相同 (同一 canvas / anchor), 只是贴图不同, 所以挂点/缩放逻辑完全复用。
         // sit_bar = 吧台坐姿, 走「原图尺寸」通道 (ACTION_POSES.sit_bar.free), 同样在这里预载。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read"]) {
+        // bathe = 泡澡姿势, 也是「原图尺寸」通道 (自由裁的半身泡澡图)。
+        //
+        // 🔴 2026-12-10: 缺图【跳过】, 不再 throw。
+        //   这个循环是【每个角色 × 每个 outfit】都跑一遍, 但并不是每个角色都有全部姿势 ——
+        //   例: 「泡澡」目前只有 companion (沈清越) 有, owner (用户自己) 还没画。
+        //   原来直接 characterActionPath() → throw → 整间房 __roomScene 起不来 (白屏)。
+        //   pack 就是「有哪些贴图」的唯一事实源 (跟上面 walkFrameKeysOf 一个思路), 缺就跳过。
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe"]) {
+          const path = this.characterActionPathIfPresent(outfit, pose);
+          if (!path) continue;
           this.load.image(
             this.characterActionTextureKey(id, pose, null, outfitId),
-            this.characterActionPath(outfit, pose),
+            path,
           );
         }
         for (const frame of ["0", "1"]) {
@@ -2376,6 +2393,39 @@ export class RoomScene extends Phaser.Scene {
     return nearest;
   }
 
+  /**
+   * 相机横向对准这件家具 —— 只在【它现在看不全】的时候才动。
+   *
+   * 背景 (2026-12-10): 浴缸在浴室最右边 (世界 x 579..1263), 而房间只有 1200 宽,
+   *   默认视野 (固定 864 世界px 宽) 是 x 168..1032 —— 缸的右半边在画面外。
+   *   点「泡澡」后人确实进了缸, 但用户只看得见半个人, 等于白做。
+   *
+   * 规矩:
+   *   · 只在「看不全」时才动 —— 家具本来就在画面里的老交互 (坐沙发/开电视…)
+   *     相机纹丝不动, 不会把人正在看的别处拽走。
+   *   · 只挪横向, 纵向不动 —— 别把用户正在看的上下位置也拽走。
+   *   · 横向挪到哪由 Phaser 的 clamp 决定 —— 房间右边没那么多地方时自动挪到最右。
+   *
+   * centerOn() 用的是 Phaser 原版 (见 installZoomAwareCameraClamp 的注释:
+   *   原版 centerOnX = x - this.width * 0.5 看着像漏了 zoom, 其实是对的 ——
+   *   它算的正是「让 x 落在屏幕正中央」)。别自己再覆盖一遍。
+   */
+  focusCameraOnFurniture(entry) {
+    const camera = this.cameras.main;
+    if (!camera || !entry) return;
+    const sprite = entry.layerSprites?.get(entry.state.interactiveLayer) ?? entry.sprite;
+    if (!sprite) return;
+    camera.preRender();
+    const view = camera.worldView;
+    const left = sprite.x - sprite.displayWidth / 2;
+    const right = sprite.x + sprite.displayWidth / 2;
+    const fullyVisible = left >= view.x && right <= view.x + view.width;
+    if (fullyVisible) return;
+    camera.centerOn(sprite.x, view.centerY);
+    camera.preRender();
+    this.publishCameraState();
+  }
+
   executeFurnitureAction(actor, { furnitureId, interaction, slot }, options = {}) {
     const entry = this.furniture.get(furnitureId);
     const action = INTERACTION_ACTIONS[interaction];
@@ -2416,6 +2466,9 @@ export class RoomScene extends Phaser.Scene {
     actor.actionDepth = this.actionDepthFor(entry, interaction, slot?.depthOffset);
     actor.sprite.clearTint();
     actor.actionBadge.setText(ACTION_BADGES[action]).setVisible(true);
+    // 动作刚开始时, 如果这件家具没被完整看到, 把相机横向挪过去 (不然只看得见半个人)。
+    // publish === false 的是【读档还原】, 那时不要动用户的相机。
+    if (options.publish !== false) this.focusCameraOnFurniture(entry);
     this.refreshFurnitureActionVisual(furnitureId);
     if (!actor.activeFurnitureAction) actor.sprite.setTint(0xffedcf);
     this.syncActorDecorations(actor);
@@ -3916,6 +3969,20 @@ export class RoomScene extends Phaser.Scene {
     const path = frame === null ? action : action?.[frame];
     if (!path) throw new Error(`Missing action path for ${pose}${frame === null ? "" : `:${frame}`}`);
     return path;
+  }
+
+  /**
+   * 取姿势贴图路径; 这个 outfit 没配这个姿势就返回 null (不抛)。
+   *
+   * ⚠️ characterActionPath() 缺图会 throw —— 预载循环里用不了:
+   *   「泡澡」目前只有 companion 有, owner 没画, 抛了整间房都起不来 (2026-12-10 踩过)。
+   */
+  characterActionPathIfPresent(role, pose, frame = null) {
+    const configured = role.frames?.actions;
+    if (typeof configured === "string") return configured;
+    const action = configured?.[pose];
+    const path = frame === null ? action : action?.[frame];
+    return typeof path === "string" && path ? path : null;
   }
 
   createPlaceholderTileset() {

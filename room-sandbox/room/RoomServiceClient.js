@@ -397,14 +397,20 @@ export class RoomServiceClient {
     return this.buildSnapshot();
   }
 
-  /** owner 使用家具 (坐下 / 睡觉 / 开关电视 ...)。 */
-  async useFurniture(furnitureId, interaction) {
+  /** 使用家具 (坐下 / 睡觉 / 开关电视 / 泡澡 ...)。 */
+  //
+  // 🔴 2026-12-10: actorId 不再写死 owner ——
+  //   家具的 interactionSlots 可以给不同角色配不同槽位 (例: 浴缸的「泡澡」
+  //   owner=糖糖 一个、companion=沈清越 一个, 两张贴图不一样)。
+  //   写死 owner 的话, 给别的角色留的槽位永远用不上。
+  //   默认值仍是 owner, 老交互 (坐/睡/开关电视) 行为不变。
+  async useFurniture(furnitureId, interaction, actorId = "owner") {
     const scene = this.scene();
     if (!scene) throw new Error("room_scene_not_ready");
     const ok = scene.performInteraction({
       furnitureId,
       interaction,
-      actorId: "owner",
+      actorId,
     });
     if (!ok) throw new Error("家具暂时不能使用");
     return this.buildSnapshot();
