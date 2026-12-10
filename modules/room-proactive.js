@@ -39,14 +39,18 @@
 (function () {
   'use strict';
 
-  const DEFAULT_INTERVAL_MIN = 10;   // 用户要的「每 10 分钟」
+  const DEFAULT_INTERVAL_MIN = 5;   // 用户要的「每 5 分钟」(2026-12-10 从 10 分钟改短)
   const DEFAULT_MIN_IDLE_MIN = 3;
+  // 【用户 2026-12-10】「聊天的时候不巡视, 停止聊天五分钟就巡视」
+  const DEFAULT_CHAT_PAUSE_MIN = 5;
   const DEFAULT_SLEEP_START_HOUR = 23;
   const DEFAULT_SLEEP_END_HOUR = 8;
 
   let intervalId = null;
   let running = false;
   let lastActionAt = 0;
+  /** 启动后延迟跑一次的定时器 (PWA 激活即跑一次) */
+  let activationTimer = null;
   /** 上一轮巡视实际用的 API (给日志看) */
   let lastApiInfo = null;
 
@@ -62,6 +66,10 @@
       minIdleMin: (typeof settings.gardenRoomAutonomyMinIdleMin === 'number' && settings.gardenRoomAutonomyMinIdleMin >= 0)
         ? settings.gardenRoomAutonomyMinIdleMin
         : DEFAULT_MIN_IDLE_MIN,
+      // 聊天暂停窗口 (分钟): 主聊天有活动就停巡视, 停够这么久才恢复
+      chatPauseMin: (typeof settings.gardenRoomAutonomyChatPauseMin === 'number' && settings.gardenRoomAutonomyChatPauseMin >= 0)
+        ? settings.gardenRoomAutonomyChatPauseMin
+        : DEFAULT_CHAT_PAUSE_MIN,
     };
   }
 
@@ -77,6 +85,24 @@
     read: '看书',
     toggle_tv: '看电视',
     bathe: '泡澡'
+  };
+
+  /**
+   * 交互 -> 播报用的短语。
+   *
+   * 【用户原话】(2026-12-10)
+   *   「播报格式就是（角色名字）走到客厅/书房/浴室，坐到沙发上/躺到床上/浴缸泡澡，这样的」
+   *   → 家具名从 houseMap 拿 (那边已经是中文名了), 这里只拼动词。
+   */
+  const ACTION_PHRASES = {
+    sit: (f) => '坐到' + f + '上',
+    sit_bar: (f) => '坐到' + f + '上',
+    sleep: (f) => '躺到' + f + '上',
+    rest: (f) => '躺到' + f + '上休息',
+    bathe: (f) => '在' + f + '里泡澡',
+    work: (f) => '在' + f + '上忙活',
+    read: (f) => '在' + f + '上看书',
+    toggle_tv: (f) => '看' + f
   };
 
   /** 角色活动状态 -> 中文 (RoomServiceClient.ACTIVITY_BY_ACTION 那套名字)。 */
@@ -195,6 +221,37 @@
     const state = window.state;
     if (!state || !state.chats || !state.activeChatId) return null;
     return state.chats[state.activeChatId] || null;
+  }
+
+  /**
+   * 主聊天现在是不是在聊?
+   *
+   * 【用户原话】(2026-12-10)
+   *   「主聊天在聊的时候停止巡视」「停止聊天五分钟就巡视」
+   *
+   * 判据 (两条都算「在聊」):
+   *   ① AI 正在生成回复 —— window.isGenerating 那组全局标志 (ai-response.js:426 setGlobalAiGenerationFlags)
+   *   ② 最后一条【真实对话】消息 (role = user / assistant) 距现在不到 chatPauseMin 分钟
+   *
+   * ⚠️ 播报消息 role='system' → 不算聊天活动。
+   *    否则「AI 自己播报」会把巡视一直往后推 —— 自己把自己锁死。
+   * @param {object} chat 当前会话
+   * @param {object} config getConfig() 的结果
+   * @returns {boolean} true = 正在聊, 这一轮别巡视
+   */
+  function isMainChatBusy(chat, config) {
+    // ① AI 正在回话
+    if (window.isGenerating || window.inFlight || window.streaming || window.generating) return true;
+    if (!chat) return false;
+    // ② 最后一条真实对话消息
+    const role = chat.lastMessageRole || '';
+    if (role !== 'user' && role !== 'assistant') return false;
+    const ts = Number(chat.lastMessageTimestamp || 0);
+    if (!ts) return false;
+    const pauseMin = (config && typeof config.chatPauseMin === 'number')
+      ? config.chatPauseMin : DEFAULT_CHAT_PAUSE_MIN;
+    const min = (Date.now() - ts) / 60000;
+    return min < pauseMin;
   }
 
   // ---------------------------------------------------------------- 解析
@@ -391,7 +448,9 @@ ${(p && p.houseMapText) || ''}
 1. **必须挑一个房间 + 那间房里的一件东西和它的交互**, 只能挑一个。
    只能从上面「这屋都有啥」那张表里挑 —— 别自己编家具名, 也别挑没列出来的东西。
 2. 别站着发呆: 走过去、坐下、躺下、泡个澡, 像个真住在屋里的人那样过日子。
-3. 台词想写就写一句, 不写也行; 写了要短, 像自言自语, 别写汇报。
+3. 写一句你此刻的【心里话】—— 为什么想做这件事 / 你心里在想什么。
+   最多一句, 要短, 像心里嘀咕一句; 别写成对用户说的话, 也别写汇报。
+   不写也行 (那就只做动作)。
 
 【如果你正在睡觉】
 - 你现在躺在床上睡着的话, 这一轮可以选「继续睡」——
@@ -399,7 +458,7 @@ ${(p && p.houseMapText) || ''}
 - 睡够了就换件事做 (换个房间、坐坐、泡个澡都算)。
 
 只输出严格 JSON 数组, 格式跟平时回复一样:
-[{"type":"text","content":"你这一刻会说的那句话"},{"type":"room_action","action":"use","furniture_id":"表里的家具id","interaction":"表里的交互名"}]
+[{"type":"text","content":"你此刻心里的一句嘀咕"},{"type":"room_action","action":"use","furniture_id":"表里的家具id","interaction":"表里的交互名"}]
 
 要求:
 - 动作只发一个, 用 use (用表里那件东西)。
@@ -534,20 +593,35 @@ ${(p && p.houseMapText) || ''}
 
   // ---------------------------------------------------------------- 落历史
 
-  async function persistAutonomyMessage(chat, message) {
-    if (!chat) return;
-    if (!chat.history) chat.history = [];
-    chat.history.push({
-      role: 'assistant',
-      content: message,
-      timestamp: Date.now(),
-      proactive: true,
-      source: 'room-proactive'
-    });
+  /**
+   * 往 330 聊天里写一条消息。
+   *
+   * ⚠️【必须走 messageStore】—— 聊天框的界面真相来源是 messageStore
+   *    (renderChatInterface 读的是 messageStore.loadRecentMessages),
+   *    只往 chat.history 里塞的话【界面上根本不显示】。
+   *    (老代码 persistAutonomyMessage 就是这么写的 —— 白写, 界面上看不到。)
+   *
+   * 写法照 modules/proactive-wake.js (主动消息那条路)。
+   */
+  async function pushChatMessage(chat, msg) {
+    if (!chat || !msg) return false;
     try {
-      if (window.db && window.db.chats && window.db.chats.put) await window.db.chats.put(chat);
+      if (window.messageStore && typeof window.messageStore.addMessageToChat === 'function') {
+        await window.messageStore.addMessageToChat(chat, msg);
+      } else {
+        if (!Array.isArray(chat.history)) chat.history = [];
+        chat.history.push(msg);
+        try {
+          if (window.db && window.db.chats && window.db.chats.put) {
+            // v0.2.60+ 已经拆表了 —— 写 chats 时不带 history
+            const { history, ...cleanChat } = chat;
+            await window.db.chats.put(cleanChat);
+          }
+        } catch (e) { /* ignore */ }
+      }
     } catch (e) {
-      console.warn('[花园小屋] 自主消息持久化失败:', e.message);
+      console.warn('[花园小屋] 写聊天消息失败:', (e && e.message) || e);
+      return false;
     }
     try {
       if (window.state && window.state.activeChatId === chat.id
@@ -555,6 +629,109 @@ ${(p && p.houseMapText) || ''}
         window.renderChatInterface(chat.id);
       }
     } catch (e) { /* noop */ }
+    return true;
+  }
+
+  /**
+   * 把「他做了什么」拼成一句播报 (不含角色名)。
+   *
+   * 例: 「走到卧室, 躺到粉色欧式大床上」
+   *
+   * @param {object} action 已解析的动作 {action:'use', furnitureId, interaction}
+   * @param {Array} houseMap 全屋清单 (拿家具中文名 + 家具在哪间房)
+   * @param {string} fallbackRoomId 家具不在清单里时用当前房间
+   */
+  function describeAutonomyAction(action, houseMap, fallbackRoomId) {
+    if (!action) return '';
+    if (action.action === 'use' && action.furnitureId) {
+      const found = furnitureOf(houseMap, action.furnitureId);
+      const furn = found && found.item ? found.item.label : action.furnitureId;
+      const room = roomLabel((found && found.roomId) || fallbackRoomId || '');
+      const maker = ACTION_PHRASES[action.interaction];
+      const phrase = maker ? maker(furn) : '在' + furn + '旁边待着';
+      return '走到' + (room || '屋里') + '，' + phrase;
+    }
+    if (action.action === 'stop') return '停下现在做的事';
+    if (action.action === 'move') return '在屋里走了走';
+    return '';
+  }
+
+  /** 从全屋清单里找这件家具 —— 返回 {item, roomId}。 */
+  function furnitureOf(houseMap, furnitureId) {
+    if (!Array.isArray(houseMap)) return null;
+    for (const room of houseMap) {
+      for (const item of (room.furniture || [])) {
+        if (item.id === furnitureId) return { item, roomId: room.roomId };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 心理活动洗一遍: 去空白/换行, 截长 (别让一条播报变成一大段)。
+   */
+  function cleanThought(text) {
+    if (!text) return '';
+    return String(text).replace(/\s+/g, ' ').trim().substring(0, 40);
+  }
+
+  /**
+   * 往 330 主聊天框发一条【动作播报】。
+   *
+   * 【用户原话】(2026-12-10)
+   *   「每次后台活动API自主做了什么，都发一跳通知消息去宿主主聊天框,
+   *    播报格式就是（角色名字）走到客厅/书房/浴室，坐到沙发上/躺到床上/浴缸泡澡，
+   *    这样的，让用户没进小屋也知道他在干什么」
+   *
+   * 消息形态用【旁白】(role:'system' + type:'narration'):
+   *   · 界面上是居中灰色斜体那一行 —— 一眼看出是「通知」, 不是 AI 在说话
+   *   · 进 API 历史时 ai-response.js 会把它转成「[旁白] xxx」的 user 行, 不会变成非法 role
+   */
+  async function broadcastAutonomyAction(chat, action, houseMap, roomId, thought) {
+    if (!chat) return null;
+    const body = describeAutonomyAction(action, houseMap, roomId);
+    if (!body) return null;
+    let name = '';
+    try {
+      if (typeof window.gardenRoomIdentity === 'function') {
+        const identity = await window.gardenRoomIdentity();
+        name = (identity && identity.companion && identity.companion.name) || '';
+      }
+    } catch (e) { /* ignore */ }
+    if (!name) name = chat.name || 'AI';
+    // 心理活动跟在后面: 「（沈清越）走到卧室，躺到床上 —— 想睡一会儿」
+    //   【用户 2026-12-10】「把台词换成一句简单的心理活动, 并把这句一起发进播报」
+    const tail = cleanThought(thought);
+    const content = '（' + name + '）' + body + (tail ? ' —— ' + tail : '');
+    const msg = {
+      role: 'system',
+      type: 'narration',
+      content,
+      timestamp: Date.now(),
+      proactive: true,
+      source: 'room-autonomy-notice'
+      // ✅ 这条播报【要进 AI 的上下文】
+      //   【用户 2026-12-10 改口】「如果是聊天时不巡视的话, 那个播报就要进入聊天上下文哦」
+      //   → 聊天时 AI 本来就不巡视了 (isMainChatBusy), 不会再有「一边聊一边他在那边活动」;
+      //     反过来 AI 得知道自己在小屋里干过什么 —— 你问「你刚才干嘛去了」它才答得上来。
+      //   → ai-response.js:5041-5063 会把 system/narration 转成「(ts) [旁白] xxx」的 user 行,
+      //     不会变成非法 role。
+    };
+    const ok = await pushChatMessage(chat, msg);
+    if (ok) console.log('[花园小屋] 📢 播报: ' + content);
+    return content;
+  }
+
+  async function persistAutonomyMessage(chat, message) {
+    if (!chat) return;
+    // ⚠️ 走 pushChatMessage (messageStore) —— 只往 chat.history 塞的话界面上不显示
+    await pushChatMessage(chat, {
+      role: 'assistant',
+      content: message,
+      timestamp: Date.now(),
+      proactive: true,
+      source: 'room-proactive'
+    });
   }
 
   // ---------------------------------------------------------------- 小屋现状
@@ -617,25 +794,29 @@ ${(p && p.houseMapText) || ''}
     const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
     const results = [];
     for (const action of actions) {
+      let roomId = currentRoomId;
       if (action && action.action === 'use' && action.furnitureId) {
         const targetRoom = roomOfFurniture(houseMap, action.furnitureId);
         if (targetRoom && currentRoomId && targetRoom !== currentRoomId) {
           if (visible) {
             console.log('[花园小屋] 用户正在屋里看着, 不换房间 —— 这一轮只在'
               + roomLabel(currentRoomId) + '里做');
+            results.push({ action: action, ok: false, roomId: currentRoomId, skipped: 'user_watching' });
             continue;
           }
           const moved = await window.gardenRoomTravel(targetRoom);
           if (!moved || !moved.ok) {
             console.warn('[花园小屋] 换房失败:', (moved && moved.error) || 'unknown');
-            results.push({ ok: false, error: 'travel_failed:' + targetRoom });
+            results.push({ action: action, ok: false, roomId: currentRoomId, error: 'travel_failed:' + targetRoom });
             continue;
           }
           currentRoomId = targetRoom;
+          roomId = targetRoom;
         }
       }
       const one = await window.gardenRoomRunActions([action]);
-      for (const r of (one || [])) results.push(r);
+      const first = (one || [])[0];
+      results.push({ action: action, ok: !!(first && first.ok), roomId: roomId, raw: first || null });
     }
     return results;
   }
@@ -683,6 +864,15 @@ ${(p && p.houseMapText) || ''}
         return null;
       }
 
+      // 主聊天在聊 → 这一轮不巡视
+      //   【用户 2026-12-10】「主聊天在聊的时候停止巡视」「停止聊天五分钟就巡视」
+      //   → 人跟 AI 聊得正热闹的时候, 别在背后自己活动 (割裂感)。
+      //   → 聊完停够 chatPauseMin 分钟 (默认 5) 才恢复。
+      if (isMainChatBusy(chat, config)) {
+        console.log('[花园小屋] 主聊天在聊, 这一轮不巡视 (停聊 ' + config.chatPauseMin + ' 分钟后再巡)');
+        return null;
+      }
+
       // 小屋现状: 它在哪间房 / 在干什么 + 全屋清单 (给 AI 挑房间用)
       const state = await fetchRoomState();
       const companion = pickCompanion(state);
@@ -711,12 +901,25 @@ ${(p && p.houseMapText) || ''}
       const currentRoomId = (state && state.scene && state.scene.id) || '';
       const results = await runAutonomyActions(parsed.actions, houseMap, currentRoomId);
 
-      // 用户在小屋里 → 台词冒气泡 (applyEmbeddedRoomActions 没参与, 这里自己来)
+      // 播报: 「（沈清越）走到卧室, 躺到床上」——
+      //   用户没进小屋也知道他在干什么 (用户 2026-12-10 要求)。
+      //   只播报真正执行成功的动作 (跳过/失败的不播)。
+      const hasBroadcast = results.some(r => r && r.ok);
+      for (const item of results) {
+        if (item && item.ok) {
+          await broadcastAutonomyAction(chat, item.action, houseMap, item.roomId, parsed.text);
+        }
+      }
+
+      // 用户在小屋里 → 心里话冒气泡 (applyEmbeddedRoomActions 没参与, 这里自己来)
+      //   用户不在小屋里时【不再】把心里话单独写成一条 AI 消息 ——
+      //   播报里已经带上了, 再写一遍就重复了 (用户 2026-12-10)。
       const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
       if (parsed.text) {
         if (visible && typeof window.gardenRoomSay === 'function') {
           await window.gardenRoomSay(parsed.text);
-        } else {
+        } else if (!hasBroadcast) {
+          // 这一轮没有任何动作执行成功 → 播报里没有心里话, 单独写一条, 别把它丢了
           await persistAutonomyMessage(chat, parsed.text);
         }
       }
@@ -754,6 +957,18 @@ ${(p && p.houseMapText) || ''}
     intervalId = setInterval(() => { runTick(); }, intervalMs);
     console.log(`[花园小屋] ✅ 自主生活启动, 间隔 ${config.intervalMin} 分钟`);
     console.log('[花园小屋] 注: PWA 被系统杀掉 setInterval 就停 —— 跟现有主动消息巡视同一个命');
+
+    // PWA 激活 → 立刻跑一次
+    //   【用户 2026-12-10】「像宠物一样, PWA首次激活的时候跑一次」
+    //   写法照宠物屋 modules/pet-nest.js:4897-4903 (startPatrol 之后延迟 2.5 秒 speakOnWake)。
+    //   force=true = 跳过「距上次行动至少 N 分钟」;
+    //   但【主聊天在聊】那个门照样拦得住 (人刚开 App 就在聊, 就别插播报了)。
+    if (activationTimer) clearTimeout(activationTimer);
+    activationTimer = setTimeout(() => {
+      activationTimer = null;
+      Promise.resolve(runTick({ force: true }))
+        .catch(e => console.warn('[花园小屋] 激活首跑失败:', (e && e.message) || e));
+    }, 2500);
   }
 
   function stop() {
@@ -783,6 +998,13 @@ ${(p && p.houseMapText) || ''}
     shouldSkipNightTick: shouldSkipNightTick,
     isSleepingState: isSleepingState,
     roomOfFurniture: roomOfFurniture,
+    furnitureOf: furnitureOf,
+    describeAutonomyAction: describeAutonomyAction,
+    broadcastAutonomyAction: broadcastAutonomyAction,
+    isMainChatBusy: isMainChatBusy,
+    cleanThought: cleanThought,
+    getConfig: getConfig,
+    pushChatMessage: pushChatMessage,
     runAutonomyActions: runAutonomyActions,
     fetchHouseMap: fetchHouseMap,
     fetchRoomState: fetchRoomState

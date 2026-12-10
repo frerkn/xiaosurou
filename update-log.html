@@ -166,11 +166,30 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.89 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.89</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">他在小屋里干了什么，主聊天框里能看见了 —— 而且不打扰你聊天</div>
+        <ul class="item-list">
+          <li><strong>每次自主行动都往主聊天框发一条播报</strong> —— 原话：<strong>「每次后台活动API自主做了什么，都发一跳通知消息去宿主主聊天框，播报格式就是（角色名字）走到客厅/书房/浴室，坐到沙发上/躺到床上/浴缸泡澡，这样的，让用户没进小屋也知道他在干什么」</strong>。你在外面也能看到：<strong>「（沈清越）走到卧室，躺到粉色欧式大床上 —— 想睡一会儿」</strong>，显示成聊天框里居中的一行灰色小字，一眼看出是「通知」，不是他在跟你说话。</li>
+          <li><strong>「台词」换成了「一句心里话」</strong> —— 以前他做完动作会冒一句台词给你看，现在改成<strong>他此刻心里在想什么</strong>（为什么想做这件事），而且这句<strong>跟着播报一起发</strong>。所以那行字现在是「做了什么 + 为什么」，不是干巴巴的动作汇报。</li>
+          <li><strong>这条播报【进 AI 的上下文】</strong> —— 一开始你说的是「这种通知不要进主聊天的AI上文，我自己知道就行了」，后来改了口：<strong>「如果是聊天时不巡视的话，那个播报就要进入聊天上下文哦」</strong>。现在这样最顺：<strong>你在聊天时他本来就不动了</strong>（上一条），所以不会有「一边聊一边他在那边活动」的割裂感；反过来他<strong>得知道自己在小屋里干过什么</strong> —— 你问「你刚才干嘛去了」，他才答得上来。</li>
+          <li><strong>你在聊天的时候，他不乱动</strong> —— 原话：<strong>「主聊天在聊的时候停止巡视」「停止聊天五分钟就巡视」</strong>。现在的判断是：<strong>AI 正在回话</strong>，或者<strong>最后一条真正的对话（你说的话 / 他回的话）就在 5 分钟内</strong> → 这一轮整轮跳过，连问都不问他；<strong>等你停下超过 5 分钟</strong>，他才恢复自己过日子。</li>
+          <li><strong>巡视变勤了：每 10 分钟 → 每 5 分钟</strong> —— 原话：<strong>「时间间隔改短一点」</strong>。少等一轮，多看他动两回。</li>
+          <li><strong>打开 App 就先跑一次</strong> —— 原话：<strong>「像宠物一样，PWA首次激活的时候跑一次」</strong>。跟宠物屋那套一模一样：<strong>App 一开，2.5 秒后先跑一轮</strong>，你不用干等那个 5 分钟的间隔。（宠物屋是「重新打开 App 立刻让宠物说一句」，小屋现在是「立刻让他动一动」。）</li>
+          <li><strong>还是本地跑，没上服务器</strong> —— 原话：<strong>「算了……不如就还是跑本地巡视」</strong>。这轮顺带查了一遍：服务器上确实有「定时 + AI 决策 + 推送」那套现成骨架（主动信息推送就跑在上面），但<strong>小屋已经纯前端化了</strong> —— PWA 被系统杀掉之后，人物照样接收不了移动和交互，服务器发了命令也只能等你上线时补一条，那还不如留在本地实在。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.88 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.88</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-10</span>
       </div>
       <div class="section">
         <div class="section-title new">AI 开始自己过日子了 —— 每一轮自己挑一个房间 + 一件事做</div>

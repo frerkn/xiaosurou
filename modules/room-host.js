@@ -742,6 +742,14 @@
   };
 
   /**
+   * 屋里两个人现在的名字 (「我的人物」里改过的名字优先)。
+   * 自主生活播报要用角色名 —— 播报长这样: 「（沈清越）走到卧室, 躺到床上」。
+   */
+  global.gardenRoomIdentity = function () {
+    return resolveIdentity();
+  };
+
+  /**
    * AI (companion) 现在的状态: 在哪间房 / 在干什么 / 正用哪件家具。
    * 「在不在睡觉」就是靠它判断的 (activity === 'sleep')。
    */

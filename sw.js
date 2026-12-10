@@ -3226,7 +3226,21 @@
 //   ⚠️ CACHE_VERSION 必须 bump: bathroom/initial-state.json 在预缓存清单里。
 // 2026-12-10: 双人泡澡 GIF 拆成多帧大图接进小屋 (action-pack.json 加了一条 bathtub/bathe 动画条目)。
 //   action-pack.json 在预缓存清单里, 必须 bump; 新增的 bath-duo-sheet.png 由 Phaser 运行时按需加载, 不进预缓存。
-const CACHE_VERSION = 'v0.2.198.0';
+// v0.2.199.0 (2026-12-10): 花园小屋 AI 自主生活 —— 纯前端本地巡视, 不上服务器。
+//   用户原话: 「算了…不如就还是跑本地巡视, 时间间隔改短一点, 聊天的时候不巡视,
+//     停止聊天五分钟就巡视, 然后像宠物一样, PWA首次激活的时候跑一次」
+//   改法:
+//     · modules/room-proactive.js —— DEFAULT_INTERVAL_MIN 10→5 分钟;
+//       新增 isMainChatBusy() 聊天门禁 (AI 正在生成 / 最后一条真实对话 5 分钟内 → 这一轮不巡视);
+//       start() 里延迟 2.5 秒跑一次 runTick({force:true}) —— 照宠物屋 pet-nest.js:4897-4903;
+//       提示词「台词」改成「一句心里话」, 这句跟着播报一起发;
+//       播报【进】AI 上下文 (用户 2026-12-10 改口: 「如果是聊天时不巡视的话, 那个播报就要进入聊天上下文哦」
+//       —— 聊天时本来就不巡视了, 反过来 AI 得知道自己干过什么)。
+//     · modules/room-host.js —— 新增 gardenRoomIdentity() (播报要角色名)。
+//   ⚠️ CACHE_VERSION 必须 bump: './modules/room-proactive.js' / './modules/room-host.js'
+//     都在预缓存清单里 (sw.js:3404-3406)。
+//   ?v= bump: room-proactive.js 0.2.0→0.2.1、room-host.js 0.2.3→0.2.4。
+const CACHE_VERSION = 'v0.2.199.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
