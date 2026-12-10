@@ -269,6 +269,34 @@
     }
   }
 
+  /** 激活首跑等小屋 ready 的上限 / 轮询间隔 */
+  const ROOM_READY_WAIT_MS = 60000;
+  const ROOM_READY_POLL_MS = 400;
+
+  /**
+   * 等小屋 ready (激活首跑用)。
+   * 【用户 2026-12-10 问卷选「全放开」】打开就把小屋懒加载起来, 等它 ready 再跑一次。
+   * @param {number} maxMs 最多等多久
+   * @returns {Promise<boolean>} true = 已经 ready; false = 等超时
+   */
+  function waitForRoomReady(maxMs = ROOM_READY_WAIT_MS) {
+    if (window.isGardenRoomReady && window.isGardenRoomReady()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const startedAt = Date.now();
+      const timer = setInterval(() => {
+        if (window.isGardenRoomReady && window.isGardenRoomReady()) {
+          clearInterval(timer);
+          resolve(true);
+          return;
+        }
+        if (Date.now() - startedAt >= maxMs) {
+          clearInterval(timer);
+          resolve(false);
+        }
+      }, ROOM_READY_POLL_MS);
+    });
+  }
+
   /**
    * 停聊补跑: 算准「最后一条真实对话 + chatPauseMin」那一刻, 单独定一个一次性定时器。
    *
@@ -891,18 +919,39 @@ ${(p && p.houseMapText) || ''}
         }
       }
 
-      // 小屋从没被打开过 → 不懒加载一个白跑的 Phaser
-      if (!window.hasUsedGardenRoom || !window.hasUsedGardenRoom()) {
-        console.log('[花园小屋] 用户还没开过小屋, 不做自主生活');
-        return null;
-      }
-      if (!window.ensureGardenRoom || !window.ensureGardenRoom()) {
-        console.log('[花园小屋] 小屋还没就绪, 跳过');
-        return null;
-      }
-      if (!window.isGardenRoomReady || !window.isGardenRoomReady()) {
-        console.log('[花园小屋] 小屋还没 ready, 跳过');
-        return null;
+      // 【用户 2026-12-10 问卷选「全放开」】「打开就把小屋懒加载起来，等它 ready 再跑一次」
+      //   everOpened / ready 都是内存里的标志 (room-host.js), PWA 被杀重开就归零 ——
+      //   冷启动时「这次还没开过小屋」→ 以前首跑在 hasUsedGardenRoom 那关直接 return;
+      //   就算懒加载了, 7.5 秒时多半还没 ready → 第二关又拦。
+      //   现在 force (激活首跑 / 手动触发):
+      //     · 不管这次开没开过小屋, 直接把隐藏小屋拉起来 (ensureGardenRoom 顺手把 everOpened 置 true);
+      //     · 还没 ready 就等它 ready (最多 60 秒), 然后照常跑这一轮。
+      //   平时 (非 force) 保持原样: 没开过小屋就不懒加载 (省电); 有小屋但没 ready 就跳过等下一轮。
+      if (options.force) {
+        if (!window.ensureGardenRoom) {
+          console.log('[花园小屋] room-host.js 没加载, 跳过');
+          return null;
+        }
+        window.ensureGardenRoom();
+        const roomReady = await waitForRoomReady();
+        if (!roomReady) {
+          console.log('[花园小屋] 等小屋 ready 超时, 这次首跑放弃');
+          return null;
+        }
+      } else {
+        // 小屋从没被打开过 → 不懒加载一个白跑的 Phaser
+        if (!window.hasUsedGardenRoom || !window.hasUsedGardenRoom()) {
+          console.log('[花园小屋] 用户还没开过小屋, 不做自主生活');
+          return null;
+        }
+        if (!window.ensureGardenRoom || !window.ensureGardenRoom()) {
+          console.log('[花园小屋] 小屋还没就绪, 跳过');
+          return null;
+        }
+        if (!window.isGardenRoomReady || !window.isGardenRoomReady()) {
+          console.log('[花园小屋] 小屋还没 ready, 跳过');
+          return null;
+        }
       }
 
       const chat = currentChat();

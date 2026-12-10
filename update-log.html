@@ -166,11 +166,26 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.92 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.92</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">打开 App 就一定跑 —— 不用你先点进小屋</div>
+        <ul class="item-list">
+          <li><strong>补上了一个洞</strong> —— 上一版说「打开必跑」，但实际上<strong>只有你这次打开 App 后已经点进过小屋</strong>它才会跑：那两个判断（开没开过小屋 / 小屋加载完没）都只存在内存里，<strong>App 被系统杀掉再打开就归零</strong>，所以冷启动时首跑会被直接跳过。</li>
+          <li><strong>现在打开就把小屋悄悄拉起来，等它加载完再跑一次</strong> —— 不管你这次有没有点进过小屋。最多等 60 秒，等不到就放弃这一轮。</li>
+          <li><strong>平时的巡视没变</strong> —— 没玩过小屋的人，平时仍然不会为了巡视去白跑一个隐藏的小屋（省电）；只是「打开 App 那一次」会跑。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.91 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.91</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-10</span>
       </div>
       <div class="section">
         <div class="section-title new">打开 App 一定动一次，停聊满 5 分钟立刻动，状态卡跟着刷新</div>

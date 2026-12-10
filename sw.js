@@ -3265,7 +3265,17 @@
 //       实时状态里没有的角色退回权威快照那份。
 //   ⚠️ CACHE_VERSION 必须 bump: index.html / ./modules/room-proactive.js / 沙盒都在预缓存清单里。
 //   ?v= bump: room-proactive.js 0.2.1→0.2.2、room-sandbox/room/main.js pose63→pose64。
-const CACHE_VERSION = 'v0.2.201.0';
+// v0.2.202.0 (2026-12-10): 打开首跑「全放开」。
+//   用户在问卷里选: 「全放开：打开就把小屋懒加载起来，等它 ready 再跑一次」
+//   背景: everOpened / ready 都是内存里的标志 (room-host.js:30 / :364), PWA 被杀重开就归零 ——
+//     冷启动时「这次还没开过小屋」→ 首跑在 hasUsedGardenRoom 那关直接 return;
+//     就算懒加载了, 7.5 秒时多半还没 ready → 第二关又拦。
+//   改法 (modules/room-proactive.js):
+//     · force (激活首跑 / 手动触发) 不再查 hasUsedGardenRoom, 直接 ensureGardenRoom()
+//       把隐藏小屋拉起来, 还没 ready 就用 waitForRoomReady() 等 (最多 60 秒) 再跑这一轮;
+//     · 平时 (非 force) 保持原样 —— 没开过小屋就不懒加载 (省电)。
+//   ⚠️ CACHE_VERSION 必须 bump; ?v= bump: room-proactive.js 0.2.2→0.2.3。
+const CACHE_VERSION = 'v0.2.202.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
