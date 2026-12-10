@@ -166,11 +166,36 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.84 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.84</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">小屋里打字时屏幕突然变大、发送按钮点不到 —— 修好了</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>试了一下，在小屋那个聊天框输入文字的时候整个屏幕会变大，并且不能自动恢复，导致发送都点不到，老问题了，帮我修复一下</strong>」。</li>
+          <li><strong>真凶是字号太小</strong> —— 小屋那个输入框的字号只有 <strong>13px</strong>。<strong>iOS Safari 有条硬规矩：文本框字号不到 16px，一聚焦就把整个画面放大，而且放大完不会自己缩回去</strong>（iOS 10 以后无视网页写的「禁止缩放」，网页也改不回来）。画面一大，那条输入框就被顶到看不见的地方，发送按钮自然就点不到了。</li>
+          <li><strong>为什么只有小屋犯这个毛病</strong> —— <strong>330 主聊天框本来就是 16px</strong>，所以你在主聊天框打字不会放大。小屋这个输入框一直是 13px —— 难怪是「老问题」。</li>
+          <li><strong>怎么改的</strong> —— 输入框字号 <strong>13px → 16px</strong>（iOS 的门槛）；「发送」按钮的字从 12px 调到 <strong>14px</strong> 配平；小屋里 Android 浏览器的<strong>字体自动膨胀</strong>也关掉了。</li>
+          <li><strong>另外给整页加了道保险</strong> —— 顶层页面和小屋页面的 viewport 都加上 <strong>maximum-scale=1</strong>，这样安卓 Chrome 也不会在打字时自动放大。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>本地验过的</strong> —— 新增 <strong>12 项</strong>检查：确认小屋文本框字号 ≥ 16px、两个 viewport 都禁掉了自动放大、字体膨胀关掉了；再把视口从 900px 压到 480px（模拟键盘弹起），确认<strong>输入条和发送按钮仍然完整可见、点得到</strong>，页面也没被撑出滚动条。改之前跑同一套检查是<strong>红 4 项</strong>（字号 13px / 两个 viewport 都没有 maximum-scale / 字体膨胀没关），改完 <strong>12 项全绿</strong>。另外 8 个原有探针合计 <strong>152 项</strong>也全过。</li>
+          <li><strong>没做的</strong> —— 330 其它页面（设置页里那一堆输入框）的字号没动。你没提，我也没顺手改 —— 那边改动面大，怕不是你调好的样子。</li>
+          <li><strong>我验不了的</strong> —— iOS 那个「聚焦自动放大」是手机系统自己的行为，<strong>电脑上模拟不出来</strong>。我能保证的是触发它的条件（字号）已经消掉了，<strong>你手机上再打一次字才算数</strong>。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.83 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.83</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-09</span>
       </div>
       <div class="section">
         <div class="section-title new">外观设置里删掉 4 个已经用不上的图标槽位</div>

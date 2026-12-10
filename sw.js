@@ -3140,7 +3140,26 @@
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v= 且 SW 对它 cache-first。
 //   ?v= bump: appearance-theme.js 0.0.91→0.0.92 (index.html)。
 //     ⚠️ 这个文件【不在】URLS_TO_CACHE 里 (查过了), 靠 index.html 的 ?v= 生效。
-const CACHE_VERSION = 'v0.2.192.0';
+// v0.2.193.0 (2026-12-10): 修「在小屋聊天框打字时整个屏幕变大 + 不能自动恢复 + 发送点不到」。
+//   用户原话: 「在小屋那个聊天框输入文字的时候整个屏幕会变大, 并且不能自动恢复,
+//     导致发送都点不到, 老问题了」。
+//   真凶: 小屋聊天输入框的字号只有 13px。iOS Safari 的硬规矩是【文本框字号 < 16px 时,
+//     一聚焦就把整个视觉视口放大 (focus zoom), 而且放大完不会自己缩回去】
+//     (iOS 10+ 无视 user-scalable=no, 网页也改不回来)。
+//     画面一大 → 可视区变小 → 这条输入条被顶出去 → 发送按钮点不到。
+//     (330 主聊天框 #chat-input 本来就是 16px, 所以只有小屋会犯这个毛病。)
+//   改法:
+//     ① room-sandbox/room/room.css —— .room-chat-input 字号 13px → 16px (iOS 门槛);
+//        .room-chat-send 12px → 14px (配平); html/body 加 text-size-adjust: 100%
+//        (关掉 Android Chrome 的字体膨胀)。
+//     ② room-sandbox/index.html —— viewport 加 maximum-scale=1 (安卓 Chrome 靠它关 focus zoom)。
+//     ③ index.html (顶层) —— viewport 加 maximum-scale=1。
+//   ⚠️ CACHE_VERSION 必须 bump: 顶层 index.html 自己不带 ?v= 且 SW 对它 cache-first;
+//     room-sandbox/index.html 也在预缓存清单里 (改了 viewport + room.css 的 ?v=)。
+//   ?v= bump: room.css pose9→pose10 (room-sandbox/index.html)。
+//   验: _reports/probe_room_input_zoom.mjs 12 项 —— 改前红 4 项 (字号 13px / 两个 viewport
+//     都没有 maximum-scale / 字体膨胀没关), 改后 12 项全绿。
+const CACHE_VERSION = 'v0.2.193.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

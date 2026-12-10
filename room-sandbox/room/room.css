@@ -24,6 +24,11 @@ body {
   min-width: 0;
   min-height: 100%;
   overflow-x: hidden;
+  /* Android Chrome 的「字体膨胀」(font boosting): 不关掉的话, 输入框一聚焦
+     文字就被自动放大 → 输入框变高 → 整页被撑高。
+     (iOS 不认这条, iOS 那条靠下面的 font-size: 16px) */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   background:
     radial-gradient(circle at 18% 0%, rgba(255, 255, 255, 0.86), transparent 34%),
     linear-gradient(155deg, #f4ebdf 0%, #e3d8c9 100%);
@@ -147,7 +152,14 @@ button {
   outline: none;
   color: var(--room-ink);
   background: transparent;
-  font: 13px/1.4 system-ui, "PingFang SC", sans-serif;
+  /* ⚠️ 16px 是 iOS Safari 的硬门槛, 别再改小。
+     文本框字号 < 16px 时, iOS 一聚焦就把【整个视口】放大 (focus zoom),
+     放大后**不会自动恢复** (iOS 10+ 忽略 user-scalable=no, JS 也改不回来);
+     放大后可视区一小, 这条输入条就被顶到可视区外 → 发送按钮点不到。
+     → 用户原话:「在小屋那个聊天框输入文字的时候整个屏幕会变大,
+       并且不能自动恢复, 导致发送都点不到」。
+     （主聊天框 #chat-input 本来就是 16px —— 所以只有小屋会犯这个毛病） */
+  font: 16px/1.4 system-ui, "PingFang SC", sans-serif;
 }
 
 .room-chat-input::placeholder {
@@ -162,7 +174,8 @@ button {
   color: #fff;
   background: var(--room-ink);
   cursor: pointer;
-  font: 12px/1 system-ui, "PingFang SC", sans-serif;
+  /* 跟输入框的 16px 配平 (按钮不是文本框, 不会触发 focus zoom) */
+  font: 14px/1 system-ui, "PingFang SC", sans-serif;
 }
 
 .room-chat-send:disabled {
