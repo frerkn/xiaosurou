@@ -238,7 +238,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <link rel="stylesheet" href="css/room-character.css?v=0.1.0">
   <script src="modules/room-character-spec.js?v=0.1.0" defer></script>
   <script src="modules/room-character-store.js?v=0.1.0" defer></script>
-  <script src="modules/room-character-ui.js?v=0.2.0" defer></script>
+  <script src="modules/room-character-ui.js?v=0.2.1" defer></script>
 
   <!-- 第七层：其余功能 -->
   <script src="api-config.js?v=0.0.36" defer></script>
@@ -4633,6 +4633,21 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
           </div>
           <input type="file" id="room-char-file-input" accept="image/*" class="hidden-input">
           <input type="file" id="room-char-batch-input" accept="image/*" multiple class="hidden-input">
+        </div>
+        <!-- AI 自主生活开关 (2026-12-10): 用户原话「这个花园小屋的后台巡视最好在设置里加个开关,
+             万一有的时候或者有的用户不想玩这个, 得允许把自动巡视关掉」。
+             写的是全局设置 gardenRoomAutonomyEnabled (room-proactive.js 每轮巡视都先查它)。 -->
+        <div class="settings-section">
+          <div class="settings-item">
+            <div>
+              <label>AI 自主生活</label>
+              <div class="settings-desc">你不聊天的时候，他在小屋里自己走动、坐下、睡觉，并在聊天框里播报一句。关掉他就完全不动。</div>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="garden-room-autonomy-toggle">
+              <span class="slider"></span>
+            </label>
+          </div>
         </div>
         <div class="settings-section">
           <div id="room-char-grid" class="room-char-grid"></div>

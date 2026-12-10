@@ -3240,7 +3240,18 @@
 //   ⚠️ CACHE_VERSION 必须 bump: './modules/room-proactive.js' / './modules/room-host.js'
 //     都在预缓存清单里 (sw.js:3404-3406)。
 //   ?v= bump: room-proactive.js 0.2.0→0.2.1、room-host.js 0.2.3→0.2.4。
-const CACHE_VERSION = 'v0.2.199.0';
+// v0.2.200.0 (2026-12-10): 花园小屋「AI 自主生活」加开关 —— 放进小屋设置页 (右上角齿轮 → 我的人物)。
+//   用户原话: 「这个花园小屋的后台巡视最好在设置里加个开关,
+//     万一有的时候或者有的用户不想玩这个, 得允许把自动巡视关掉」
+//   改法:
+//     · index.html —— 「我的人物」页 (#room-character-screen) 加一个 toggle-switch
+//       (#garden-room-autonomy-toggle)。
+//     · modules/room-character-ui.js —— 回显 + 写全局设置 gardenRoomAutonomyEnabled
+//       (db.globalSettings.put), 关掉顺手 RoomProactive.stop(), 打开重新 start()
+//       (App 启动时如果是关的, room-proactive.js 压根没起定时器)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 和 ./modules/room-character-ui.js 都在预缓存清单里。
+//   ?v= bump: room-character-ui.js 0.2.0→0.2.1。
+const CACHE_VERSION = 'v0.2.200.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

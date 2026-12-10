@@ -188,12 +188,56 @@
       + '走路是每个方向 3 帧, 共 4 个方向。';
   }
 
+  // ---------------------------------------------------------------- AI 自主生活开关 (2026-12-10)
+
+  /**
+   * 小屋「AI 自主生活」开关。
+   * 【用户 2026-12-10】「这个花园小屋的后台巡视最好在设置里加个开关,
+   *   万一有的时候或者有的用户不想玩这个, 得允许把自动巡视关掉」
+   * 存的是全局设置 gardenRoomAutonomyEnabled —— room-proactive.js 每轮巡视都先查它。
+   * 没存过 = 开 (跟 getConfig() 里 `!== false` 一致)。
+   */
+  function renderAutonomyToggle() {
+    var box = el('garden-room-autonomy-toggle');
+    if (!box) return;
+    var st = hostState();
+    var settings = (st && st.globalSettings) || {};
+    box.checked = settings.gardenRoomAutonomyEnabled !== false;
+  }
+
+  async function handleAutonomyToggle(event) {
+    var on = !!event.target.checked;
+    try {
+      var st = hostState();
+      if (!st) throw new Error('宿主状态还没加载');
+      if (!st.globalSettings) st.globalSettings = {};
+      st.globalSettings.gardenRoomAutonomyEnabled = on;
+      if (global.db && global.db.globalSettings) {
+        await global.db.globalSettings.put(st.globalSettings);
+      }
+      // 立刻生效: 关掉就把定时器停掉;
+      // 打开要重新 start() —— App 启动时如果是关的, room-proactive.js 压根没起定时器,
+      // 光改设置的话得等下次打开 App 才会动。
+      var RP = global.RoomProactive;
+      if (RP) {
+        if (on) { if (typeof RP.start === 'function') RP.start(); }
+        else if (typeof RP.stop === 'function') RP.stop();
+      }
+      toast(on ? 'AI 自主生活已打开' : 'AI 自主生活已关闭');
+    } catch (error) {
+      console.error('[room-char] 存自主生活开关失败', error);
+      toast('保存失败: ' + (error.message || error), true);
+      renderAutonomyToggle();   // 存失败就把开关拨回去, 别让它看着像成功了
+    }
+  }
+
   function render() {
     revokeThumbs();
     renderTabs();
     renderName();
     renderGrid();
     renderSummary();
+    renderAutonomyToggle();
   }
 
   // ---------------------------------------------------------------- 动作
@@ -388,6 +432,14 @@
       nameSaveBtn._bound = true;
       nameSaveBtn.addEventListener('click', handleNameSave);
     }
+    // AI 自主生活开关 (2026-12-10)
+    var autonomyToggle = el('garden-room-autonomy-toggle');
+    if (autonomyToggle && !autonomyToggle._bound) {
+      autonomyToggle._bound = true;
+      autonomyToggle.addEventListener('change', handleAutonomyToggle);
+    }
+    // 先回显一次: 这一页还没打开过也要显示对 (默认是开的, 别让它看着像关的)
+    renderAutonomyToggle();
   }
 
   function ensureBound() {
