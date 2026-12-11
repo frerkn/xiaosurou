@@ -3366,7 +3366,16 @@
 //   · 收不下图的模型/嫌贵 → 把小屋设置里的「给 AI 看画面」关掉即可 (一张都不发)。
 //   ⚠️ CACHE_VERSION 必须 bump: './modules/ai-response.js' 在预缓存清单里。
 //   ?v= bump: ai-response.js 0.0.79 → 0.0.80 (index.html)。
-const CACHE_VERSION = 'v0.2.209.0';
+// 2026-12-11 v0.2.210.0 —— 修「女娃点床的休息上不了床」
+//   · 用户原话: 「女娃上不了床了, 我记得以前做过休息的, 现在只能睡觉了」
+//   · 真因: room-sandbox/room/main.js 的按钮派发只看了 slots[0] 的 actorIds;
+//     床的 rest 槽位是 [0]=restLeft(companion) [1]=restRight(owner),
+//     于是点「休息」把男娃派上了床 (睡觉的 slots[0] 正好是 owner, 所以只有睡觉正常)。
+//   · 改法: 先找【允许 owner 的那个槽位】, 找不到才退回老逻辑。
+//   · 素材一直在: assets/owner/default-padded/actions/rest.png (owner 有 rest 贴图)。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/room/main.js' 在预缓存清单里。
+//   ?v= bump: room-sandbox/index.html 里 main.js pose66 → pose67。
+const CACHE_VERSION = 'v0.2.210.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

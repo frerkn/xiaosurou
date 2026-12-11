@@ -335,11 +335,17 @@ window.addEventListener("room:interaction", (event) => {
     //   用户自己的角色 (owner = 糖糖 = 女娃)。
     //   踩过的坑: 第一版写成「取槽位里的第一个角色」, 而浴缸槽位配的是 companion
     //   → 用户点一下泡澡, 把 AI 沈清越指挥进了浴缸 (用户原话: 「怎么我也能指挥男娃了」)。
-    //   现在: 槽位允许 owner 就派 owner; 只有明确不收 owner 时才退回槽位里的第一个角色。
+    //   现在: 【任何一个】槽位允许 owner 就派 owner; 只有所有槽位都明确不收 owner 时,
+    //   才退回第一个槽位里的第一个角色。
     //   AI 那条路 (RoomServiceClient 的 companion 控制层) 仍然可以让男娃自己泡澡。
+    // 🔴 2026-12-11 修: 原来只看了 slots[0] 的 actorIds —— 床的 rest 槽位是
+    //   [0]=restLeft(companion) [1]=restRight(owner), 于是用户点「休息」把男娃派上了床,
+    //   女娃上不去 (用户原话: 「女娃上不了床了…现在只能睡觉了」)。
+    //   改成先找【允许 owner 的那个槽位】, 找不到才退回老逻辑。
     const slots = furniture.interactionSlots?.[interaction] ?? [];
-    const allowed = slots[0]?.actorIds ?? [];
-    button.dataset.actorId = allowed.includes("owner") ? "owner" : (allowed[0] ?? "owner");
+    const ownerSlot = slots.find((slot) => Array.isArray(slot.actorIds) && slot.actorIds.includes("owner"));
+    const allowed = ownerSlot?.actorIds ?? slots[0]?.actorIds ?? [];
+    button.dataset.actorId = ownerSlot ? "owner" : (allowed[0] ?? "owner");
     button.textContent = interaction === "toggle_tv"
       ? (furniture.textureState === "on" ? "关电视" : "开电视")
       : (INTERACTION_LABELS[interaction] ?? interaction);
