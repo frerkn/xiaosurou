@@ -3855,6 +3855,13 @@ ${linkedContents}
         messagesPayload = filteredHistory.map(msg => {
           // 处理系统消息（旁白和系统通知）
           if (msg.role === 'system' && !msg.isHidden) {
+            // 🔴 2026-12-11: 花园小屋的自主生活播报 → 第一人称 (同单聊, 见那儿的注释)
+            if (msg.type === 'room_autonomy') {
+              return {
+                role: 'user',
+                content: `(${formatTimestampForHistory(msg.timestamp)}) 你${msg.content}`
+              };
+            }
             if (msg.type === 'narration') {
               return {
                 role: 'user',
@@ -4909,6 +4916,22 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             }
           } catch (e) { /* 统计失败不能影响聊天 */ }
 
+          // 🔴 2026-12-11: 先把小屋现状刷成【当下的】, 再拼提示词。
+          //   为什么: 以前主聊天读的是 room-host.js 的缓存, 而那个缓存
+          //   【只在 room:ready 和动作执行后刷新】—— 小屋一直开着的时候,
+          //   AI 换了房间 / 用户换了位置, 主聊天喂给模型的还是旧数据。
+          //   用户 2026-12-11 实测: 模型在反问「你不是在客厅里站着呢嘛?
+          //   你没收到房间信息吗?」—— 它是真的没收到。
+          //   这里 await 一次刷新 → 模型拿到的永远是现在的房间/坐标/家具。
+          //   ⚠️ 开关关着时不刷 (自主生活关了 = 小屋不存在, 别白拉)。
+          try {
+            if (typeof window.gardenRoomAutonomyEnabled === 'function'
+                && window.gardenRoomAutonomyEnabled()
+                && typeof window.gardenRoomRefreshContext === 'function') {
+              await window.gardenRoomRefreshContext();
+            }
+          } catch (e) { /* 拉不到就继续, 别影响聊天 */ }
+
           let resolvedMemoryContextForPrompt = '';
           const memModeSingle = chat.settings.memoryMode || (chat.settings.enableStructuredMemory ? 'structured' : 'diary');
           // 双源注入：日记为主 + 向量为辅 (任何模式都生效)
@@ -4969,7 +4992,9 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
               : '',
             // 花园小屋 (2026-12-07): 让 AI 知道自己住在花园小屋里、屋里有啥家具、
             // 以及能用什么指令指挥自己走动/坐下/说话。
-            // ⚠️ 小屋从没被打开过时这段是空的 —— AI 就不会乱发指令。
+            // 🔴 2026-12-11: 上面对话循环已经 await 过一次 gardenRoomRefreshContext(),
+            //   所以这里读到的是【当下】的房间/坐标/家具/全屋清单, 不是旧缓存。
+            //   「AI 自主生活」开关关着时这两段都是空 —— 小屋对他不存在。
             'gardenRoomContext': (typeof window.gardenRoomContext === 'function')
               ? window.gardenRoomContext()
               : '',
@@ -5041,6 +5066,18 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           messagesPayload = filteredHistory.map(msg => {
             // 处理系统消息（旁白和系统通知）
             if (msg.role === 'system' && !msg.isHidden) {
+              // 🔴 2026-12-11: 花园小屋的自主生活播报 (role:'system' + type:'room_autonomy')
+              //   用户原话: 「主API不会认为那是自己干的, 会说那是系统巡视按他上去的, 太出戏了」
+              //   → 以前用 type:'narration' → 转成「[旁白] （沈清越）走到卧室」
+              //     【旁白】= 第三方视角 → 主 AI 觉得是「系统/别人」干的。
+              //   → 现在转成【第一人称】: 「你走到卧室，躺到床上 —— 想睡一会儿」
+              //     一读就懂这是【自己】干的, 不会再说「那是系统巡视」。
+              if (msg.type === 'room_autonomy') {
+                return {
+                  role: 'user',
+                  content: `(${formatTimestampForHistory(msg.timestamp)}) 你${msg.content}`
+                };
+              }
               if (msg.type === 'narration') {
                 return {
                   role: 'user',

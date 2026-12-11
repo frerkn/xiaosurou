@@ -708,9 +708,20 @@ ${(p && p.houseMapText) || ''}
   }
 
   /**
-   * 把「他做了什么」拼成一句播报 (不含角色名)。
+   * 把「他做了什么」拼成一句播报 —— 【第一人称, 自己的口吻】。
    *
-   * 例: 「走到卧室, 躺到粉色欧式大床上」
+   * 🔴 2026-12-11 用户原话 (实测截图):
+   *   主聊天框里看见后台巡视做了什么, 主 API 不认为那是自己干的,
+   *   会说「那是系统巡视按他上去的」, 太出戏。
+   *   → 根因: 播报是 role:'system' + type:'narration',
+   *     进 AI 历史时被转成「(ts) [旁白] （沈清越）走到卧室」——
+   *     【旁白】= 第三方视角 = 「有人替我做了这件事」。
+   *   → 改法: 播报正文改成【他自己讲自己做的事】(第一人称 + 心里话),
+   *     并且用独立的 type (room_autonomy) —— ai-response.js 那边
+   *     转成「(ts) 你走到卧室，躺到床上 —— 想睡一会儿」,
+   *     一读就懂是自己干的, 不是旁白。
+   *
+   * 例: 「走到卧室，躺到粉色欧式大床上」
    *
    * @param {object} action 已解析的动作 {action:'use', furnitureId, interaction}
    * @param {Array} houseMap 全屋清单 (拿家具中文名 + 家具在哪间房)
@@ -724,6 +735,7 @@ ${(p && p.houseMapText) || ''}
       const room = roomLabel((found && found.roomId) || fallbackRoomId || '');
       const maker = ACTION_PHRASES[action.interaction];
       const phrase = maker ? maker(furn) : '在' + furn + '旁边待着';
+      // 第一人称: 「走到卧室，躺到粉色欧式大床上」
       return '走到' + (room || '屋里') + '，' + phrase;
     }
     if (action.action === 'stop') return '停下现在做的事';
@@ -774,14 +786,23 @@ ${(p && p.houseMapText) || ''}
       }
     } catch (e) { /* ignore */ }
     if (!name) name = chat.name || 'AI';
-    // 心理活动跟在后面: 「（沈清越）走到卧室，躺到床上 —— 想睡一会儿」
+    // 心理活动跟在后面: 「走到卧室，躺到床上 —— 想睡一会儿」
     //   【用户 2026-12-10】「把台词换成一句简单的心理活动, 并把这句一起发进播报」
     const tail = cleanThought(thought);
-    const content = '（' + name + '）' + body + (tail ? ' —— ' + tail : '');
+    // 🔴 2026-12-11 用户原话: 「在主聊天框里看见后台巡视的后台API做了什么举动,
+    //   主API不会认为那是自己干的, 会说那是系统巡视按他上去的, 太出戏了」
+    //   → 原来是「（沈清越）走到卧室」+ type:'narration' → 进历史变成「[旁白] …」
+    //     【旁白】= 第三方视角 → 主 AI 觉得是「别人/系统」干的。
+    //   → 现在改成【他自己的口吻】: 正文去掉「（名字）」前缀, 变成第一人称;
+    //     type 换成独立的 'room_autonomy' —— ai-response.js 那边转成
+    //     「(ts) 你走到卧室，躺到床上 —— 想睡一会儿」→ 一读就懂是自己干的。
+    //   → 角色名还是要留着 (给用户看的界面用), 所以放 displayName 字段。
+    const content = body + (tail ? ' —— ' + tail : '');
     const msg = {
       role: 'system',
-      type: 'narration',
+      type: 'room_autonomy',
       content,
+      displayName: name,
       timestamp: Date.now(),
       proactive: true,
       source: 'room-autonomy-notice'
@@ -789,8 +810,7 @@ ${(p && p.houseMapText) || ''}
       //   【用户 2026-12-10 改口】「如果是聊天时不巡视的话, 那个播报就要进入聊天上下文哦」
       //   → 聊天时 AI 本来就不巡视了 (isMainChatBusy), 不会再有「一边聊一边他在那边活动」;
       //     反过来 AI 得知道自己在小屋里干过什么 —— 你问「你刚才干嘛去了」它才答得上来。
-      //   → ai-response.js:5041-5063 会把 system/narration 转成「(ts) [旁白] xxx」的 user 行,
-      //     不会变成非法 role。
+      //   → ai-response.js 会把 role:'system' 的消息转成 user 行, 不会变成非法 role。
     };
     const ok = await pushChatMessage(chat, msg);
     if (ok) console.log('[花园小屋] 📢 播报: ' + content);

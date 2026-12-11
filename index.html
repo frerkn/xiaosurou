@@ -164,14 +164,14 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/message-store.js?v=0.0.38" defer></script>
   <!-- 第三层：核心聊天功能 -->
   <script src="modules/chat-list.js?v=0.0.40" defer></script>
-  <script src="modules/chat-interface.js?v=0.0.40" defer></script>
+  <script src="modules/chat-interface.js?v=0.0.41" defer></script>
   <script src="modules/chat-input.js?v=0.0.36" defer></script>
   <!-- 第四层：AI 核心 -->
   <!-- 🆕 2026-12-05 口头禅监测器 + 动态风格锚 (统计这个模型刚说的话, 找出它重复的词/句式)
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
   <script src="modules/style-selfcheck.js?v=0.0.12" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.3" defer></script>
-  <script src="modules/ai-response.js?v=0.0.77" defer></script>
+  <script src="modules/ai-response.js?v=0.0.78" defer></script>
   <script src="modules/ai-group.js?v=0.0.54" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
@@ -218,7 +218,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
        (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
        2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
-  <script src="modules/room-host.js?v=0.2.4" defer></script>
+  <script src="modules/room-host.js?v=0.2.6" defer></script>
   <!-- AI 的话 → 花园小屋指令 (2026-12-07):
        AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
        这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
@@ -230,7 +230,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        (2026-12-10: 10 分钟 → 5 分钟; 主聊天在聊的时候整轮不巡视, 停聊 5 分钟才恢复;
         PWA 激活立刻先跑一次 —— 跟宠物屋一个套路。)
        跟现有的应用内主动消息巡视 (in-app-proactive-patrol.js) 一个套路。 -->
-  <script src="modules/room-proactive.js?v=0.2.3" defer></script>
+  <script src="modules/room-proactive.js?v=0.2.4" defer></script>
   <!-- 我的人物 (2026-12-07): 花园小屋的人物素材上传页。
        别的玩家可以在这一页上传自己的人物图 —— 不用打包、不用起文件名,
        选完自动缩放到房间规定的画布并压缩。

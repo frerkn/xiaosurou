@@ -3299,7 +3299,43 @@
 //     表现成: 唱片塌成 0 高 + 封面 display:none + 唱臂变成普通方块, 只剩一根白杆悬在玻璃框里。
 //   改法: css/features-2.css 末尾原样找回那几段规则 (原文件里是顶层作用域)。
 //   ⚠️ CACHE_VERSION 必须 bump; ?v= bump: features-2.css 0.0.37→0.0.38。
-const CACHE_VERSION = 'v0.2.204.0';
+// 2026-12-11 v0.2.205.0 —— 主聊天 API 认识小屋里 (用户实测反馈)
+//   · 现象: 他在小屋沙盒里跟 AI 说话, 主 API 不知道自己住在屋里, 不知道自己在哪间房哪个位置,
+//     不知道屋里有啥家具、不知道用户(糖糖)在哪, 让他去别的房间就说「没告诉我命令是什么」。
+//   · 根因①: 主聊天读的是 room-host.js 的缓存, 而那个缓存【只在 room:ready 和动作执行后刷新】
+//     —— 小屋一直开着时, AI 换了房间/用户换了位置, 喂给模型的还是旧数据。
+//     → 现在缓存 20 秒过期就重拉, 且 ai-response.js 拼提示词前 await 一次刷新。
+//   · 根因②: 缓存内容本身只有「当前这间的家具 + 当前这间的门」。
+//     → 现在加: 你的坐标、用户的位置、全屋房间清单、全屋的门 (跨房间就靠它)。
+//   · 根因③: 巡视播报是 type:'narration' → 进历史变「[旁白] (沈清越)走到卧室」
+//     → 模型觉得那是「系统巡视」干的, 不认领。→ 改成独立 type 'room_autonomy',
+//       界面带角色名, AI 上下文转成第一人称「你走到卧室…」。
+//   · 开关为准: 「AI 自主生活」开关关着 = 小屋对他不存在 (提示词里一个字不提)。
+//   · ?v= bump: chat-interface.js 0.0.40→0.0.41、ai-response.js 0.0.77→0.0.78、
+//     room-host.js 0.2.4→0.2.5、room-proactive.js 0.2.3→0.2.4。
+//   ⚠️ CACHE_VERSION 必须 bump: './modules/room-host.js' / './modules/room-proactive.js'
+//     都在预缓存清单里。
+// 2026-12-11 v0.2.206.0 —— 补上「家具位置」这一格 (上一笔 v0.2.205.0 的沙盒侧尾巴)
+//   · 现象: 上下文里「这屋里有这些可以用的东西」那几行, 家具【永远没有位置】。
+//   · 根因: 沙盒 describeRoom() 取的是 st.x / st.y, 而家具 state 里根本没有这两个字段
+//     (位置在 state.position = 贴图底边中点的世界像素, state.footprint = 16px 一格的格子坐标)
+//     → x / y 永远是 null → 宿主拼提示词时那一段直接不输出位置。
+//   · 改法: room-sandbox/room/scenes/RoomScene.js —— 改报 footprint 的格子坐标,
+//     和角色位置 (state.position = 格子) 同一套单位; 宿主文案同步成「位置：格子 (x=, y=)」。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js' 都在预缓存清单里 (且不带 ?v=, SW 对它是 cache-first)。
+//   ?v= bump: room-sandbox/index.html 里 main.js pose64→pose65; room/main.js 里
+//     RoomScene.js pose65→pose66。
+// 2026-12-11 v0.2.207.0 —— 给 AI 加「用户娃在做什么」的提示 (上一笔 v0.2.206.0 的后续)
+//   · 用户原话: 「还有再给AI一个用户娃在做什么的提示, 比如睡觉, 比如休息什么的」
+//   · 数据本来就有 (沙盒 state.characters[].activity / .active_furniture_id / .interaction),
+//     以前只是没喂给模型 —— 模型只知道用户在客厅 (32,70), 不知道他在睡觉。
+//   · 改法: modules/room-host.js 加 ACTIVITY_LABELS / INTERACTION_LABELS / furnitureIndex /
+//     describeOwnerDoing, 上下文里那行变成
+//     「「用户」现在在**卧室**，格子 (x=30, y=40)，正在**睡觉**（在「粉色欧式大床」上）。」
+//   ⚠️ CACHE_VERSION 必须 bump: './modules/room-host.js' 在预缓存清单里。
+//   ?v= bump: room-host.js 0.2.5 → 0.2.6 (index.html)。
+const CACHE_VERSION = 'v0.2.207.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

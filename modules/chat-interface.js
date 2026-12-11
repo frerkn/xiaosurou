@@ -938,7 +938,7 @@
 
     // 【主屏幕QQ undefined过滤】如果是AI消息且内容为空或undefined，直接返回null不显示
     if (msg.role === 'assistant' && msg.type !== 'recalled_message' && msg.type !== 'post_deleted_notice' &&
-      msg.type !== 'narration' && msg.type !== 'pat_message' && !msg.type?.startsWith('waimai_') &&
+      msg.type !== 'narration' && msg.type !== 'room_autonomy' && msg.type !== 'pat_message' && !msg.type?.startsWith('waimai_') &&
       msg.type !== 'red_packet' && msg.type !== 'transfer' && msg.type !== 'poll' && msg.type !== 'gift' &&
       msg.type !== 'kinship_request' && msg.type !== 'synth_music' && msg.type !== 'naiimag' && msg.type !== 'realimag' && msg.type !== 'googleimag' && msg.type !== 'openaiimag' &&
       msg.type !== 'ai_image' && msg.type !== 'user_photo' && msg.type !== 'couple_invite' && msg.type !== 'couple_invite_response') {
@@ -985,6 +985,33 @@
 
     if (msg.isHidden && !chat.settings.showHiddenMessages) {
       return null;
+    }
+    // 🔴 2026-12-11: 花园小屋的自主生活播报 —— 独立 type 'room_autonomy'
+    //   用户原话: 「在主聊天框里看见后台巡视的后台API做了什么举动, 主API不会认为那是自己干的」
+    //   → 以前复用 type:'narration' → 界面上是灰色斜体居中一行, 像系统公告;
+    //     AI 上下文里也变成「[旁白] …」→ 第三方视角。
+    //   → 现在独立成一个 type: 界面上带角色名, AI 上下文里转成第一人称「你…」。
+    if (msg.type === 'room_autonomy') {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'message-wrapper system-pat room-autonomy-wrapper';
+      wrapper.dataset.timestamp = msg.timestamp;
+      const bubble = document.createElement('div');
+      bubble.className = 'message-bubble system-bubble room-autonomy-bubble';
+      bubble.dataset.timestamp = msg.timestamp;
+      const who = document.createElement('span');
+      who.className = 'room-autonomy-name';
+      who.textContent = (msg.displayName || 'AI') + '：';
+      const body = document.createElement('span');
+      body.className = 'room-autonomy-text';
+      body.textContent = msg.content;
+      bubble.appendChild(who);
+      bubble.appendChild(body);
+      wrapper.appendChild(bubble);
+      addLongPressListener(wrapper, () => showMessageActions(msg.timestamp));
+      wrapper.addEventListener('click', () => {
+        if (isSelectionMode) toggleMessageSelection(msg.timestamp);
+      });
+      return wrapper;
     }
     if (msg.type === 'narration') {
       const wrapper = document.createElement('div');

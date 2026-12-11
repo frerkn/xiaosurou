@@ -2189,12 +2189,17 @@ export class RoomScene extends Phaser.Scene {
       // 例: id='home-stool-1' asset='stool' → 「吧凳」, 不是「home-stool-1」。
       const asset = st.asset || "";
       const label = (asset && FURNITURE_NAMES[asset]) || FURNITURE_NAMES[id] || id;
+      // 2026-12-11: 家具坐标以前取 st.x / st.y —— 但家具 state 里【从来没有】这两个字段
+      //   (位置在 state.position = 贴图底边中点的【世界像素】, state.footprint = 16px 一格的【格子坐标】),
+      //   所以 x / y 永远是 null → 宿主拼给主 API 的上下文里「家具位置」一直是空的。
+      //   现在改成报格子坐标 (footprint 左上角那一格), 和角色位置 (state.position = 格子) 同一套单位。
+      const fp = st.footprint || null;
       furniture.push({
         id: id,
         label: label,
         interactions: Array.isArray(st.interactions) ? st.interactions.slice() : [],
-        x: st.x ?? null,
-        y: st.y ?? null,
+        x: fp && Number.isFinite(Number(fp.x)) ? Number(fp.x) : (st.x ?? null),
+        y: fp && Number.isFinite(Number(fp.y)) ? Number(fp.y) : (st.y ?? null),
       });
     }
     const doors = [];

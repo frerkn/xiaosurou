@@ -38,6 +38,18 @@
   var cachedContextAt = 0;
   /** 只有小屋开着时才把「行动指令」那段给 AI —— 没住进屋就别教它发号施令。 */
   var cachedRulesEnabled = false;
+  /**
+   * 上下文缓存多久算过期 (毫秒)。
+   *
+   * 🔴 2026-12-11: 以前这个缓存【只在 room:ready 和动作执行后刷新】——
+   *   小屋一直开着的时候, AI 换了房间 / 用户换了位置, 主聊天喂给模型的
+   *   还是几十分钟前的旧数据 → 模型「不知道自己住哪」, 还会说「你没收到房间信息吗?」
+   *   (用户 2026-12-11 实测截图)。
+   *   → 现在改成【过期就重拉】, 主聊天取上下文时顺手刷一下。
+   */
+  var CONTEXT_TTL_MS = 20000;
+  /** 拉上下文时的并发锁 (别同时发一堆 describe/state 过去)。 */
+  var contextRefreshing = null;
 
   /**
    * 房间 id -> 中文名。
@@ -53,6 +65,89 @@
     bathroom: '卫生间',
     garden: '花园'
   };
+
+  /**
+   * 角色活动名 -> 中文。
+   *
+   * 🔴 2026-12-11 用户原话: 「还有再给AI一个用户娃在做什么的提示, 比如睡觉, 比如休息什么的」
+   *   词表跟沙盒 main.js 的 ACTIVITY_LABELS 对齐 (源: RoomServiceClient 的 ACTIVITY_BY_ACTION:
+   *   idle / moving / sit / sleep / rest / work / read / watch_tv)。
+   *   以前这些词沙盒早就报上来了, 只是没喂给模型。
+   */
+  var ACTIVITY_LABELS = {
+    idle: '闲着',
+    moving: '走动',
+    sit: '坐着',
+    sleep: '睡觉',
+    rest: '休息',
+    work: '干活',
+    read: '看书',
+    watch_tv: '看电视',
+    sleep_together: '一起睡觉',
+    rest_together: '一起休息',
+    sit_together: '一起坐着',
+    work_together: '一起干活',
+    read_together: '一起看书'
+  };
+
+  /** 交互动作 -> 中文 (跟沙盒 main.js 的 INTERACTION_LABELS 同一套词)。 */
+  var INTERACTION_LABELS = {
+    sleep: '睡觉',
+    rest: '休息',
+    sit: '坐下',
+    sit_bar: '坐下',
+    work: '工作',
+    read: '看书',
+    toggle_tv: '开关电视',
+    bathe: '泡澡'
+  };
+
+  /**
+   * 家具 id -> {label, roomId}。
+   *
+   * 用来把 characters[].active_furniture_id 翻成「粉色欧式大床」这种中文 ——
+   * 不然模型只看到 home-bed-1 这种 id, 不知道那是床还是柜子。
+   * 当前这间的家具 (describe) 优先于全屋清单 (houseMap)。
+   */
+  function furnitureIndex(describe, houseMap) {
+    var index = {};
+    var add = function (list, roomId) {
+      if (!list || !list.length) return;
+      for (var i = 0; i < list.length; i++) {
+        var f = list[i];
+        if (f && f.id && !index[f.id]) {
+          index[f.id] = { label: f.label || f.id, roomId: roomId, interactions: f.interactions || [] };
+        }
+      }
+    };
+    if (describe) add(describe.furniture, describe.room);
+    if (houseMap && houseMap.length) {
+      for (var r = 0; r < houseMap.length; r++) {
+        if (houseMap[r]) add(houseMap[r].furniture, houseMap[r].roomId);
+      }
+    }
+    return index;
+  }
+
+  /**
+   * 用户那个小人现在在干什么 -> 给模型看的一句中文。
+   *
+   * 2026-12-11 用户: 「再给AI一个用户娃在做什么的提示, 比如睡觉, 比如休息什么的」
+   * @returns {string} 空 = 没在做什么 (闲着)
+   */
+  function describeOwnerDoing(owner, furnIndex) {
+    if (!owner) return '';
+    var activity = String(owner.activity || '');
+    if (!activity || activity === 'idle') return '';
+    var label = ACTIVITY_LABELS[activity] || '';
+    if (!label) label = INTERACTION_LABELS[String(owner.interaction || '')] || '';
+    if (!label) return '';
+    var furnId = String(owner.active_furniture_id || '');
+    var furn = furnId && furnIndex ? furnIndex[furnId] : null;
+    var text = '**' + label + '**';
+    if (furn) text += '（在「' + furn.label + '」上）';
+    return text;
+  }
 
   /** 全屋地图缓存 (每间房 + 能交互的家具) —— 自主生活提示词要靠它。 */
   var cachedHouseMap = null;
@@ -402,6 +497,25 @@
   // ---------------------------------------------------------------- 提示词上下文
 
   /**
+   * 「AI 自主生活」开关开着没。
+   *
+   * 【用户 2026-12-11 原话】
+   *   「设置里不是有个开关吗, 开关没关他就住在小屋里, 关了就没这回事」
+   *   → 开关 = 「他是不是住在这间屋子里」的总开关。
+   *   → 关了 = 小屋对他不存在 (提示词里一个字都不提)。
+   *   → 开了 = 他就住在这儿, 哪怕小屋这会儿没开着。
+   *
+   * 【为什么不能只看「小屋开没开」】
+   *   小屋没开 ≠ 他不住这儿 —— 他只是这会儿不在家 (后台巡视照样在屋里生活)。
+   *   以前用「小屋开着没」当条件 → 他没打开小屋时, 主聊天里小屋那段整个是空的
+   *   → 模型压根不知道自己有家。
+   */
+  function autonomyEnabled() {
+    var gs = (global.state && global.state.globalSettings) || {};
+    return gs.gardenRoomAutonomyEnabled !== false;
+  }
+
+  /**
    * 拼一段给 AI 看的「花园小屋现状」。
    *
    * 跟宠物屋的 getCachedContext 一个套路: 聊天拼提示词时是同步取值的,
@@ -411,7 +525,7 @@
    *   gardenRoomContext     → 情景 (Part 2): 我住哪、屋里有啥
    *   gardenRoomActionRules → 能力 (Part 3): 我能下什么指令、怎么写
    */
-  function buildSceneContext(describe, state, identity, roomOpen) {
+  function buildSceneContext(describe, state, identity, roomOpen, houseMap) {
     var lines = [];
     lines.push('');
     lines.push('# 花园小屋');
@@ -422,7 +536,7 @@
       if (!roomOpen) {
         lines.push('- 小屋现在是关着的 (用户没进屋)。你不能真的走过去。');
       } else {
-        lines.push('- 小屋开着, 但暂时读不到屋里的家具 (你只知道自己住在这儿)。');
+        lines.push('- 小屋开着, 但暂时读不到屋里的家具 (你只知道自己住这儿)。');
       }
       return lines.join('\n');
     }
@@ -430,29 +544,125 @@
     var roomLabel = ROOM_LABELS[describe.room] || describe.room;
     lines.push('- 你现在在**' + roomLabel + '**。');
 
+    // ---- ① 你自己的坐标 + 在干什么 ----
+    //   用户 2026-12-11: 「不知道自己在哪个房间哪个位置」
+    var me = null;
+    var owner = null;
     if (state && state.characters && state.characters.length) {
       for (var i = 0; i < state.characters.length; i++) {
         var c = state.characters[i];
-        if (c.id === 'companion' && c.display_name) {
-          lines.push('- 你的名字在小屋里显示为「' + c.display_name + '」。');
+        if (c.id === 'companion') {
+          me = c;
+          if (c.display_name) {
+            lines.push('- 你的名字在小屋里显示为「' + c.display_name + '」。');
+          }
+        } else if (c.id === 'owner') {
+          owner = c;
         }
       }
     }
+    if (me) {
+      var mePos = me.position || null;
+      lines.push('- 你现在站的位置：格子 (x=' + (mePos && mePos.x != null ? mePos.x : '?')
+        + ', y=' + (mePos && mePos.y != null ? mePos.y : '?') + ')。');
+      if (me.active_furniture_id) {
+        lines.push('- 你正用着「' + (me.active_furniture_id) + '」'
+          + (me.interaction ? '（' + me.interaction + '）' : '') + '。');
+      } else if (me.activity && me.activity !== 'idle') {
+        lines.push('- 你现在的状态：' + me.activity + '。');
+      }
+    }
 
+    // ---- ② 用户(糖糖)在哪 + 在干什么 ----
+    //   用户 2026-12-11: 「以及我(用户角色)在哪个位置是一概不知」
+    //   同日又加: 「再给AI一个用户娃在做什么的提示, 比如睡觉, 比如休息什么的」
+    var furnIndex = furnitureIndex(describe, houseMap);
+    if (owner) {
+      var ownerRoom = ROOM_LABELS[owner.current_room] || owner.current_room || '';
+      var ownerPos = owner.position || null;
+      var ownerDoing = describeOwnerDoing(owner, furnIndex);
+      if (ownerRoom) {
+        lines.push('- 「' + (identity.owner.name || '用户') + '」现在在**' + ownerRoom + '**'
+          + (ownerPos && ownerPos.x != null
+            ? '，格子 (x=' + ownerPos.x + ', y=' + ownerPos.y + ')'
+            : '')
+          + (ownerDoing ? '，正在' + ownerDoing : '')
+          + '。');
+      } else {
+        lines.push('- 「' + (identity.owner.name || '用户') + '」这会儿不在屋里。');
+      }
+    }
+
+    // ---- ③ 当前房间的家具 (带坐标) ----
     if (describe.furniture && describe.furniture.length) {
       lines.push('- 这屋里有这些可以用的东西：');
       for (var f = 0; f < describe.furniture.length; f++) {
         var item = describe.furniture[f];
         var acts = (item.interactions && item.interactions.length) ? item.interactions.join(' / ') : '';
-        lines.push('  · ' + item.label + '（' + item.id + '）' + (acts ? ' —— 可以：' + acts : ''));
+        var pos = (item.x != null && item.y != null) ? '，位置：格子 (x=' + item.x + ', y=' + item.y + ')' : '';
+        lines.push('  · ' + item.label + '（' + item.id + '）' + pos
+          + (acts ? ' —— 可以：' + acts : ''));
       }
     }
 
+    // ---- ④ 当前房间的门 ----
     if (describe.doors && describe.doors.length) {
       lines.push('- 能走的门：');
       for (var dd = 0; dd < describe.doors.length; dd++) {
         var door = describe.doors[dd];
-        lines.push('  · ' + door.label + '（' + door.id + '）→ ' + (door.targetRoom || ''));
+        lines.push('  · ' + (door.label || (ROOM_LABELS[door.targetRoom] || door.targetRoom) || '门')
+          + '（' + door.id + '）→ ' + (ROOM_LABELS[door.targetRoom] || door.targetRoom || ''));
+      }
+    }
+
+    // ---- ⑤ 【全屋】清单 (别的房间有什么 + 全屋门) ----
+    //   🔴 2026-12-11 用户实测: 主 API 只会「从客厅去卧室」(同房间家具),
+    //     跨房间就卡住 → 然后开始猛调 MCP 工具找路。
+    //     根因: 它只有【当前这间房】的家具和门, 根本不知道卧室有床。
+    //     副 API 知道 (room-proactive.js 走 gardenRoomHouseMap 全屋清单),
+    //     主聊天这条线没接 → 现在接上。
+    if (houseMap && houseMap.length) {
+      lines.push('');
+      lines.push('- **这间屋子一共有这些房间**（你现在在' + roomLabel + '）：');
+      for (var hr = 0; hr < houseMap.length; hr++) {
+        var hroom = houseMap[hr];
+        var hLabel = ROOM_LABELS[hroom.roomId] || hroom.roomId;
+        var hIsHere = hroom.roomId === describe.room;
+        var hFurn = hroom.furniture || [];
+        if (!hFurn.length) {
+          lines.push('  · ' + hLabel + (hIsHere ? '（你现在就在这儿）' : '（空的，没有能交互的东西）'));
+        } else {
+          var hLines = [];
+          for (var hf = 0; hf < hFurn.length; hf++) {
+            var hItem = hFurn[hf];
+            var hActs = (hItem.interactions && hItem.interactions.length) ? hItem.interactions.join(' / ') : '';
+            hLines.push(hItem.label + (hActs ? '（可以：' + hActs + '）' : ''));
+          }
+          lines.push('  · ' + hLabel + (hIsHere ? '（你现在就在这儿）' : '') + '：' + hLines.join('、'));
+        }
+      }
+      // 全屋的门 —— 跨房间就靠它 (enter 要 door_id)
+      var allDoors = [];
+      for (var ar = 0; ar < houseMap.length; ar++) {
+        var aroom = houseMap[ar];
+        var aDoors = aroom.doors || [];
+        for (var ad = 0; ad < aDoors.length; ad++) {
+          var aDoor = aDoors[ad];
+          allDoors.push({
+            from: aroom.roomId,
+            id: aDoor.id,
+            target: aDoor.targetRoom
+          });
+        }
+      }
+      if (allDoors.length) {
+        lines.push('');
+        lines.push('- **这间屋子所有的门**（从哪扇门能走到哪）：');
+        for (var ad2 = 0; ad2 < allDoors.length; ad2++) {
+          var dr = allDoors[ad2];
+          lines.push('  · 在' + (ROOM_LABELS[dr.from] || dr.from) + '用门「' + dr.id + '」→ 走到'
+            + (ROOM_LABELS[dr.target] || dr.target || ''));
+        }
       }
     }
     lines.push('');
@@ -461,7 +671,6 @@
 
   /** 花园小屋的指令语法 (固定文案, 跟宠物屋「照顾小窝的规则」一个位置)。 */
   function buildActionRules() {
-    if (!cachedRulesEnabled) return '';
     var lines = [];
     lines.push('');
     lines.push('## 花园小屋的行动指令');
@@ -474,6 +683,9 @@
     lines.push('    也可以走到格子：`{"type":"room_action","action":"move","target":{"kind":"tile","x":50,"y":70}}`');
     lines.push('  · `use`   —— 用家具（坐下/躺下/休息）。`{"type":"room_action","action":"use","furniture_id":"sofa","interaction":"sit"}`');
     lines.push('  · `enter` —— 进别的房间。`{"type":"room_action","action":"enter","door_id":"bedroom-home-door"}`');
+    lines.push('    ⚠️ 跨房间: `enter` 的 `door_id` **必须用上面「这间屋子所有的门」里列出来的那个 id**,');
+    lines.push('       不要自己编, 也不要拿家具 id 冒充。门在哪间房, 就先走到那间房再用那扇门。');
+    lines.push('    ⚠️ 别用别间房的家具直接 `use` —— 跨房间要先 `enter` 过去, 再 `use`。');
     lines.push('  · `say`  —— 说一句话（会冒在你头顶的气泡里）。`{"type":"room_action","action":"say","text":"我坐这儿歇会儿"}`');
     lines.push('  · `stop` —— 停下当前动作。`{"type":"room_action","action":"stop"}`');
     lines.push('- 用 `room_action` 之后，请在同一条 text 里顺带提一句这件小事，让它像是真的发生在你们之间。');
@@ -495,7 +707,15 @@
         if (s && s.ok) state = s.state;
       }
       var open = !!(frame && ready);
-      cachedContext = buildSceneContext(describe, state, identity, open);
+      // 全屋清单 (别的房间有什么 + 全屋的门) —— 主聊天跨房间就靠它
+      var houseMap = null;
+      if (open) {
+        try {
+          var hm = await requestCommand({ kind: 'houseMap' }, 8000);
+          if (hm && hm.ok && hm.state && Array.isArray(hm.state.rooms)) houseMap = hm.state.rooms;
+        } catch (e) { /* ignore */ }
+      }
+      cachedContext = buildSceneContext(describe, state, identity, open, houseMap);
       cachedRulesEnabled = open;
       cachedContextAt = Date.now();
     } catch (e) {
@@ -504,12 +724,45 @@
     return cachedContext;
   }
 
+  /**
+   * 主聊天拿小屋上下文。
+   *
+   * 🔴 2026-12-11 用户原话:
+   *   「我通过小屋沙盒跟他说话, 他既不知道自己就存在于屋里, 也不知道自己在哪个房间哪个位置」
+   *   「你不是在客厅里站着呢嘛? 你没收到房间信息吗?」  ← 模型在反问
+   *   → 根因: 这个缓存以前【只在 room:ready 刷新一次】, 小屋一直开着的时候
+   *     喂给模型的一直是旧数据。
+   *   → 现在: 缓存超过 CONTEXT_TTL_MS 就重新拉一遍。
+   *
+   * 【开关为准】(用户 2026-12-11)
+   *   「开关没关他就住在小屋里, 关了就没这回事」
+   *   → 自主生活开关关着 = 小屋对他不存在 → 这段留空。
+   *   → 开着 = 他就住在这儿, 小屋没开着也照样说 (他只是这会儿不在家)。
+   */
   function getCachedContext() {
+    // 自主生活关了 → 小屋对他不存在, 一个字都不提
+    if (!autonomyEnabled()) return '';
+    // 缓存过期 → 重新拉 (不 await, 这里必须同步返回 —— 提示词是同步拼的)
+    if (frame && ready && cachedContextAt && (Date.now() - cachedContextAt) > CONTEXT_TTL_MS) {
+      if (!contextRefreshing) {
+        contextRefreshing = refreshContext().catch(function () { /* ignore */ })
+          .then(function () { contextRefreshing = null; });
+      }
+    }
     return cachedContext;
   }
 
+  /**
+   * 主聊天拿「行动指令」那段。
+   *
+   * 【开关为准】同 getCachedContext —— 自主生活关了, 就不教他发号施令。
+   * 【小屋关着也给】(用户 2026-12-11)
+   *   以前是「小屋开着才给」→ 但他不住在这儿的时候反而该知道怎么操作,
+   *   因为他会自己在屋里生活 (后台巡视走的就是这条路)。
+   */
   function getCachedActionRules() {
-    return cachedRulesEnabled ? buildActionRules() : '';
+    if (!autonomyEnabled()) return '';
+    return buildActionRules();
   }
 
   // ---------------------------------------------------------------- 小屋聊天
@@ -790,4 +1043,6 @@
   global.gardenRoomRefreshContext = refreshContext;
   global.gardenRoomContext = getCachedContext;
   global.gardenRoomActionRules = getCachedActionRules;
+  // 2026-12-11: 「AI 自主生活」开关开着没 —— 主聊天和小屋都以它为准
+  global.gardenRoomAutonomyEnabled = autonomyEnabled;
 })(window);

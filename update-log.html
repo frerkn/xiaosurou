@@ -166,11 +166,31 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.95 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.95</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">他在小屋里住着 —— 现在主聊天里的他也知道了</div>
+        <ul class="item-list">
+          <li><strong>他终于知道自己住哪儿了</strong> —— 原话：<strong>「我通过小屋沙盒跟他说话，他既不知道自己就存在于屋里，也不知道自己在哪个房间哪个位置」</strong>。查出来主聊天喂给模型的是一份<strong>缓存</strong>，而那份缓存<strong>只在小屋刚打开那一次刷新</strong> —— 小屋一直开着的时候，他换了房间、您换了位置，模型拿到的还是几十秒前的旧数据，所以它会反问「你没收到房间信息吗？」</li>
+          <li><strong>现在喂给模型的是当下的状态</strong> —— 缓存 20 秒过期就重拉一次，而且每次拼提示词前先等它刷完。他现在知道：<strong>自己站在哪个格子、这屋有哪些家具（带位置）、您在哪个格子</strong>。</li>
+          <li><strong>顺带修了一个「家具位置一直是空的」</strong> —— 家具数据里<strong>压根没有那两个坐标字段</strong>，所以「带位置」以前是句空话。现在按<strong>格子坐标</strong>报给他，跟他自己的位置同一套单位，他才能分清「沙发在门口、床在里屋」。</li>
+          <li><strong>他在屋里也知道你在干嘛</strong> —— 您说的：<strong>「还有再给AI一个用户娃在做什么的提示，比如睡觉，比如休息什么的」</strong>。以前他只知道您在<strong>哪间房、哪个格子</strong>，不知道您是<strong>在睡觉还是在沙发上看书</strong>；现在沙盒报上来的动作都翻译成中文喂给他：<strong>「「用户」现在在卧室，正在睡觉（在「粉色欧式大床」上）」</strong>。</li>
+          <li><strong>别的房间也告诉他了</strong> —— 以前他只知道当前这间屋的家具，所以「去卧室」他根本不知道卧室有床，只能在客厅里打转。现在给他<strong>全屋的房间清单和所有的门</strong>，跨房间的指令也讲清楚了：<strong>要用清单里那扇门的门牌号，不能自己编</strong>。</li>
+          <li><strong>换房间不再靠瞎试了</strong> —— 您之前看到「每次想换房间就疯狂调用高度地图 MCP」，那是因为正规指令没给全，模型只好拿别的工具找路。指令修好之后，就不需要再乱找了。</li>
+          <li><strong>他认领巡视播报了</strong> —— 原话：<strong>「在主聊天框里看见后台巡视做了什么，主API不会认为那是自己干的，会说那是系统巡视按他上去的，太出戏了」</strong>。以前播报是「旁白」格式，模型读着像别人替他做的事；现在改成<strong>他自己的口吻</strong>，界面上带他的名字，读起来就是他自己在讲自己做的事。</li>
+          <li><strong>跟着那个开关走</strong> —— 您说的：<strong>「设置里不是有个开关吗，开关没关他就住在小屋里，关了就没这回事」</strong>。现在<strong>「AI 自主生活」开关关着 = 小屋对他不存在</strong>，提示词里一个字都不提；开着 = 他就住在这儿，哪怕小屋这会儿没开着（他只是不在家）。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.94 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.94</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-10</span>
       </div>
       <div class="section">
         <div class="section-title new">主屏幕第二页的黑胶唱片机回来了</div>
