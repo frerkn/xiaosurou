@@ -3359,7 +3359,14 @@
 //   ?v= bump: room-host.js 0.2.6→0.2.7、ai-response.js 0.0.78→0.0.79、
 //     room-character-ui.js 0.2.1→0.2.2; room-sandbox/index.html 里 embed-bridge.js 0.3.0→0.3.1、
 //     main.js pose65→pose66。
-const CACHE_VERSION = 'v0.2.208.0';
+// 2026-12-11 v0.2.209.0 —— 去掉 vision 模型名白名单: 开着「给 AI 看画面」就带图
+//   · 用户原话: 「模型名认不出是 vision 就不带图, 这个不需要, 模型名现在基本都没有 vision」
+//   · 改法: modules/ai-response.js 删掉 VISION_MODEL_HINTS + mainApiModelSupportsVision,
+//     挂图条件只剩 gardenRoomVisionEnabled 开关 + gardenRoomCaptureFrame 可用。
+//   · 收不下图的模型/嫌贵 → 把小屋设置里的「给 AI 看画面」关掉即可 (一张都不发)。
+//   ⚠️ CACHE_VERSION 必须 bump: './modules/ai-response.js' 在预缓存清单里。
+//   ?v= bump: ai-response.js 0.0.79 → 0.0.80 (index.html)。
+const CACHE_VERSION = 'v0.2.209.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
