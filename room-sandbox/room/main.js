@@ -660,5 +660,41 @@ window.addEventListener("room:ready", async () => {
   // 现在布局本来就只存在浏览器本地 (RoomScene.saveFurnitureLayout),
   // 回传是多余的。
   await roomService.connect();
+  applyDemoParam();
 }, { once: true });
 window.addEventListener("pagehide", () => roomService.close(), { once: true });
+
+/**
+ * 🔧 调试用 URL 参数 (2026-12-11): ?demo=scrub-duo
+ *
+ *   让**两个娃一起**坐上浴室的小板凳搓泡泡 —— 用来给人看「双人同框」的效果。
+ *
+ *   为什么需要它: 菜单里每个 interaction 只出一个按钮, 而且按设计派给**用户自己**
+ *   (owner = 糖糖); 男娃那条路要走 AI (宿主下发指令), 沙盒独立打开时没有宿主,
+ *   所以在沙盒里没法手动让男娃也坐上去。
+ *
+ *   跟 ?hideFurniture=1 同一性质: 只影响演示, 不改任何产品语义。
+ *   目前只认 scrub-duo 一个值。
+ */
+function applyDemoParam() {
+  const demo = new URLSearchParams(window.location.search).get("demo");
+  if (demo !== "scrub-duo") return;
+  const scene = globalThis.__roomScene;
+  if (!scene) return;
+  const dispatch = () => {
+    scene.performInteraction({
+      furnitureId: "bathroom-bath-rug-1", interaction: "scrub", actorId: "owner",
+    });
+    window.setTimeout(() => {
+      scene.performInteraction({
+        furnitureId: "bathroom-bath-rug-1", interaction: "scrub", actorId: "companion",
+      });
+    }, 1500);
+  };
+  if (scene.currentRoomId !== "bathroom") {
+    window.roomDebug.switchRoom("bathroom");
+    window.setTimeout(dispatch, 4500);
+    return;
+  }
+  window.setTimeout(dispatch, 600);
+}
