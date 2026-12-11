@@ -553,6 +553,7 @@
         }
         const cfg = loadConfig();
         if (!cfg.enabled) {
+          mainActiveKeys.clear();
           return await poolBaseFetch(input, init);
         }
         // [2026-11-26] 「拉取模型」这条路自己负责逐个 Key 试 + 准确记谁失败，
@@ -574,6 +575,13 @@
         if (!keys.length || keys.indexOf(requestKey) < 0) {
           return await poolBaseFetch(input, init);
         }
+        // 🔴 2026-12-11: 只有【主槽位下发过的 Key】才归池管。
+        //   其它功能位（识图 / 副 API / 后台 / 情侣空间）即使 Key 在池里也原样放行 ——
+        //   不轮询、不换 Key、不受池的冷却影响。
+        //   ⚠️ 已知边界: 某个功能位和主 API 用【同一个 Key】时区分不了, 仍走池。
+        if (!mainActiveKeys.has(requestKey)) {
+          return await poolBaseFetch(input, init);
+        }
         return await poolFetch(poolBaseFetch, input, init, headers, keys, cfg);
       };
     }
@@ -587,11 +595,33 @@
   }
 
   // ============================================================
+  // 主槽位下发过的 Key —— fetch 拦截器【只接管这些】
+  // ------------------------------------------------------------
+  // 🔴 2026-12-11 用户拍板: 「轮询只控制主 API…其他那些一律走人家之前选的」。
+  //   原来拦截器是「请求头里的 Key 在池里就接管」, 于是识图 / 副 API / 后台 /
+  //   情侣空间只要选的是池里的谷歌 Key, 全都被轮询 + 冷却管着 ——
+  //   主 API 把 Key 打进冷却, 识图跟着一起报错。
+  //   现在只有【主槽位解析时真正下发过的 Key】才算「主 API 的请求」。
+  // ============================================================
+  const mainActiveKeys = new Set();
+  const MAIN_ACTIVE_KEYS_MAX = 64;
+
+  function rememberMainKey(key) {
+    const k = String(key || '').trim();
+    if (!k) return;
+    mainActiveKeys.add(k);
+    while (mainActiveKeys.size > MAIN_ACTIVE_KEYS_MAX) {
+      const oldest = mainActiveKeys.values().next().value;
+      mainActiveKeys.delete(oldest);
+    }
+  }
+
+  // ============================================================
   // 供槽位解析使用：池开启时给槽位下发 Key（主槽位还会被强制改地址/模型）
   // ============================================================
   async function getSlotKeyOverride(ctx) {
     const cfg = loadConfig();
-    if (!cfg.enabled) return null;
+    if (!cfg.enabled) { mainActiveKeys.clear(); return null; }
     const info = ctx || {};
     const keys = await getPoolKeys();
     if (!keys.length) return null;
@@ -603,9 +633,10 @@
     // 地址 + 模型一起换：只换 Key 不换模型会 400（拿 gpt-4o 去打谷歌）。
     if (info.slot === 'main') {
       const target = await resolvePoolMainTarget(info.currentModel || '');
-      const key = pickHealthyKey(keys, null, false);
+      const key = pickHealthyKey(keys, null, false) || keys[0];
+      rememberMainKey(key);   // 🔴 2026-12-11: 记下来, 拦截器只接管这些 Key
       return {
-        key: key || keys[0],
+        key: key,
         poolSize: keys.length,
         proxyUrl: target.proxyUrl,
         model: target.model,
@@ -615,13 +646,10 @@
     }
 
     // ---- 其它槽位（副 API / 后台 / 识图 / 情侣空间）----
-    // 只有「自己走谷歌直连 + 自己的 Key 已在池里」才接管；
-    // 走别的渠道的、或 Key 不在池里的，保持自己的原样，不被硬塞。
-    if (!isGeminiNativeUrl(info.proxyUrl)) return null;
-    const own = String(info.ownApiKey || '').split(',').map(s => s.trim()).filter(Boolean);
-    if (!own.length || !own.some(k => keys.indexOf(k) >= 0)) return null;
-    const key = pickHealthyKey(keys, null, false);
-    return { key: key || keys[0], poolSize: keys.length };
+    // 🔴 2026-12-11 用户拍板：一律【不接管】, 走它们自己选的渠道和 Key。
+    //   原来这里是「自己走谷歌直连 + 自己的 Key 在池里」就接管, 结果主 API 把
+    //   Key 打进冷却时, 识图跟着一起报错。现在轮询只管主 API。
+    return null;
   }
 
   // ============================================================
@@ -1070,6 +1098,7 @@
     getPoolKeys: getPoolKeys,
     invalidatePoolCache: invalidatePoolCache,
     getSlotKeyOverride: getSlotKeyOverride,
+    getMainActiveKeys: () => Array.from(mainActiveKeys),
     getErrorLog: () => errorLog.slice(),
     clearKeyState: clearKeyState,
     fingerprint: fingerprint,

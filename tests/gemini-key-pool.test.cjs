@@ -177,7 +177,17 @@ function makeSandbox(opts) {
   return { sandbox, presets, storage, fetchStub };
 }
 
-function geminiFetch(sandbox, key, extra) {
+// 主 API 链路：先解析主槽位（池下发 Key 并登记 mainActiveKeys）→ 再发请求。
+// 🔴 2026-12-11: 拦截器只接管【主槽位下发过的 Key】, 所以主 API 的用例必须先解析一次。
+async function geminiFetch(sandbox, key, extra) {
+  try {
+    await sandbox.window.GeminiKeyPool.getSlotKeyOverride({ slot: 'main' });
+  } catch (e) { /* 池关闭时返回 null, 不影响 */ }
+  return rawGeminiFetch(sandbox, key, extra);
+}
+
+// 其它功能位（识图 / 副 API / 后台 / 情侣空间）链路：直接发请求, 不解析主槽位。
+function rawGeminiFetch(sandbox, key, extra) {
   const init = Object.assign({
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -492,7 +502,7 @@ async function main() {
   }
 
   // ------------------------------------------------------------
-  section('⑭ 主 API 被强制接管；谷歌直连的其它功能位照常走池');
+  section('⑭ 主 API 被强制接管；其它功能位一律走自己选的（不再被池接管）');
   {
     const OPENAI_PRESET = { id: 9, name: '中转站', proxyUrl: 'https://api.example.com/v1', apiKey: 'sk-xxx' };
     const { sandbox } = makeSandbox({
@@ -516,11 +526,13 @@ async function main() {
     check('主 API 的模型换成了谷歌模型', main.model === 'gemini-2.5-flash', 'model=' + main.model);
 
     const vision = await sandbox.window.resolveApiSlotConfig('vision');
-    check('识图（谷歌直连 + Key 在池里）由池接管',
-      vision.apiKey === KEY_A || vision.apiKey === KEY_B, 'apiKey=' + vision.apiKey);
+    // 🔴 2026-12-11 用户拍板：轮询只管主 API, 识图一律走它自己选的渠道和 Key
+    check('识图不再被池接管 —— 用它自己预设的 Key',
+      vision.apiKey === KEY_A, 'apiKey=' + vision.apiKey);
     check('识图地址不变', vision.proxyUrl === GEMINI_BASE, 'proxyUrl=' + vision.proxyUrl);
     check('识图模型不变（它不是主槽位，池不改它的模型）',
       vision.model === 'gemini-2.5-flash', 'model=' + vision.model);
+    check('识图没有「被池接管」标记', vision.poolForced === false, 'poolForced=' + vision.poolForced);
   }
 
   // ------------------------------------------------------------
@@ -604,6 +616,82 @@ async function main() {
       'model=' + sandbox.window.GeminiKeyPool.loadConfig().model);
     check('主 API 的模型没被改（还是 gpt-4o）',
       sandbox.state.apiConfig.model === 'gpt-4o', 'model=' + sandbox.state.apiConfig.model);
+  }
+
+  // ------------------------------------------------------------
+  section('⑲ 其它功能位的请求不走池（Key 在池里也不轮询、不换 Key、不受冷却影响）');
+  {
+    const { sandbox, fetchStub } = makeSandbox({
+      presets: [[1, PRESET_A], [2, PRESET_B]],
+      handlers: {
+        [KEY_A]: { status: 503, message: '503 a' },
+        [KEY_B]: { status: 503, message: '503 b' },
+      },
+      state: {
+        apiConfig: {
+          mainEndpointPresetId: 1,
+          visionEndpointPresetId: 2,      // 识图用池里【另一个】Key
+          model: 'gemini-2.5-flash',
+          visionModel: 'gemini-2.5-flash'
+        },
+        globalSettings: {}
+      },
+      loadPresetsModule: true,
+    });
+    enablePool(sandbox, [1, 2]);
+
+    const main = await sandbox.window.resolveApiSlotConfig('main');
+    check('主槽位拿到池里的 Key（KEY_A）', main.apiKey === KEY_A, 'apiKey=' + main.apiKey);
+
+    const vision = await sandbox.window.resolveApiSlotConfig('vision');
+    check('识图用它自己预设的 Key（KEY_B）', vision.apiKey === KEY_B, 'apiKey=' + vision.apiKey);
+
+    // 先让主 API 把两个 Key 都打进冷却
+    try { await geminiFetch(sandbox, main.apiKey); } catch (e) { /* 预期失败 */ }
+
+    const before = fetchStub.calls.length;
+    let resp = null, err = null;
+    try { resp = await rawGeminiFetch(sandbox, vision.apiKey); } catch (e) { err = e; }
+    check('识图请求只发 1 次（没换 Key、没故障转移）', fetchStub.calls.length === before + 1,
+      'calls=' + fetchStub.calls.length);
+    check('识图请求用的就是它自己的 Key',
+      fetchStub.calls[before] && fetchStub.calls[before].key === KEY_B,
+      fetchStub.calls[before] && fetchStub.calls[before].key);
+    check('503 原样返回（池没插手，没有「全部 Key 冷却中」那种报错）',
+      resp && resp.status === 503, err ? ('err=' + err.message) : ('status=' + (resp && resp.status)));
+  }
+
+  // ------------------------------------------------------------
+  section('⑳ 已知边界：功能位和主 API 共用【同一个 Key】时区分不了，仍走池');
+  {
+    const { sandbox, fetchStub } = makeSandbox({
+      presets: [[1, PRESET_A], [2, PRESET_B]],
+      handlers: {
+        [KEY_A]: { status: 503, message: '503 a' },
+        [KEY_B]: { status: 200 },
+      },
+      state: {
+        apiConfig: {
+          mainEndpointPresetId: 1,
+          visionEndpointPresetId: 1,      // 和主 API 同一个预设 → 同一个 Key
+          model: 'gemini-2.5-flash',
+          visionModel: 'gemini-2.5-flash'
+        },
+        globalSettings: {}
+      },
+      loadPresetsModule: true,
+    });
+    enablePool(sandbox, [1, 2]);
+
+    const main = await sandbox.window.resolveApiSlotConfig('main');
+    const vision = await sandbox.window.resolveApiSlotConfig('vision');
+    check('识图和主 API 拿到的是同一个 Key', main.apiKey === vision.apiKey,
+      main.apiKey + ' / ' + vision.apiKey);
+
+    const resp = await rawGeminiFetch(sandbox, vision.apiKey);
+    check('共用的 Key 仍被池接管（换了 Key 才成功）',
+      fetchStub.calls.length === 2 && !!resp && resp.ok === true,
+      'calls=' + fetchStub.calls.length);
   }
 
   // ------------------------------------------------------------

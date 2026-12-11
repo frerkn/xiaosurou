@@ -3375,7 +3375,20 @@
 //   · 素材一直在: assets/owner/default-padded/actions/rest.png (owner 有 rest 贴图)。
 //   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/room/main.js' 在预缓存清单里。
 //   ?v= bump: room-sandbox/index.html 里 main.js pose66 → pose67。
-const CACHE_VERSION = 'v0.2.210.0';
+// 2026-12-11 v0.2.211.0 —— 轮询只管主 API (识图/副 API/后台/情侣空间不再被池接管)
+//   · 用户原话: 「本来谷歌轮询做的时候想的是开关打开只影响主API, 但现在感觉
+//     打开以后, 什么识图, 副API, 后台活动, 情侣空间全走这条路了, 导致经常
+//     key 在冷却的时候, 识图也报错」
+//   · 改法:
+//     ① modules/gemini-key-pool.js getSlotKeyOverride: 非 main 槽位一律 return null
+//        (原来「自己走谷歌直连 + Key 在池里」就接管)。
+//     ② 同文件 fetch 拦截器: 只接管【主槽位下发过的 Key】(mainActiveKeys),
+//        其它功能位的请求即使 Key 在池里也原样放行 —— 不轮询、不换 Key、不受冷却影响。
+//   · 开关语义不变: 开 → 主 API 强制走谷歌轮询; 关 → 主 API 走你选的渠道。
+//   ⚠️ 已知边界: 某个功能位和主 API 用【同一个 Key】时区分不了, 仍走池。
+//   ⚠️ CACHE_VERSION 必须 bump: 这两个模块都在预缓存清单里。
+//   ?v= bump: api-endpoint-presets.js 0.0.39→0.0.40、gemini-key-pool.js 0.2.0→0.2.1。
+const CACHE_VERSION = 'v0.2.211.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
