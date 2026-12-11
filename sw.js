@@ -3401,7 +3401,29 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 这几个模块都在预缓存清单里。
 //   ?v= bump: room-character-spec.js 0.1.0→0.1.1、room-character-store.js 0.1.0→0.1.1、
 //     room-character-ui.js 0.2.2→0.2.3; 沙盒 room/room-character-store.js 0.2.0→0.2.1。
-const CACHE_VERSION = 'v0.2.212.0';
+// 2026-12-11 v0.2.213.0 —— 浴室地垫加「搓泡泡」交互 (两个娃坐板凳上搓泡泡)
+//   · 用户原话: 「再帮我给浴室地垫做个交互, 这两个娃放板凳上搓泡泡, 图片人物有点大, 注意缩小一些」
+//   · 素材: local-assets/tangtang/搓泡泡.png (1243×1265)、
+//     local-assets/沈清越/浴室板凳搓泡泡.png (1140×1380) →
+//     assets/owner/poses/scrub.png、assets/companion/poses/shen-scrub.png
+//   · 新动作 scrub: 走 free (原图尺寸) 通道, 跟泡澡一样 —— 位置大小靠槽位 scale 调
+//     (糖糖 0.2 → 249×253, 沈清越 0.18 → 205×248; 站立角色 192×304)。
+//   · 交互挂在浴室地垫 (bathroom-bath-rug-1): interactions ['scrub'] + 两个槽位
+//     (owner 左 x-138 / companion 右 x-48, 都面向下)。
+//   · 命中区 (用户原话「不圈地垫, 圈那个板凳就是了嘛」): 地垫原来整块
+//     pointerPassthrough → 点不动。现在给地垫加 solid 遮罩, 只圈【板凳那 13×9 格】
+//     (贴图 279~751 × 338~675, 换算成 footprint 局部格 row 9~17 / col 7~19):
+//     点凳子弹「搓泡泡」, 点地垫其余部分照常能走过去。
+//   · 改动文件: character-pack.json、RoomScene.js、bathroom/initial-state.json、
+//     main.js、RoomServiceClient.js、modules/room-host.js、room-proactive.js、
+//     room-character-spec.js。
+//   ⚠️ CACHE_VERSION 必须 bump: 这些模块都在预缓存清单里。
+//   ?v= bump: character-pack pose32→pose34、RoomScene.js pose67→pose68、
+//     沙盒 main.js pose68→pose69; initial-state.json?v=13→14;
+//     room-host.js 0.2.7→0.2.8、room-proactive.js 0.2.4→0.2.5、
+//     room-character-spec.js 0.1.1→0.1.2。
+
+const CACHE_VERSION = 'v0.2.213.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

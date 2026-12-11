@@ -53,6 +53,7 @@
     sit_bar: '坐吧台',
     read: '看书',
     work: '工作',
+    scrub: '搓泡泡',
   };
 
   // 动作 → 画布。跟引擎 RoomScene.js 的 ACTION_POSES 一一对应。

@@ -86,7 +86,8 @@
     work: '工作',
     read: '看书',
     toggle_tv: '看电视',
-    bathe: '泡澡'
+    bathe: '泡澡',
+    scrub: '搓泡泡'
   };
 
   /**
@@ -102,6 +103,7 @@
     sleep: (f) => '躺到' + f + '上',
     rest: (f) => '躺到' + f + '上休息',
     bathe: (f) => '在' + f + '里泡澡',
+    scrub: (f) => '在' + f + '上搓泡泡',
     work: (f) => '在' + f + '上忙活',
     read: (f) => '在' + f + '上看书',
     toggle_tv: (f) => '看' + f
@@ -117,7 +119,8 @@
     work: '在工作',
     read: '在看书',
     watch_tv: '在看电视',
-    bathing: '在泡澡'
+    bathing: '在泡澡',
+    scrubbing: '在搓泡泡'
   };
 
   function roomLabel(roomId) {

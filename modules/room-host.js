@@ -85,6 +85,7 @@
     work: '干活',
     read: '看书',
     watch_tv: '看电视',
+    scrubbing: '搓泡泡',
     sleep_together: '一起睡觉',
     rest_together: '一起休息',
     sit_together: '一起坐着',
@@ -101,7 +102,8 @@
     work: '工作',
     read: '看书',
     toggle_tv: '开关电视',
-    bathe: '泡澡'
+    bathe: '泡澡',
+    scrub: '搓泡泡',
   };
 
   /**

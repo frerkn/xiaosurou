@@ -223,7 +223,7 @@ const FURNITURE_NAMES = {
   bathtub: "浴缸",
   // 2026-12-09: 用户新画的三件浴室家具 (洗漱台 / 浴室地毯 / 装饰花盆)。
   washbasin: "洗漱台",
-  "bath-rug": "浴室地毯",
+  "bath-rug": "浴室地垫",
   "flower-pot": "装饰花盆",
 };
 const INTERACTION_ACTIONS = {
@@ -235,6 +235,7 @@ const INTERACTION_ACTIONS = {
   read: "reading",
   toggle_tv: "watching_tv",
   bathe: "bathing",
+  scrub: "scrubbing",
 };
 const ACTION_BADGES = {
   sleeping: "Zzz",
@@ -244,6 +245,7 @@ const ACTION_BADGES = {
   reading: "看书",
   watching_tv: "看电视",
   bathing: "泡澡",
+  scrubbing: "搓泡泡",
 };
 const ACTION_POSES = {
   sleep: { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
@@ -264,6 +266,8 @@ const ACTION_POSES = {
   //   人只露上半身, 所以不套 canvases/anchors 那套统一画布约定。
   //   位置和大小全靠家具的 actionAnchors + actionScale 调。
   bathe: { pose: "bathe", free: true },
+  // 「搓泡泡」(2026-12-11): 浴室地垫上搓泡泡, 跟泡澡一样走 free (原图尺寸) 通道。
+  scrub: { pose: "scrub", free: true },
 };
 
 /**
@@ -361,7 +365,9 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-09: 浴室新增洗漱台 / 浴室地毯 / 装饰花盆 (用户新画的) → v=10 破缓存
       // 2026-12-10: 浴缸加「泡澡」交互 (interactions / actionAnchors / interactionSlots) → v=11 破缓存
       // 2026-12-10: 女娃泡澡贴图重新定位 (往下挪+往左挪, 让手靠缸内左壁) → v=12 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=12`);
+      // 2026-12-11: 浴室地垫加「搓泡泡」; 地垫命中区改成只圈板凳那一小块 (solid 遮罩),
+      //   不再整块 pointerPassthrough —— 用户原话「不圈地垫, 圈那个板凳就是了嘛」→ v=14 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=14`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     this.load.tilemapTiledJSON(`room-${roomId}-map`, `room/data/rooms/${roomId}/room-map.json?v=3`);
@@ -425,7 +431,7 @@ export class RoomScene extends Phaser.Scene {
         //   例: 「泡澡」目前只有 companion (沈清越) 有, owner (用户自己) 还没画。
         //   原来直接 characterActionPath() → throw → 整间房 __roomScene 起不来 (白屏)。
         //   pack 就是「有哪些贴图」的唯一事实源 (跟上面 walkFrameKeysOf 一个思路), 缺就跳过。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe"]) {
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub"]) {
           const path = this.characterActionPathIfPresent(outfit, pose);
           if (!path) continue;
           this.load.image(
@@ -3319,6 +3325,7 @@ export class RoomScene extends Phaser.Scene {
     if (activity === "watch_tv") return "watching_tv";
     if (String(activity).startsWith("sleep")) return "sleeping";
     if (String(activity).startsWith("rest")) return "resting";
+    if (String(activity).startsWith("scrub")) return "scrubbing";
     if (String(activity).startsWith("sit")) return "sitting";
     if (String(activity).startsWith("work")) return "working";
     if (String(activity).startsWith("read")) return "reading";
@@ -4073,7 +4080,7 @@ export class RoomScene extends Phaser.Scene {
             }
           }
         }
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read"]) {
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "scrub"]) {
           const key = this.characterActionTextureKey(id, pose, null, outfitId);
           if (!this.textures.exists(key)) throw new Error(`Missing Room action pose: ${key}`);
           this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
