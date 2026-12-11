@@ -72,6 +72,7 @@ const ACTIVITY_LABELS = {
   work_together: "一起工作中",
   read_together: "一起看书",
   scrubbing: "搓泡泡中",
+  scrub: "搓泡泡中",
 };
 const FURNITURE_LABELS = {
   bed: "床",

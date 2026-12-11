@@ -120,7 +120,8 @@
     read: '在看书',
     watch_tv: '在看电视',
     bathing: '在泡澡',
-    scrubbing: '在搓泡泡'
+    scrubbing: '在搓泡泡',
+    scrub: '在搓泡泡'
   };
 
   function roomLabel(roomId) {

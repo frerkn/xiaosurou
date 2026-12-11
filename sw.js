@@ -3423,7 +3423,17 @@
 //     room-host.js 0.2.7→0.2.8、room-proactive.js 0.2.4→0.2.5、
 //     room-character-spec.js 0.1.1→0.1.2。
 
-const CACHE_VERSION = 'v0.2.213.0';
+// 2026-12-11 v0.2.214.0 —— 「搓泡泡」状态词漏英文 (补 scrub 别名键)
+//   · 现象: 男娃搓泡泡时, AI 巡视提示词里写成「你现在scrub, 没在做别的事」,
+//     沙盒底部角色卡的「状态」栏也显示英文 scrub。
+//   · 根因: 快照里的活动名是 scrub (RoomServiceClient.ACTIVITY_BY_ACTION 把
+//     scrubbing 映射成 scrub), 但三张中文词表里上一批加的键是 scrubbing → 对不上。
+//   · 改法: modules/room-host.js / modules/room-proactive.js / 沙盒 room/main.js 的
+//     ACTIVITY_LABELS 各补一个 scrub 别名键 (不动映射, 已经存下的老记录也不会坏)。
+//   · ?v= bump: room-host.js 0.2.8→0.2.9、room-proactive.js 0.2.5→0.2.6、
+//     room-sandbox/index.html 里 main.js pose70→pose71。
+//   ⚠️ CACHE_VERSION 必须 bump: 这三个文件都在预缓存清单里, index.html 自己是 cache-first。
+const CACHE_VERSION = 'v0.2.214.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
