@@ -3388,7 +3388,20 @@
 //   ⚠️ 已知边界: 某个功能位和主 API 用【同一个 Key】时区分不了, 仍走池。
 //   ⚠️ CACHE_VERSION 必须 bump: 这两个模块都在预缓存清单里。
 //   ?v= bump: api-endpoint-presets.js 0.0.39→0.0.40、gemini-key-pool.js 0.2.0→0.2.1。
-const CACHE_VERSION = 'v0.2.211.0';
+// 2026-12-11 v0.2.212.0 —— 「我的人物」设置页补上【双人效果图】上传槽位
+//   · 用户原话: 「那个设置页的图片上传槽位只包括了单人图, 没统计双人效果图哦,
+//     就是家具如果两个人同时交互一个家具是会换图的, 你看看有多少双人效果图, 都加上」
+//     「上传的时候压缩不行吗? 那就要求用户自己压缩」
+//   · 清单: modules/room-character-spec.js 读 action-pack.json 的 duoActions,
+//     按【物理文件】去重 (客厅沙发和书房影院沙发共用同一张 sofa-sit.png) → 4 张。
+//   · 上传: 双人图【不缩放不压缩, 原样存】, 尺寸必须和内置那张一模一样, 不对就拒收
+//     (transform.scale / spritesheet 帧尺寸都是按内置图像素算的)。
+//   · 生效: room-sandbox/room/room-character-store.js overrideFrames 覆盖
+//     actionPack.duoActions[].path (按去掉 ?v= 的物理路径匹配, 传一次两条 entry 都换)。
+//   ⚠️ CACHE_VERSION 必须 bump: 这几个模块都在预缓存清单里。
+//   ?v= bump: room-character-spec.js 0.1.0→0.1.1、room-character-store.js 0.1.0→0.1.1、
+//     room-character-ui.js 0.2.2→0.2.3; 沙盒 room/room-character-store.js 0.2.0→0.2.1。
+const CACHE_VERSION = 'v0.2.212.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

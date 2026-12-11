@@ -35,6 +35,9 @@
   // 角色包在 330 里的位置 (?v=2 → 走 network-first, 改了立刻生效; 断网回落到预缓存那份)
   var PACK_URL = 'room-sandbox/room/assets/room-v2/config/character-pack.json?v=2';
 
+  // 双人效果图清单 (2026-12-11)。?v= 必须跟 room-sandbox/room/main.js 的 actionPack 一致。
+  var ACTION_PACK_URL = 'room-sandbox/room/assets/room-v2/config/action-pack.json?v=pose33';
+
   // 角色包里的贴图路径是【相对沙盒根】的 (room/assets/...), 宿主页要用它当缩略图地址
   // 就得先补上沙盒这一层 —— 否则 404, 格子里全是裂图。
   var SANDBOX_ROOT = 'room-sandbox/';
@@ -67,6 +70,61 @@
   // 这些动作在角色包里是【别名】(指向 sit 那张图), 清单里跳过
   var ALIAS_ACTIONS = { read: true, work: true };
 
+  // ---- 双人效果图 (2026-12-11) ----
+  // 两个人同时用一件家具时换的那张图, 数据在 action-pack.json 的 duoActions 里,
+  // 不在角色包里 —— 所以以前这份清单里根本没有它们。
+  var DUO_FURNITURE_LABELS = {
+    carpet: '地毯',
+    'pink-european-bed': '床',
+    sofa: '沙发',
+    'cinema-sofa': '影院沙发',
+    bathtub: '浴缸',
+  };
+  var DUO_INTERACTION_LABELS = { sit: '坐', sleep: '睡觉', bathe: '泡澡', rest: '歇着' };
+
+  function stripQuery(p) {
+    return String(p || '').split('?')[0];
+  }
+
+  /**
+   * 双人效果图清单。按【物理文件】去重 —— 客厅沙发和书房影院沙发用的就是同一张
+   * sofa-sit.png (只是 ?v= 不同), 列两遍会让人以为要传两次同一张。
+   * target 恒为 null: 双人图【不缩放】, 尺寸必须跟内置那张一模一样
+   * (action-pack.json 里的 transform.scale / 帧尺寸都是按内置图像素算的)。
+   */
+  function buildDuoSlots(actionPack) {
+    var list = (actionPack && actionPack.duoActions) || [];
+    var byPath = {};
+    var order = [];
+    list.forEach(function (item) {
+      if (!item || !item.path) return;
+      var phys = stripQuery(item.path);
+      var furn = DUO_FURNITURE_LABELS[item.furniture] || item.furniture;
+      var act = DUO_INTERACTION_LABELS[item.id] || item.id;
+      var name = furn + ' · ' + act;
+      var existing = byPath[phys];
+      if (existing) {
+        if (existing.usedBy.indexOf(name) < 0) existing.usedBy.push(name);
+        return;
+      }
+      var slot = {
+        role: 'duo',
+        group: 'duo',
+        dir: '',
+        frame: 0,
+        path: phys,
+        target: null,
+        raw: true,
+        label: name,
+        usedBy: [name],
+        sprite: item.sprite || null,
+      };
+      byPath[phys] = slot;
+      order.push(slot);
+    });
+    return order;
+  }
+
   function canvasSize(canvases, name) {
     if (!name || name === 'free') return null;
     var c = canvases && canvases[name];
@@ -90,7 +148,7 @@
    * 从角色包推出每个角色的上传清单。
    * @returns {{roles: Array<{id,label,displayName,slots:Array}>}}
    */
-  function buildSlots(pack) {
+  function buildSlots(pack, actionPack) {
     var roles = [];
     if (!pack || !pack.roles) return { roles: roles };
     var canvases = pack.canvases || {};
@@ -153,6 +211,17 @@
       });
     });
 
+    // ---- 双人效果图: 单独一个页签 (它不属于任何一个角色) ----
+    var duoSlots = buildDuoSlots(actionPack);
+    if (duoSlots.length) {
+      roles.push({
+        id: 'duo',
+        label: '双人',
+        displayName: '双人效果图',
+        slots: duoSlots,
+      });
+    }
+
     return { roles: roles };
   }
 
@@ -160,6 +229,13 @@
   async function loadPack() {
     var response = await fetch(PACK_URL, { cache: 'no-store' });
     if (!response.ok) throw new Error('角色包读取失败: ' + response.status);
+    return await response.json();
+  }
+
+  /** 拉双人效果图清单 (action-pack.json, ?v= 跟沙盒 main.js 里那个保持一致)。 */
+  async function loadActionPack() {
+    var response = await fetch(ACTION_PACK_URL, { cache: 'no-store' });
+    if (!response.ok) throw new Error('双人图清单读取失败: ' + response.status);
     return await response.json();
   }
 
@@ -171,6 +247,9 @@
     DIR_LABELS: DIR_LABELS,
     ACTION_LABELS: ACTION_LABELS,
     buildSlots: buildSlots,
+    buildDuoSlots: buildDuoSlots,
     loadPack: loadPack,
+    loadActionPack: loadActionPack,
+    ACTION_PACK_URL: ACTION_PACK_URL,
   };
 })(window);

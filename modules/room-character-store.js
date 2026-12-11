@@ -169,6 +169,18 @@
     };
   }
 
+  /**
+   * 只读尺寸, 【不改图】—— 双人图用: 必须跟内置那张同尺寸, 不缩放不重编码。
+   * (用户 2026-12-11: 「上传的时候压缩不行吗? 那就要求用户自己压缩」)
+   */
+  async function readImageSize(file) {
+    var img = await loadImage(file);
+    var w = img.naturalWidth || img.width;
+    var h = img.naturalHeight || img.height;
+    if (!w || !h) throw new Error('图片尺寸读不出来');
+    return { width: w, height: h };
+  }
+
   // ---------------------------------------------------------------- 读写
 
   function saveFrame(path, blob, extra) {
@@ -244,6 +256,7 @@
     FREE_MAX_EDGE: FREE_MAX_EDGE,
     WEBP_QUALITY: WEBP_QUALITY,
     compress: compress,
+    readImageSize: readImageSize,
     saveFrame: saveFrame,
     deleteFrame: deleteFrame,
     deleteFrames: deleteFrames,

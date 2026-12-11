@@ -98,7 +98,7 @@
    * 把角色包里所有「用户换过的贴图」换成 blob URL。
    * 直接就地改 pack 对象 —— RoomScene 后面拿到的就是改过的。
    */
-  function overrideFrames(pack, frames) {
+  function overrideFrames(pack, frames, actionPack) {
     var urls = [];
     var replaced = 0;
 
@@ -140,6 +140,26 @@
           }
         });
       });
+    });
+
+    // ---- 双人效果图 (2026-12-11) ----
+    //   action-pack.json 的 duoActions[].path。宿主那边按【物理路径】(去掉 ?v=) 存,
+    //   所以这里也归一化后再查 —— 客厅沙发和书房影院沙发共用同一张 sofa-sit.png,
+    //   用户传一次两条 entry 都会换掉。
+    //   RoomScene 拿的 this.actionPack 就是 runtime.actionPack (同一个对象),
+    //   preload 里 this.load.image(duoKey, item.path) 读的就是这里改过的值。
+    var byPhys = {};
+    Object.keys(frames).forEach(function (p) {
+      byPhys[String(p).split('?')[0]] = frames[p];
+    });
+    ((actionPack && actionPack.duoActions) || []).forEach(function (item) {
+      if (!item || typeof item.path !== 'string') return;
+      var rec = byPhys[item.path.split('?')[0]];
+      if (!rec || !rec.blob) return;
+      var duoUrl = URL.createObjectURL(rec.blob);
+      urls.push(duoUrl);
+      replaced += 1;
+      item.path = duoUrl;
     });
 
     return { urls: urls, replaced: replaced };
@@ -278,7 +298,7 @@
 
     var result = { replaced: 0, urls: [], ownerName: currentIdentity.ownerName, companionName: currentIdentity.companionName };
     if (Object.keys(frames).length) {
-      var overridden = overrideFrames(pack, frames);
+      var overridden = overrideFrames(pack, frames, runtime.actionPack);
       result.replaced = overridden.replaced;
       result.urls = overridden.urls;
     }

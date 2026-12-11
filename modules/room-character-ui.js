@@ -119,6 +119,10 @@
     var role = roleOf(S.role);
     var input = el('room-char-name-input');
     if (!role || !input) return;
+    // 「双人」页签没有名字可填 —— 整块 (label + 输入框 + 保存) 藏起来
+    var block = input.closest ? input.closest('.settings-item') : null;
+    if (block) block.style.display = S.role === 'duo' ? 'none' : '';
+    if (S.role === 'duo') return;
     if (document.activeElement !== input) {
       // ⚠️ 填的是【存过的名字】, 不是角色包里的种子名。
       //    以前这里填 role.displayName —— 那是角色包的种子值 ("Companion" / "糖糖")。
@@ -166,6 +170,16 @@
       var meta = document.createElement('div');
       meta.className = 'room-char-meta';
       meta.textContent = slot.target ? (slot.target[0] + '×' + slot.target[1]) : '原图';
+      if (slot.raw) {
+        // 双人图: 要跟内置那张【一样大】, 读一次内置图的真实尺寸写在这儿
+        meta.textContent = '量尺寸…';
+        ensureDuoSize(slot).then(function (size) {
+          if (!size) { meta.textContent = '尺寸读不到'; return; }
+          meta.textContent = size.width + '×' + size.height
+            + (slot.sprite ? (' · ' + slot.sprite.frameCount + ' 帧, 每帧 '
+              + slot.sprite.frameWidth + '×' + slot.sprite.frameHeight) : '');
+        });
+      }
 
       cell.appendChild(thumb);
       cell.appendChild(name);
@@ -184,6 +198,12 @@
     if (!role || !hint) return;
     var total = role.slots.length;
     var done = role.slots.filter(function (s) { return S.custom.has(s.path); }).length;
+    if (S.role === 'duo') {
+      hint.textContent = '共 ' + total + ' 张双人图, 已替换 ' + done + ' 张。'
+        + '两个人同时用一件家具时换的就是这几张。'
+        + '⚠️ 不缩放不压缩 —— 必须和内置那张【一样大】, 自己压缩好再传; 要透明底 PNG / WebP。';
+      return;
+    }
     hint.textContent = '共 ' + total + ' 张, 已替换 ' + done + ' 张。没上传的用内置那套。'
       + '走路是每个方向 3 帧, 共 4 个方向。';
   }
@@ -275,6 +295,40 @@
     renderVisionToggle();
   }
 
+  /**
+   * 双人图要跟内置那张【同尺寸】—— 读一次内置图的真实尺寸, 缓存进 slot。
+   * (action-pack.json 的 transform.scale / 帧尺寸都是按内置图像素算的, 尺寸一变全错)
+   */
+  function ensureDuoSize(slot) {
+    if (slot.builtinSize) return Promise.resolve(slot.builtinSize);
+    if (slot._sizePromise) return slot._sizePromise;
+    slot._sizePromise = new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        slot.builtinSize = { width: img.naturalWidth, height: img.naturalHeight };
+        resolve(slot.builtinSize);
+      };
+      img.onerror = function () { resolve(null); };
+      img.src = (Spec.SANDBOX_ROOT || 'room-sandbox/') + slot.path;
+    });
+    return slot._sizePromise;
+  }
+
+  /**
+   * 双人图: 【原样存】, 不缩放不压缩。尺寸必须跟内置那张一模一样, 不对就拒收。
+   * 用户原话 (2026-12-11): 「上传的时候压缩不行吗? 那就要求用户自己压缩」。
+   */
+  async function saveDuoFrame(slot, file) {
+    var need = await ensureDuoSize(slot);
+    var got = await Store.readImageSize(file);
+    if (need && (got.width !== need.width || got.height !== need.height)) {
+      throw new Error('双人图必须和内置那张一样大: 要 ' + need.width + '×' + need.height
+        + ', 你这张是 ' + got.width + '×' + got.height + ' —— 自己压缩好再传');
+    }
+    await Store.saveFrame(slot.path, file, { width: got.width, height: got.height, raw: true });
+    return got;
+  }
+
   // ---------------------------------------------------------------- 动作
 
   async function handleSingleFile(event) {
@@ -284,6 +338,13 @@
     if (!file || !path) return;
     try {
       var slot = findSlot(path);
+      if (slot && slot.raw) {
+        var got = await saveDuoFrame(slot, file);
+        S.custom = await Store.listFramePaths();
+        render();
+        toast('已替换「' + slot.label + '」· ' + got.width + '×' + got.height + '（原样存, 没压缩）');
+        return;
+      }
       var result = await Store.compress(file, slot ? slot.target : null);
       await Store.saveFrame(path, result.blob, { width: result.width, height: result.height });
       S.custom = await Store.listFramePaths();
@@ -320,6 +381,7 @@
     try {
       for (var i = 0; i < count; i++) {
         var slot = empties[i];
+        if (slot.raw) { await saveDuoFrame(slot, files[i]); continue; }
         var result = await Store.compress(files[i], slot.target);
         await Store.saveFrame(slot.path, result.blob, { width: result.width, height: result.height });
       }
@@ -401,7 +463,16 @@
     try {
       if (!S.pack) {
         S.pack = await Spec.loadPack();
-        S.slots = Spec.buildSlots(S.pack);
+        var actionPack = null;
+        try {
+          actionPack = Spec.loadActionPack ? await Spec.loadActionPack() : null;
+        } catch (e) {
+          // 双人图清单读不到不该让整页崩 —— 只是这一页不显示「双人」页签
+          console.warn('[room-char] 双人图清单读取失败', e);
+          toast('双人图清单读取失败: ' + (e.message || e), true);
+        }
+        S.actionPack = actionPack;
+        S.slots = Spec.buildSlots(S.pack, actionPack);
       }
       S.custom = await Store.listFramePaths();
       var identity = await Store.getIdentity();
