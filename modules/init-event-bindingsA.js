@@ -928,9 +928,11 @@ window.initEventBindingsA = async function(state, db) {
     await loadAllDataFromDB();
     await initFunds();
 
-    // 初始化提示词管理器
-    if (typeof initPromptManagerUI === 'function') {
-      initPromptManagerUI();
+    // 初始化「持久化存储保护」检查
+    //   (2026-12-11: 这段原先住在 modules/prompt-manager-ui.js 里,
+    //    随「提示词管理」那个没开发好的功能一起被删, 所以拆到独立模块 storage-persistence-ui.js)
+    if (typeof initStoragePersistenceUI === 'function') {
+      initStoragePersistenceUI();
     }
 
     applyStatusBarVisibility();

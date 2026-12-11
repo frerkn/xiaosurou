@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="css/features-1.css?v=0.0.45">
   <link rel="stylesheet" href="css/features-2.css?v=0.0.38">
   <link rel="stylesheet" href="css/features-3.css?v=0.0.37">
-  <link rel="stylesheet" href="css/features-4.css?v=0.0.36">
+  <link rel="stylesheet" href="css/features-4.css?v=0.0.37">
   <link rel="stylesheet" href="update-notification.css?v=0.0.36">
   <link rel="stylesheet" href="structured-memory.css?v=0.0.36">
   <link rel="stylesheet" href="vector-memory.css?v=0.0.37">
@@ -137,7 +137,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="lib/pixi.min.js"></script>
   <!-- pixi-live2d-display 0.4.0 UMD prebuilt (window.PIXI.live2d.Live2DModel) -->
   <script src="lib/pixi-live2d-display.cubism4.min.js"></script>
-  <script src="prompt-manager.js?v=0.0.39" defer></script>
   <script src="online-chat-manager.js?v=0.0.49" defer></script>
   <script src="online-chat-integration.js?v=0.0.36" defer></script>
   <script src="sticker-vision.js?v=0.0.37" defer></script>
@@ -449,7 +448,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 第九层：DOMContentLoaded 外部的独立模块 -->
   <script src="modules/video-optimization.js?v=0.0.36" defer></script>
   <script src="modules/voice-recording.js?v=0.0.36" defer></script>
-  <script src="modules/prompt-manager-ui.js?v=0.0.36" defer></script>
+  <script src="modules/storage-persistence-ui.js?v=0.1.0" defer></script>
   <script src="period-tracker.js?v=0.0.36" defer></script>
   <script src="focus-timer.js?v=0.0.37" defer></script>
   <!-- 情侣空间（从内联 script 拆分） -->
@@ -3453,17 +3452,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
             <button class="settings-full-btn" id="factory-reset-btn" > 初始化所有内容 (慎用)</button>
         </div>
 
-        <!-- 提示词管理 -->
-        <div class="settings-header">提示词管理</div>
-        <div class="settings-section">
-            <div class="settings-item">
-                <label>自定义AI提示词</label>
-                <div class="settings-right">
-                    <button id="open-prompt-manager-btn" class="settings-mini-btn">管理提示词</button>
-                </div>
-            </div>
-        </div>
-
         <div class="settings-section">
             <div class="settings-item">
                 <label>持久化存储保护</label>
@@ -4208,46 +4196,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
         <button class="upload-choice-cancel" id="upload-choice-cancel">取消</button>
       </div>
     </div>
-    </div>
-    
-    <!-- 提示词管理屏幕 -->
-    <div id="prompt-manager-screen" class="screen ios-settings-screen">
-      <div class="header">
-        <span class="back-btn" onclick="showScreen('api-settings-screen')">‹</span>
-        <span>提示词管理</span>
-        <span style="width: 30px;"></span>
-      </div>
-      
-      <div class="settings-container ios-scroll-container">
-        <!-- 操作按钮区 -->
-        <div class="settings-section">
-          <button id="prompt-export-btn" class="settings-full-btn">导出提示词</button>
-          <button id="prompt-import-btn" class="settings-full-btn">导入提示词</button>
-          <button id="prompt-reset-btn" class="settings-full-btn">重置默认</button>
-        </div>
-        
-        <!-- 场景列表 -->
-        <div id="prompt-scenes-container"></div>
-      </div>
-      
-      <input type="file" id="prompt-import-input" accept=".json" style="display: none;">
-    </div>
-    
-    <!-- 提示词编辑器模态框 -->
-    <div id="prompt-editor-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 90%; max-height: 90%; width: 800px;">
-        <div class="modal-header">
-          <h3 id="prompt-editor-title">编辑提示词</h3>
-          <span class="modal-close" onclick="closePromptEditor()">&times;</span>
-        </div>
-        <div class="modal-body" style="padding: 20px;">
-          <textarea id="prompt-editor-textarea" style="width: 100%; min-height: 400px; font-family: monospace; font-size: 14px; padding: 10px; border: 1px solid #ddd; border-radius: 8px; resize: vertical;"></textarea>
-          <div style="margin-top: 15px; display: flex; gap: 10px; justify-content: flex-end;">
-            <button onclick="closePromptEditor()" class="form-button form-button-secondary">取消</button>
-            <button onclick="savePromptEdit()" class="form-button">保存</button>
-          </div>
-        </div>
-      </div>
     </div>
     
     <div id="wallpaper-screen" class="screen ios-settings-screen">

@@ -3433,7 +3433,23 @@
 //   · ?v= bump: room-host.js 0.2.8→0.2.9、room-proactive.js 0.2.5→0.2.6、
 //     room-sandbox/index.html 里 main.js pose70→pose71。
 //   ⚠️ CACHE_VERSION 必须 bump: 这三个文件都在预缓存清单里, index.html 自己是 cache-first。
-const CACHE_VERSION = 'v0.2.214.0';
+// 2026-12-11 v0.2.215.0 —— 删掉「提示词管理」这个没开发好的遗留功能
+//   · 查证结论: 这功能【没人用】——
+//     ① 入口按钮 (API 设置 → 管理提示词) 点了只弹「功能开发中」,
+//        真正的界面 showScreen('prompt-manager-screen') 早被注释掉了;
+//     ② 给 AI 用的那两个钩子 hasCustomPrompt / getCustomPromptIfExists
+//        全仓库【零调用】—— AI 真正用的提示词来自 modules/settings-presets.js;
+//     ③ prompt-manager.js 里那份默认提示词是【旧拷贝】, 内容已经和现在用的不一致。
+//   · 删掉: prompt-manager.js、modules/prompt-manager-ui.js、index.html 里的
+//     「提示词管理」标题 + 「自定义AI提示词」那段 + 提示词管理整屏 + 提示词编辑器模态框、
+//     css/features-4.css 里的提示词管理器样式。
+//   · ⚠️ 保住一个: API 设置页里的【持久化存储保护 → 检查状态】跟提示词无关,
+//     它的代码恰好住在 prompt-manager-ui.js 里 → 拆到 modules/storage-persistence-ui.js。
+//   · 同步清理: force-update.js 的更新清单、tests/no-duplicate-declarations.test.cjs 的扫描清单。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first。
+//   ?v= bump: css/features-4.css 0.0.36→0.0.37 (index.html)、
+//     新增 modules/storage-persistence-ui.js?v=0.1.0 (index.html)。
+const CACHE_VERSION = 'v0.2.215.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

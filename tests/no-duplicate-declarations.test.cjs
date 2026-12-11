@@ -41,7 +41,6 @@ const SCAN_DIRS = ['modules', 'js'];
 const SCAN_ROOT_FILES = [
   'couple-space.js',
   'online-chat-manager.js',
-  'prompt-manager.js',
   'force-update.js',
   'sticker-vision.js',
   'period-tracker.js',
