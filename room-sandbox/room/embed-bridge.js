@@ -115,6 +115,12 @@
           promise = (who === 'owner')
             ? client.sayOwner(cmd.text, cmd.options || {})
             : client.sayCompanion(cmd.text, cmd.options || {});
+        } else if (kind === 'capture') {
+          // 🔴 2026-12-11: 抓一帧屋里的画面 (给主 API 真的看到, 不是文字描述)
+          var capture = globalThis.__roomCaptureFrame;
+          promise = Promise.resolve(typeof capture === 'function'
+            ? capture({ maxSize: cmd.maxSize, quality: cmd.quality })
+            : { ok: false, error: 'capture_unsupported' });
         } else if (kind === 'describe') {
           promise = client.describeRoom();
         } else if (kind === 'houseMap') {

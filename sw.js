@@ -3335,7 +3335,31 @@
 //     「「用户」现在在**卧室**，格子 (x=30, y=40)，正在**睡觉**（在「粉色欧式大床」上）。」
 //   ⚠️ CACHE_VERSION 必须 bump: './modules/room-host.js' 在预缓存清单里。
 //   ?v= bump: room-host.js 0.2.5 → 0.2.6 (index.html)。
-const CACHE_VERSION = 'v0.2.207.0';
+// 2026-12-11 v0.2.208.0 —— 让主 API 【真的看到】屋里的画面 (不是文字描述)
+//   · 用户原话: 「主聊天那套通过别的模型识图的方式也不会好, 主API还是只能看到文字描述,
+//     我其实是想让他自己看到图」「怕其他API句句都发图贵」
+//   · 事实: 330 从来没把图片像素发给过主 API —— 用户自己发的图进历史时会被
+//     textForUserImageMessageInPrompt 降级成「[用户发送了一张图片, 识图描述如下: "…」],
+//     base64 直接丢掉。所以这次是【新开一条路】。
+//   · 改法:
+//     ① 沙盒 main.js —— render.preserveDrawingBuffer = true (WebGL canvas 默认不保留
+//        绘制缓冲, 不开这个 toDataURL 抓出来是全白) + __roomCaptureFrame()
+//        (缩到 512px 的 jpeg, 主 API 按 token 收费, 不能再大);
+//        embed-bridge.js 加 kind:'capture'。
+//     ② modules/room-host.js —— gardenRoomCaptureFrame() + 场景签名 (画面变了没)
+//        + 帧策略 (每 6 轮兜底一张) + gardenRoomVisionEnabled 开关。
+//     ③ modules/ai-response.js —— 单聊路径把这一帧挂进 payload 末尾 (只这一轮,
+//        不进 chat.history: 进历史会被降级成文字, base64 还会撑爆 IndexedDB);
+//        只在小屋那轮发 (room-host.js 打的 gardenRoomChatTurn 标记),
+//        画面没变不发; 模型认不出是 vision 就不发 (宁可没有, 也别让请求 400)。
+//   · 开关: 小屋设置页加「给 AI 看画面」(全局设置 gardenRoomVisionEnabled), 关掉 = 一张都不发。
+//   ⚠️ CACHE_VERSION 必须 bump: './modules/room-host.js' / './modules/ai-response.js' /
+//     './modules/room-character-ui.js' / './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     都在预缓存清单里。
+//   ?v= bump: room-host.js 0.2.6→0.2.7、ai-response.js 0.0.78→0.0.79、
+//     room-character-ui.js 0.2.1→0.2.2; room-sandbox/index.html 里 embed-bridge.js 0.3.0→0.3.1、
+//     main.js pose65→pose66。
+const CACHE_VERSION = 'v0.2.208.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -748,6 +748,34 @@ ${interjectionList}
 // 从 script.js 第 1346~1421 + 2553~2852 + 8979~9060 + 13711~19173 + 14027~19165 行拆分
 // ============================================================
 
+  /**
+   * 认得出的「能看图」模型。
+   *
+   * 🔴 2026-12-11: 小屋的画面要直接塞给主 API —— 但不是所有模型都收得下图片,
+   *   收不下的会整个请求 400, 聊天直接坏掉。所以发之前先认一下模型。
+   *   认不出来就不发图 (宁可没有, 也别把聊天搞挂)。
+   */
+  const VISION_MODEL_HINTS = [
+    // OpenAI
+    'gpt-4o', 'gpt-4.1', 'gpt-4-turbo', 'gpt-4-vision', 'gpt-5', 'o1-', 'o3-', 'o4-',
+    // Google
+    'gemini',
+    // Anthropic
+    'claude',
+    // 国产 / 开源多模态
+    'qwen-vl', 'qwen2-vl', 'qwen2.5-vl', 'qwen3-vl', 'qwen-omni',
+    'doubao-vision', 'glm-4v', 'ernie-vl', 'ernie-4.5-vl', 'internvl', 'llava',
+    'pixtral', 'minicpm-v', 'hunyuan-vision', 'kimi-vl', 'seed-vl', 'step-1v'
+  ];
+
+  /** 主 API 这个模型能不能看图。 */
+  function mainApiModelSupportsVision(model, isGemini) {
+    if (isGemini) return true;   // Gemini 原生接口: 全系支持图片
+    const name = String(model || '').toLowerCase();
+    if (!name) return false;
+    return VISION_MODEL_HINTS.some((hint) => name.includes(hint));
+  }
+
   /** 聊天图片消息：识图成功后仅传描述；失败仅传错误说明（不传 base64） */
   function textForUserImageMessageInPrompt(msg, linePrefix) {
     if (msg.imageVisionStatus === 'failed' || msg.imageVisionError) {
@@ -5274,6 +5302,54 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
       }
 
       let isGemini = isGeminiNativeUrl(proxyUrl);
+
+      // 🖼 2026-12-11: 给主 API 【真的看到】屋里的画面 (不是文字描述)
+      //   用户原话: 「我其实是想让他自己看到图…怕其他API句句都发图贵」
+      //   → 只在【小屋那轮】带图 (window.gardenRoomChatTurn, room-host.js 打的标记);
+      //     画面没变就不带 (场景签名); 每 N 轮兜底带一张。
+      //   → 图挂在 messagesPayload 末尾 (只这一轮), 不进 chat.history:
+      //     进历史会被 textForUserImageMessageInPrompt 降级成文字描述,
+      //     而且 base64 存进 IndexedDB 会把聊天库撑爆。
+      //   → 模型认不出是 vision 就不发 (宁可没有, 也别让整个请求 400)。
+      let roomFrameAttached = false;
+      try {
+        if (window.gardenRoomChatTurn) {
+          window.gardenRoomChatTurn = false;   // 一次性标记, 用掉即清
+          const visionOn = typeof window.gardenRoomVisionEnabled === 'function'
+            && window.gardenRoomVisionEnabled();
+          if (visionOn && mainApiModelSupportsVision(model, isGemini)
+              && typeof window.gardenRoomCaptureFrame === 'function') {
+            const policy = window.gardenRoomFramePolicy || {};
+            const sig = (typeof window.gardenRoomSceneSignature === 'function')
+              ? window.gardenRoomSceneSignature() : '';
+            const seenSig = window.__roomFrameSeenSig || '';
+            window.__roomFrameTurn = (window.__roomFrameTurn || 0) + 1;
+            const everyTurn = Number(policy.everyTurn) > 0 ? Number(policy.everyTurn) : 6;
+            const changed = !!sig && sig !== seenSig;
+            const due = (window.__roomFrameTurn % everyTurn) === 0;
+            if (changed || due) {
+              window.__roomFrameSeenSig = sig;
+              const cap = await window.gardenRoomCaptureFrame({
+                maxSize: Number(policy.maxSize) || 512,
+                quality: typeof policy.quality === 'number' ? policy.quality : 0.55
+              });
+              if (cap && cap.ok && cap.url) {
+                messagesPayload.push({
+                  role: 'user',
+                  content: [
+                    { type: 'text', text: '[这是你现在屋里的画面]' },
+                    { type: 'image_url', image_url: { url: cap.url } }
+                  ]
+                });
+                roomFrameAttached = true;
+                console.log('[花园小屋] 已给主 API 附上屋里的画面:',
+                  cap.width + 'x' + cap.height, Math.round((cap.bytes || 0) / 1024) + 'KB');
+              }
+            }
+          }
+        }
+      } catch (e) { /* 抓不到图就算了, 别影响聊天 */ }
+
       let geminiConfig = toGeminiRequestData(model, apiKey, systemPrompt, messagesPayload)
       const currentApiController = currentAiGenerationController;
       const stopBtn = getStopGenerationButton();

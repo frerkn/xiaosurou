@@ -551,6 +551,12 @@ async function startRoom() {
       antialias: true,
       pixelArt: false,
       roundPixels: false,
+      // 🔴 2026-12-11: 保留绘制缓冲 —— 不然宿主抓不到屋里的画面。
+      //   Phaser.AUTO 在手机上会选 WebGL, 而 WebGL canvas 默认【不保留】绘制缓冲:
+      //   直接 toDataURL() 抓出来是一张全白图。
+      //   打开这个之后, 宿主才能 drawImage(canvas) 再 toDataURL 拿到真实画面。
+      //   代价: 这块缓冲浏览器不能随手丢掉 (内存略增) —— 对这个小场景可以接受。
+      preserveDrawingBuffer: true,
     },
     scale: {
       // 🔴 2026-12-10: RESIZE → EXPAND。RESIZE 下 canvas.width 恒等于父容器 CSS 宽度,
@@ -569,6 +575,50 @@ async function startRoom() {
     },
     scene: [RoomScene],
   });
+  globalThis.__roomGame = game;
+
+  /**
+   * 抓一帧屋里的画面 —— 给 330 那边的主 API 【真的看到】屋里的样子。
+   *
+   * 🔴 2026-12-11 用户原话:
+   *   「主聊天那套通过别的模型识图的方式也不会好, 主API还是只能看到文字描述,
+   *     我其实是想让他自己看到图」
+   *   → 所以这条路【不发像素给别的模型】, 直接把小屋这一帧塞进主 API 的请求里。
+   *
+   * 【为什么缩到 maxSize (默认 512)】
+   *   主 API 按 token 收费, 图越大越贵; 屋里要看的只是「谁在哪、什么氛围」,
+   *   512px 足够看清。原始 canvas 是 CSS×dpr (手机上可能 1194×1890), 直接发太贵。
+   * 【为什么用 jpeg】
+   *   png 体积大 5~10 倍; jpeg 0.55 肉眼看不出差别, 但体积小一个量级。
+   */
+  globalThis.__roomCaptureFrame = function (options) {
+    var opts = options || {};
+    var maxSize = Number(opts.maxSize) > 0 ? Number(opts.maxSize) : 512;
+    var quality = typeof opts.quality === 'number'
+      ? Math.min(Math.max(opts.quality, 0.1), 0.95)
+      : 0.55;
+    try {
+      var canvas = (globalThis.__roomGame && globalThis.__roomGame.canvas)
+        || document.querySelector('#room-game canvas')
+        || document.querySelector('canvas');
+      if (!canvas) return { ok: false, error: 'no_canvas' };
+      var w = canvas.width || 0;
+      var h = canvas.height || 0;
+      if (!w || !h) return { ok: false, error: 'canvas_empty' };
+      var scale = Math.min(1, maxSize / Math.max(w, h));
+      var out = document.createElement('canvas');
+      out.width = Math.max(1, Math.round(w * scale));
+      out.height = Math.max(1, Math.round(h * scale));
+      var ctx = out.getContext('2d');
+      if (!ctx) return { ok: false, error: 'no_2d_ctx' };
+      ctx.drawImage(canvas, 0, 0, out.width, out.height);
+      var url = out.toDataURL('image/jpeg', quality);
+      if (!url || url.length < 128) return { ok: false, error: 'capture_failed' };
+      return { ok: true, url: url, width: out.width, height: out.height, bytes: url.length };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  };
 
   // 父容器尺寸变了 (旋转 / 窗口缩放 / 键盘弹出) → EXPAND 的基准尺寸要跟着更新成
   // 新的 CSS 尺寸 × dpr, 否则 backing 和 CSS 的比例对不上, 画面会被拉变形。

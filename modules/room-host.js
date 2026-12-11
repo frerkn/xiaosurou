@@ -50,6 +50,8 @@
   var CONTEXT_TTL_MS = 20000;
   /** 拉上下文时的并发锁 (别同时发一堆 describe/state 过去)。 */
   var contextRefreshing = null;
+  /** 场景签名 (画面变了没) —— refreshContext 时一起算好。 */
+  var cachedSceneSignature = '';
 
   /**
    * 房间 id -> 中文名。
@@ -497,6 +499,31 @@
   // ---------------------------------------------------------------- 提示词上下文
 
   /**
+   * 「给 AI 看画面」的策略 —— 主 API 能不能真的看到屋里的画面。
+   *
+   * 🔴 2026-12-11 用户原话:
+   *   「主聊天那套通过别的模型识图的方式也不会好, 主API还是只能看到文字描述,
+   *     我其实是想让他自己看到图」
+   *   「目前主聊谷歌API, 倒是按次计算, 发图不发图都是一样的价,
+   *     但怕其他API句句都发图贵」
+   *
+   * → 所以规则是【省着发】, 不是每句都发:
+   *   ① 只在【小屋那轮】发 (普通 330 聊天不发 —— 那是另一回事)
+   *   ② 画面没变就不发 (变没变看场景签名)
+   *   ③ 兜底: 每 ROOM_FRAME_EVERY_TURN 轮发一张 (免得他太久没"看")
+   *   ④ 开关 gardenRoomVisionEnabled 关掉 = 一张都不发
+   */
+  var ROOM_FRAME_EVERY_TURN = 6;
+  var ROOM_FRAME_MAX_SIZE = 512;
+  var ROOM_FRAME_QUALITY = 0.55;
+
+  /** 「给 AI 看画面」开关开着没 (全局设置, 默认开)。 */
+  function visionEnabled() {
+    var gs = (global.state && global.state.globalSettings) || {};
+    return gs.gardenRoomVisionEnabled !== false;
+  }
+
+  /**
    * 「AI 自主生活」开关开着没。
    *
    * 【用户 2026-12-11 原话】
@@ -694,6 +721,32 @@
     return lines.join('\n');
   }
 
+  /**
+   * 「画面变了没」的判据 —— 场景签名。
+   *
+   * 组成: 当前房间 + 每件家具的格子位置 + 每个角色的房间/坐标/动作/在用哪件家具。
+   * 签名一样 = 画面跟上次给他看的一样 → 没必要再发一张图 (省钱)。
+   */
+  function sceneSignature(describe, state) {
+    var parts = [];
+    parts.push('r:' + ((describe && describe.room) || ''));
+    if (describe && describe.furniture) {
+      for (var i = 0; i < describe.furniture.length; i++) {
+        var f = describe.furniture[i];
+        parts.push('f:' + f.id + '@' + f.x + ',' + f.y);
+      }
+    }
+    if (state && state.characters) {
+      for (var j = 0; j < state.characters.length; j++) {
+        var c = state.characters[j];
+        var p = c.position || {};
+        parts.push('c:' + c.id + '@' + (c.current_room || '') + ',' + p.x + ',' + p.y
+          + ',' + (c.activity || '') + ',' + (c.active_furniture_id || ''));
+      }
+    }
+    return parts.join('|');
+  }
+
   /** 拉一次房间状态, 刷新提示词上下文缓存。 */
   async function refreshContext() {
     try {
@@ -718,6 +771,7 @@
       cachedContext = buildSceneContext(describe, state, identity, open, houseMap);
       cachedRulesEnabled = open;
       cachedContextAt = Date.now();
+      cachedSceneSignature = sceneSignature(describe, state);
     } catch (e) {
       console.warn('[花园小屋] 上下文刷新失败', e);
     }
@@ -825,6 +879,9 @@
     var borrowed = !!(global.state && !global.state.activeChatId);
     if (borrowed) global.state.activeChatId = chat.id;
 
+    // 🖼 2026-12-11: 标记「这一轮是从小屋里发出来的」——
+    //   主聊天那边看到这个标记才会给 AI 附一张屋里的画面 (普通 330 聊天不带)。
+    global.gardenRoomChatTurn = true;
     try {
       if (typeof global.triggerAiResponse === 'function') {
         await global.triggerAiResponse();
@@ -948,6 +1005,40 @@
   /** 执行一批解析出来的动作 (AI 回复里的 room_action)。 */
   global.gardenRoomRunActions = function (actions) {
     return runActions(actions);
+  };
+
+  /**
+   * 抓一帧屋里的画面 (给主 API 真的看到)。
+   *
+   * 🔴 2026-12-11: 走的是沙盒里的 Phaser canvas (同源 iframe, 直接拿得到),
+   *   沙盒那边已经缩到 512px 的 jpeg —— 主 API 按 token 收费, 不能再大。
+   *
+   * @param {{maxSize?:number, quality?:number}} options
+   * @returns {Promise<{ok:boolean, url?:string, width?:number, height?:number, error?:string}>}
+   */
+  global.gardenRoomCaptureFrame = async function (options) {
+    if (!frame || !ready) return { ok: false, error: 'room_not_ready' };
+    var opts = options || {};
+    var r = await requestCommand({
+      kind: 'capture',
+      maxSize: opts.maxSize || ROOM_FRAME_MAX_SIZE,
+      quality: typeof opts.quality === 'number' ? opts.quality : ROOM_FRAME_QUALITY
+    }, 8000);
+    if (r && r.ok && r.state) return r.state;
+    return { ok: false, error: (r && r.error) || 'capture_failed' };
+  };
+
+  /** 场景签名 (画面变了没) —— 给主聊天判断要不要再发一张图。 */
+  global.gardenRoomSceneSignature = function () {
+    return cachedSceneSignature;
+  };
+
+  /** 「给 AI 看画面」开关 + 帧策略 (给主聊天那边读)。 */
+  global.gardenRoomVisionEnabled = visionEnabled;
+  global.gardenRoomFramePolicy = {
+    everyTurn: ROOM_FRAME_EVERY_TURN,
+    maxSize: ROOM_FRAME_MAX_SIZE,
+    quality: ROOM_FRAME_QUALITY
   };
 
   /**

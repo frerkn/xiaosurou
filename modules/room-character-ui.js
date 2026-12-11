@@ -231,6 +231,40 @@
     }
   }
 
+  // ---------------------------------------------------------------- 「给 AI 看画面」开关 (2026-12-11)
+
+  /**
+   * 小屋「给 AI 看画面」开关。
+   * 【用户 2026-12-11】「我其实是想让他自己看到图…但怕其他API句句都发图贵」
+   * 存的是全局设置 gardenRoomVisionEnabled —— room-host.js 的 visionEnabled() 读它,
+   * ai-response.js 发图前先问一句。没存过 = 开。
+   */
+  function renderVisionToggle() {
+    var box = el('garden-room-vision-toggle');
+    if (!box) return;
+    var st = hostState();
+    var settings = (st && st.globalSettings) || {};
+    box.checked = settings.gardenRoomVisionEnabled !== false;
+  }
+
+  async function handleVisionToggle(event) {
+    var on = !!event.target.checked;
+    try {
+      var st = hostState();
+      if (!st) throw new Error('宿主状态还没加载');
+      if (!st.globalSettings) st.globalSettings = {};
+      st.globalSettings.gardenRoomVisionEnabled = on;
+      if (global.db && global.db.globalSettings) {
+        await global.db.globalSettings.put(st.globalSettings);
+      }
+      toast(on ? 'AI 能看到屋里的画面了' : 'AI 看不到屋里的画面了');
+    } catch (error) {
+      console.error('[room-char] 存画面开关失败', error);
+      toast('保存失败: ' + (error.message || error), true);
+      renderVisionToggle();
+    }
+  }
+
   function render() {
     revokeThumbs();
     renderTabs();
@@ -238,6 +272,7 @@
     renderGrid();
     renderSummary();
     renderAutonomyToggle();
+    renderVisionToggle();
   }
 
   // ---------------------------------------------------------------- 动作
@@ -438,8 +473,15 @@
       autonomyToggle._bound = true;
       autonomyToggle.addEventListener('change', handleAutonomyToggle);
     }
+    // 「给 AI 看画面」开关 (2026-12-11)
+    var visionToggle = el('garden-room-vision-toggle');
+    if (visionToggle && !visionToggle._bound) {
+      visionToggle._bound = true;
+      visionToggle.addEventListener('change', handleVisionToggle);
+    }
     // 先回显一次: 这一页还没打开过也要显示对 (默认是开的, 别让它看着像关的)
     renderAutonomyToggle();
+    renderVisionToggle();
   }
 
   function ensureBound() {
