@@ -169,13 +169,18 @@
 
       var meta = document.createElement('div');
       meta.className = 'room-char-meta';
-      meta.textContent = slot.target ? (slot.target[0] + '×' + slot.target[1]) : '原图';
-      if (slot.raw) {
-        // 双人图: 要跟内置那张【一样大】, 读一次内置图的真实尺寸写在这儿
+      if (slot.target) {
+        // 有统一画布的: 目标尺寸写在角色包里, 不用问浏览器
+        // 宠物这种「画在画布里的小图」要额外说清: 缩的是框, 不是整张画布
+        meta.textContent = slot.box
+          ? ('画布里 ' + slot.box.width + '×' + slot.box.height)
+          : ('缩到 ' + slot.target[0] + '×' + slot.target[1]);
+      } else {
+        // free 姿势 / 双人图: 画布 = 屋里内置那张的像素尺寸, 读一次写在这儿
         meta.textContent = '量尺寸…';
-        ensureDuoSize(slot).then(function (size) {
+        ensureBuiltinSize(slot).then(function (size) {
           if (!size) { meta.textContent = '尺寸读不到'; return; }
-          meta.textContent = size.width + '×' + size.height
+          meta.textContent = '缩到 ' + size.width + '×' + size.height
             + (slot.sprite ? (' · ' + slot.sprite.frameCount + ' 帧, 每帧 '
               + slot.sprite.frameWidth + '×' + slot.sprite.frameHeight) : '');
         });
@@ -198,14 +203,21 @@
     if (!role || !hint) return;
     var total = role.slots.length;
     var done = role.slots.filter(function (s) { return S.custom.has(s.path); }).length;
+    var cap = Store.MAX_UPLOAD_EDGE || 2048;
+    // 这个角色是不是「画在画布里的小图」(有内容框) —— 提示里要多说一句
+    var hasBoxRole = role.slots.some(function (s) { return !!s.box; });
     if (S.role === 'duo') {
       hint.textContent = '共 ' + total + ' 张双人图, 已替换 ' + done + ' 张。'
         + '两个人同时用一件家具时换的就是这几张。'
-        + '⚠️ 不缩放不压缩 —— 必须和内置那张【一样大】, 自己压缩好再传; 要透明底 PNG / WebP。';
+        + '大小随便 —— 会自动缩到屋里内置那张的大小（屋里显示多大由屋里定）。'
+        + '要透明底 PNG / WebP；长边超过 ' + cap + ' 像素才拒收。';
       return;
     }
     hint.textContent = '共 ' + total + ' 张, 已替换 ' + done + ' 张。没上传的用内置那套。'
-      + '走路是每个方向 3 帧, 共 4 个方向。';
+      + '走路是每个方向 3 帧, 共 4 个方向。'
+      + '大小随便 —— 会自动缩到屋里规定的大小（屋里显示多大由屋里定）。'
+      + '要透明底 PNG / WebP；长边超过 ' + cap + ' 像素才拒收。'
+      + (hasBoxRole ? '这个角色是【画在画布里的小图】, 图会缩进画布里的那一小块, 不用自己留白。' : '');
   }
 
   // ---------------------------------------------------------------- AI 自主生活开关 (2026-12-10)
@@ -296,10 +308,13 @@
   }
 
   /**
-   * 双人图要跟内置那张【同尺寸】—— 读一次内置图的真实尺寸, 缓存进 slot。
-   * (action-pack.json 的 transform.scale / 帧尺寸都是按内置图像素算的, 尺寸一变全错)
+   * 读【屋里内置那张】的真实像素尺寸, 缓存进 slot。
+   *
+   * 谁要用它: free 姿势 (坐吧台/泡澡/搓泡泡) 和双人图 —— 这两类没有统一画布,
+   * 画布就是「屋里内置那张」有多大。2026-12-12 起上传一律归一化到它,
+   * 所以屋里显示多大跟用户传多大无关 (用户原话: 「显示大小在屋里规定一个大小不就行了」)。
    */
-  function ensureDuoSize(slot) {
+  function ensureBuiltinSize(slot) {
     if (slot.builtinSize) return Promise.resolve(slot.builtinSize);
     if (slot._sizePromise) return slot._sizePromise;
     slot._sizePromise = new Promise(function (resolve) {
@@ -315,18 +330,67 @@
   }
 
   /**
-   * 双人图: 【原样存】, 不缩放不压缩。尺寸必须跟内置那张一模一样, 不对就拒收。
-   * 用户原话 (2026-12-11): 「上传的时候压缩不行吗? 那就要求用户自己压缩」。
+   * 把用户选的一张图存进这个格子 —— 尺寸不对不拒, 一律【自动归一化】。
+   *
+   * 【2026-12-12 放宽】用户原话:
+   *   「昨天我试着上传图片, 发现要求大小和原图一模一样, 差一个像素都不行,
+   *     这也太苛刻了, 你规定个不超过多少就行了啊, 都是透明图, 我拿去编辑完像素回来又成了
+   *     不透明的, 再扣也和原图不一样, 至于显示大小在屋里规定一个大小不就行了」
+   * 现在:
+   *   ① 长边超过 MAX_UPLOAD_EDGE (2048) 才拒, 并把实际尺寸告诉他;
+   *   ② 别的尺寸一律归一化:
+   *      · 有统一画布的 (站立/走路/坐/躺) → 缩进那张画布, 按锚点方向对齐
+   *        (脚底锚点贴底 / 臀锚点居中 / 枕锚点贴顶) —— 引擎按画布算站位, 贴对了脚才落地
+   *      · free 姿势 (坐吧台/泡澡/搓泡泡) 和双人图 → 缩到【屋里内置那张】的像素尺寸
+   *        (显示多大由屋里定, 跟你传多大无关)
+   *      · 双人图里那张九宫格 (泡澡 3×3) → 按格子切开, 每格缩进屋里那一格
+   *   ③ 透明通道保住 (WebP), 实在没透明就提示一句。
    */
-  async function saveDuoFrame(slot, file) {
-    var need = await ensureDuoSize(slot);
-    var got = await Store.readImageSize(file);
-    if (need && (got.width !== need.width || got.height !== need.height)) {
-      throw new Error('双人图必须和内置那张一样大: 要 ' + need.width + '×' + need.height
-        + ', 你这张是 ' + got.width + '×' + got.height + ' —— 自己压缩好再传');
+  async function saveSlotFrame(slot, file) {
+    if (!slot) throw new Error('找不到这个格子, 先刷新页面再试');
+    var maxEdge = Store.MAX_UPLOAD_EDGE || 2048;
+    var target = slot.target ? slot.target : null;
+    var align = slot.align || 'center';
+
+    if (!target) {
+      // free 姿势 / 双人图: 画布 = 屋里内置那张的尺寸
+      var builtin = await ensureBuiltinSize(slot);
+      if (!builtin) {
+        throw new Error('读不到屋里内置那张的尺寸 (' + slot.label + '), 先刷新页面再试');
+      }
+      target = [builtin.width, builtin.height];
+      align = 'bottom';
     }
-    await Store.saveFrame(slot.path, file, { width: got.width, height: got.height, raw: true });
-    return got;
+
+    var out;
+    if (slot.sprite && slot.sprite.frameWidth) {
+      // 九宫格 (泡澡双人图 3×3): 格子线必须跟屋里那张一致, 否则动画会错帧
+      var cols = Math.max(1, Math.round(target[0] / slot.sprite.frameWidth));
+      var rows = Math.max(1, Math.round(target[1] / slot.sprite.frameHeight));
+      out = await Store.fitToSheet(file, cols, rows, slot.sprite.frameWidth, slot.sprite.frameHeight, {
+        align: 'bottom',
+        maxEdge: maxEdge,
+        format: 'png',
+      });
+    } else {
+      // 双人图 (slot.raw) 走【无损 PNG】: 用户亲手画的双人图不能被有损 WebP 压掉细节。
+      // 单人图保持原来的 WebP (体积小得多, 而且一直是这么存的)。
+      out = await Store.compress(file, target, {
+        align: align,
+        maxEdge: maxEdge,
+        format: slot.raw ? 'png' : 'webp',
+        // 宠物「渺渺」这类「画在画布里的小图」: 缩进身体框, 不是缩进整张画布
+        box: slot.box || null,
+      });
+    }
+
+    await Store.saveFrame(slot.path, out.blob, {
+      width: out.width,
+      height: out.height,
+      srcW: out.srcW,
+      srcH: out.srcH,
+    });
+    return out;
   }
 
   // ---------------------------------------------------------------- 动作
@@ -338,19 +402,12 @@
     if (!file || !path) return;
     try {
       var slot = findSlot(path);
-      if (slot && slot.raw) {
-        var got = await saveDuoFrame(slot, file);
-        S.custom = await Store.listFramePaths();
-        render();
-        toast('已替换「' + slot.label + '」· ' + got.width + '×' + got.height + '（原样存, 没压缩）');
-        return;
-      }
-      var result = await Store.compress(file, slot ? slot.target : null);
-      await Store.saveFrame(path, result.blob, { width: result.width, height: result.height });
+      var result = await saveSlotFrame(slot, file);
       S.custom = await Store.listFramePaths();
       render();
-      toast('已替换「' + (slot ? slot.label : '这张') + '」· 压到 '
-        + result.width + '×' + result.height + ', 省了 ' + result.savedKB + 'KB');
+      toast('已替换「' + (slot ? slot.label : '这张') + '」· 缩到 '
+        + result.width + '×' + result.height
+        + (result.hasAlpha ? '' : ' · ⚠️ 这张没透明通道, 屋里会是个方块'));
     } catch (error) {
       console.error('[room-char] 上传失败', error);
       toast(error.message || '上传失败', true);
@@ -380,10 +437,7 @@
     if (!count) { toast('这个角色的格子都满了', true); return; }
     try {
       for (var i = 0; i < count; i++) {
-        var slot = empties[i];
-        if (slot.raw) { await saveDuoFrame(slot, files[i]); continue; }
-        var result = await Store.compress(files[i], slot.target);
-        await Store.saveFrame(slot.path, result.blob, { width: result.width, height: result.height });
+        await saveSlotFrame(empties[i], files[i]);
       }
       S.custom = await Store.listFramePaths();
       render();
@@ -566,6 +620,8 @@
   global.RoomCharacterUI = {
     open: open,
     bind: ensureBound,
+    // 2026-12-12: 导出给探针用 —— 上传归一化的唯一入口
+    saveSlotFrame: saveSlotFrame,
   };
 
   // 自初始化: 包一层 showScreen, 谁切到「我的人物」这一页就自动把清单渲染出来。

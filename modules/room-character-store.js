@@ -17,9 +17,24 @@
 //
 // 【压缩成什么样】
 //   站立/走路 → 192×304    坐/坐地 → 192×280    躺/睡 → 224×336
-//   坐吧台    → 原图比例, 长边最多 768 (引擎用 free 模式按原图像素画)
-//   做法: 等比缩放 + 居中放进目标画布 + 保留透明 → WebP (支持 alpha, 比 PNG 小 5~8 倍)
+//   坐吧台/泡澡/搓泡泡 → 屋里内置那张的原始像素 (free 模式, 引擎按原图像素画)
+//   做法: 等比缩放 + 放进目标画布 + 保留透明 → WebP (支持 alpha, 比 PNG 小 5~8 倍)
 //   绝不做的事: 拉伸变形 (角色会变胖变瘦) / 裁掉多余部分 (会切掉手脚)
+//
+// 【2026-12-12: 不再要求「一像素不差」】
+//   用户原话: 「昨天我试着上传图片, 发现要求大小和原图一模一样, 差一个像素都不行,
+//   这也太苛刻了, 你规定个不超过多少就行了啊, 都是透明图, 我拿去编辑完像素回来又成了
+//   不透明的, 再扣也和原图不一样, 至于显示大小在屋里规定一个大小不就行了」
+//   → 改成两条:
+//     ① 长边超过 MAX_UPLOAD_EDGE (2048) 才拒收并把实际尺寸告诉他
+//        (手机 4000px 的照片解码成 RGBA 要 48MB, 真解开会闪退)
+//     ② 别的尺寸一律【自动归一化】到屋里规定的大小:
+//        · 有统一画布的 (站立/走路/坐/躺) → 等比缩放进那张画布, 按锚点方向对齐
+//          (脚底锚点=贴底, 臀锚点=居中, 枕锚点=贴顶)
+//          —— 引擎是按「画布 + 锚点」算站位的, 内容没贴对, 角色就会陷进地板或者悬空
+//        · free 姿势 (坐吧台/泡澡/搓泡泡) 和双人图 → 归一化到【屋里内置那张】的像素尺寸
+//          (显示多大由屋里定, 跟你传多大无关)
+//   → 透明通道: 永远 WebP (支持 alpha), 绝不退 JPEG; 图里没透明会提示一句。
 //
 // 【为什么不用 JPEG】
 //   JPEG 没有 alpha, 透明背景会变成一块黑/白方块贴在地板上。WebP 支持 alpha。
@@ -36,7 +51,9 @@
   var META_ID = 'identity';
 
   var WEBP_QUALITY = 0.86;
-  var FREE_MAX_EDGE = 768;   // free 模式 (坐吧台) 的长边上限
+  var FREE_MAX_EDGE = 768;   // free 模式 (老接口 compress(file, null)) 的长边上限
+  // 2026-12-12: 用户上传原图的长边上限 —— 超了才拒收, 并把实际尺寸告诉他。
+  var MAX_UPLOAD_EDGE = 2048;
 
   // ---------------------------------------------------------------- IndexedDB
 
@@ -112,27 +129,55 @@
    *
    * @param {File|Blob} file
    * @param {number[]|null} target [宽,高]; null = free 模式 (原图比例, 长边 ≤ 768)
-   * @returns {Promise<{blob, width, height, srcW, srcH, format, savedKB}>}
+   * @param {{align?:string, maxEdge?:number, box?:{width:number,height:number,bottom:number}}} [opts]
+   *   align: 'center' (默认) / 'top' / 'bottom' —— 内容在画布里贴哪边。
+   *     画布的锚点在哪边, 内容就贴哪边 (脚底锚点=贴底, 枕锚点=贴顶)。
+   *   maxEdge: 源图长边上限, 超过直接抛错 (别硬解一张 4000px 的照片)。
+   *   box: 【画布里的身体框】(2026-12-12, 宠物用)。给了就缩进这个框 ——
+   *     宽度不超过 box.width、高度不超过 box.height、底边落在 box.bottom,
+   *     水平居中。不给就是老行为 (缩进整张画布)。
+   * @returns {Promise<{blob, width, height, srcW, srcH, format, savedKB, hasAlpha}>}
    */
-  async function compress(file, target) {
+  async function compress(file, target, opts) {
+    opts = opts || {};
     var img = await loadImage(file);
     var srcW = img.naturalWidth || img.width;
     var srcH = img.naturalHeight || img.height;
     if (!srcW || !srcH) throw new Error('图片尺寸读不出来');
+    var maxEdge = Number(opts.maxEdge) || 0;
+    if (maxEdge && Math.max(srcW, srcH) > maxEdge) {
+      throw new Error('图太大了 (' + srcW + '×' + srcH + '): 长边不能超过 ' + maxEdge
+        + ' 像素, 先缩小再传');
+    }
 
     var canvas = document.createElement('canvas');
     var ctx;
     var drawW, drawH, dx, dy;
 
+    var box = opts.box && opts.box.width > 0 && opts.box.height > 0 ? opts.box : null;
     if (target && target[0] > 0 && target[1] > 0) {
-      // 固定画布: 等比缩放到能放下的最大尺寸, 居中。绝不拉伸, 绝不裁切。
-      var scale = Math.min(target[0] / srcW, target[1] / srcH);
-      drawW = Math.max(1, Math.round(srcW * scale));
-      drawH = Math.max(1, Math.round(srcH * scale));
       canvas.width = target[0];
       canvas.height = target[1];
-      dx = Math.round((target[0] - drawW) / 2);
-      dy = Math.round((target[1] - drawH) / 2);
+      if (box) {
+        // 【画在画布里的小图】(宠物): 缩进身体框, 底边对齐框底, 水平居中。
+        //   以前按整张画布缩 -> 猫被撑成人大。
+        var sBox = Math.min(box.width / srcW, box.height / srcH);
+        drawW = Math.max(1, Math.round(srcW * sBox));
+        drawH = Math.max(1, Math.round(srcH * sBox));
+        dx = Math.round((target[0] - drawW) / 2);
+        var bottom = Number(box.bottom);
+        if (!Number.isFinite(bottom) || bottom <= 0) bottom = target[1];
+        dy = Math.round(bottom - drawH);
+        if (dy > target[1] - drawH) dy = target[1] - drawH;
+        if (dy < 0) dy = 0;
+      } else {
+        // 固定画布: 等比缩放到能放下的最大尺寸。绝不拉伸, 绝不裁切。
+        var scale = Math.min(target[0] / srcW, target[1] / srcH);
+        drawW = Math.max(1, Math.round(srcW * scale));
+        drawH = Math.max(1, Math.round(srcH * scale));
+        dx = Math.round((target[0] - drawW) / 2);
+        dy = alignOffset(opts.align, target[1], drawH);
+      }
     } else {
       // free 模式: 保持原图比例, 只压到长边上限 (引擎按原图像素画)
       var s2 = Math.min(1, FREE_MAX_EDGE / Math.max(srcW, srcH));
@@ -152,8 +197,12 @@
 
     var out = null;
     var format = 'image/webp';
-    try { out = await canvasToBlob(canvas, 'image/webp', WEBP_QUALITY); } catch (e) { out = null; }
-    if (!out || out.type.indexOf('webp') === -1) {
+    // opts.format === 'png' → 直接出无损 PNG (双人图走这条: 用户画的双人图不能掉画质)
+    if (opts.format !== 'png') {
+      try { out = await canvasToBlob(canvas, 'image/webp', WEBP_QUALITY); } catch (e) { out = null; }
+      if (out && out.type.indexOf('webp') === -1) out = null;
+    }
+    if (!out) {
       out = await canvasToBlob(canvas, 'image/png');
       format = 'image/png';
     }
@@ -166,12 +215,106 @@
       srcH: srcH,
       format: format,
       savedKB: Math.max(0, Math.round((file.size - out.size) / 1024)),
+      hasAlpha: detectAlpha(img),
     };
   }
 
   /**
-   * 只读尺寸, 【不改图】—— 双人图用: 必须跟内置那张同尺寸, 不缩放不重编码。
-   * (用户 2026-12-11: 「上传的时候压缩不行吗? 那就要求用户自己压缩」)
+   * 九宫格 (spritesheet) 归一化 —— 泡澡双人图是 3×3 (每格 512×341)。
+   *
+   * 用户传进来的图【不需要跟内置那张一样大】: 按同样的格子数切开,
+   * 每格等比缩放进屋里那一格, 底下对齐 → 帧格线跟内置那张完全一致,
+   * 引擎的 frameWidth/frameHeight 一个字都不用改。
+   */
+  async function fitToSheet(file, cols, rows, cellW, cellH, opts) {
+    opts = opts || {};
+    var img = await loadImage(file);
+    var srcW = img.naturalWidth || img.width;
+    var srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) throw new Error('图片尺寸读不出来');
+    var maxEdge = Number(opts.maxEdge) || 0;
+    if (maxEdge && Math.max(srcW, srcH) > maxEdge) {
+      throw new Error('图太大了 (' + srcW + '×' + srcH + '): 长边不能超过 ' + maxEdge
+        + ' 像素, 先缩小再传');
+    }
+    cols = Math.max(1, Math.round(cols));
+    rows = Math.max(1, Math.round(rows));
+    var canvas = document.createElement('canvas');
+    canvas.width = cols * cellW;
+    canvas.height = rows * cellH;
+    var ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    var sw = srcW / cols;
+    var sh = srcH / rows;
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        var scale = Math.min(cellW / sw, cellH / sh);
+        var dw = Math.max(1, Math.round(sw * scale));
+        var dh = Math.max(1, Math.round(sh * scale));
+        var dx = c * cellW + Math.round((cellW - dw) / 2);
+        var dy = r * cellH + alignOffset(opts.align || 'bottom', cellH, dh);
+        ctx.drawImage(img, c * sw, r * sh, sw, sh, dx, dy, dw, dh);
+      }
+    }
+    var out = null;
+    var format = 'image/webp';
+    if (opts.format !== 'png') {
+      try { out = await canvasToBlob(canvas, 'image/webp', WEBP_QUALITY); } catch (e) { out = null; }
+      if (out && out.type.indexOf('webp') === -1) out = null;
+    }
+    if (!out) {
+      out = await canvasToBlob(canvas, 'image/png');
+      format = 'image/png';
+    }
+    return {
+      blob: out,
+      width: canvas.width,
+      height: canvas.height,
+      srcW: srcW,
+      srcH: srcH,
+      format: format,
+      savedKB: Math.max(0, Math.round((file.size - out.size) / 1024)),
+      hasAlpha: detectAlpha(img),
+    };
+  }
+
+  /**
+   * 内容在画布里贴哪边。画布的锚点在哪边, 内容就该贴哪边 ——
+   * 引擎是按【画布 + 锚点】算站位的, 内容没贴对, 角色就会陷进地板或者悬空。
+   */
+  function alignOffset(align, box, size) {
+    if (align === 'top') return 0;
+    if (align === 'bottom') return box - size;
+    return Math.round((box - size) / 2);
+  }
+
+  /**
+   * 这张图有没有透明通道。
+   * 判据: 缩到 32×32 之后扫 alpha, 只要有一个像素 < 250 就算有。
+   * (用户 2026-12-12: 「我拿去编辑完像素回来又成了不透明的」—— 这种要提醒一句。)
+   */
+  function detectAlpha(img) {
+    try {
+      var c = document.createElement('canvas');
+      c.width = 32;
+      c.height = 32;
+      var ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 32, 32);
+      ctx.drawImage(img, 0, 0, 32, 32);
+      var data = ctx.getImageData(0, 0, 32, 32).data;
+      for (var i = 3; i < data.length; i += 4) {
+        if (data[i] < 250) return true;
+      }
+      return false;
+    } catch (e) {
+      return true;   // 读不到就当有 (别误报)
+    }
+  }
+
+  /**
+   * 只读尺寸, 【不改图】—— 给界面显示「屋里内置那张多大」用。
    */
   async function readImageSize(file) {
     var img = await loadImage(file);
@@ -254,8 +397,10 @@
     STORE_META: STORE_META,
     META_ID: META_ID,
     FREE_MAX_EDGE: FREE_MAX_EDGE,
+    MAX_UPLOAD_EDGE: MAX_UPLOAD_EDGE,
     WEBP_QUALITY: WEBP_QUALITY,
     compress: compress,
+    fitToSheet: fitToSheet,
     readImageSize: readImageSize,
     saveFrame: saveFrame,
     deleteFrame: deleteFrame,
