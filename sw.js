@@ -3627,6 +3627,7 @@ const URLS_TO_CACHE = [
   './modules/room-host.js',
   './modules/room-action-directive.js',
   './modules/room-proactive.js',
+  './modules/room-pet-proactive.js',
   './room-sandbox/index.html',
   './room-sandbox/room/room-chat.js',
   './room-sandbox/room/main.js',

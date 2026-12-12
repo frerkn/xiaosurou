@@ -578,6 +578,7 @@
     //   用户 2026-12-11: 「不知道自己在哪个房间哪个位置」
     var me = null;
     var owner = null;
+    var pet = null;
     if (state && state.characters && state.characters.length) {
       for (var i = 0; i < state.characters.length; i++) {
         var c = state.characters[i];
@@ -588,6 +589,8 @@
           }
         } else if (c.id === 'owner') {
           owner = c;
+        } else if (c.id === 'pet') {
+          pet = c;
         }
       }
     }
@@ -620,6 +623,26 @@
           + '。');
       } else {
         lines.push('- 「' + (identity.owner.name || '用户') + '」这会儿不在屋里。');
+      }
+    }
+
+    // ---- ②.5 渺渺 (宠物) 在哪 ----
+    //   【用户 2026-12-12】「男娃现在的坐标也要加上渺渺的位置」
+    //   猫会自己巡视全屋 (包括大花园), 所以它跟你们不在同一间房是正常的 ——
+    //   这里明说, 免得男娃以为"猫应该一直在我脚边"。
+    if (pet) {
+      var petLabel = pet.display_name || '渺渺';
+      var petRoomId = pet.current_room || '';
+      var petRoom = ROOM_LABELS[petRoomId] || petRoomId || '';
+      var petPos = pet.position || null;
+      var petDoing = describeOwnerDoing(pet, furnIndex);
+      if (petRoom) {
+        lines.push('- 「' + petLabel + '」（你们的猫）现在在**' + petRoom + '**'
+          + (petPos && petPos.x != null ? '，格子 (x=' + petPos.x + ', y=' + petPos.y + ')' : '')
+          + (petDoing ? '，正在' + petDoing : '')
+          + (petRoomId && describe.room && petRoomId !== describe.room ? ' —— 它不在你这间房。' : '。'));
+      } else {
+        lines.push('- 「' + petLabel + '」（你们的猫）这会儿不在屋里。');
       }
     }
 

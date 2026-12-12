@@ -160,7 +160,9 @@
     stage: '刚刚长大了一点点',
     divine: '刚刚长成了终形态',
     redraw: '刚刚换了新样子',
-    idle: '一个人在窝里待着'
+    idle: '一个人在窝里待着',
+    // 2026-12-12: 用户在小屋里点名跟它说话 (@渺渺) —— 不是它自言自语
+    userchat: '主人正对着你说话，在等你回一句'
   };
 
   function eventLine(event) {
@@ -283,6 +285,22 @@
       L.push('');
       L.push('# 爸爸妈妈最近在聊什么');
       for (const line of chatLines) L.push(line);
+    }
+
+    // ---- 你现在在哪 (2026-12-12: 小屋里跟它说话时用) ----
+    //   用户要它「像男娃一样」知道自己在哪个房间、在干什么。
+    if (c.roomContext) {
+      L.push('');
+      L.push('# 你现在在哪');
+      L.push(String(c.roomContext));
+    }
+
+    // ---- 刚才是谁在跟你说话 ----
+    if (c.replyTo) {
+      L.push('');
+      L.push('# 刚才这句是冲你说的');
+      L.push('- 「' + String(c.replyTo) + '」');
+      L.push('- 直接接这一句回，别当没听见。');
     }
 
     // ---- 你现在看到的（阅后即焚的一张图）----
@@ -699,13 +717,13 @@
       const parents = parentsOf(chat);
       const chatLines = chat ? await recentChatLines(chat, 30) : [];
 
-      const prompt = buildSpeechPrompt(pet, {
+      const prompt = buildSpeechPrompt(pet, Object.assign({
         event: event,
         relationScores: relationScores,
         parents: parents,
         chatLines: chatLines,
         hasImage: !!image
-      });
+      }, o.promptExtras || {}));
 
       // 气泡先冒省略号（用户定的）
       // 🔴 2026-11-04: 只有【聊天框上那只】才有资格把泡泡画在自己头上。
@@ -755,7 +773,9 @@
       }
 
       // 落进聊天框（受「允许插话」开关控制）
-      if (chat && chatInsertEnabled(petRow)) {
+      //   2026-12-12: noChat = 这句话不进聊天框。
+      //     小屋巡视用 —— 心里话改成屋里猫头顶的宠物名气泡, 不再是那条灰色播报。
+      if (!o.noChat && chat && chatInsertEnabled(petRow)) {
         const saved = await persistToChat(chat, petRow, text);
         renderChatIfActive(chat.id);
         // 🔴 2026-11-25: 影院 / 读书屋开着时, 宿主聊天框被 iframe 整屏盖住 ——
@@ -912,7 +932,14 @@
     try {
       if (!window.PetNest || typeof window.PetNest.listPets !== 'function') return null;
       const rows = await window.PetNest.listPets();
-      const able = (rows || []).filter(r => speechEnabled(r) && !isEggPet(r));
+      let able = (rows || []).filter(r => speechEnabled(r) && !isEggPet(r));
+      // 2026-12-12: 只让指定的那只说 (小屋里的渺渺) —— 别让别的宠物替它说话。
+      //   petId 优先; 没有就按名字对。都对不上就不说 (宁可不说话, 也不说成别人的)。
+      if (o.petId) {
+        able = able.filter(r => String(r.id) === String(o.petId));
+      } else if (o.petName) {
+        able = able.filter(r => String(r.name || '') === String(o.petName));
+      }
       if (!able.length) return null;
 
       const now = Date.now();
@@ -928,7 +955,11 @@
       due.sort((a, b) => lastSpokeAt(a.id) - lastSpokeAt(b.id));
       const pick = due[0];
 
-      const text = await petSpeak(pick, o.event || 'idle', {});
+      const text = await petSpeak(pick, o.event || 'idle', {
+        // 2026-12-12: 小屋巡视把这两项传下来 (不进聊天框 / 不冒桌宠气泡)
+        noChat: !!o.noChat,
+        silent: !!o.silent,
+      });
       if (text) markSpoke(pick.id);
       return text;
     } catch (e) {

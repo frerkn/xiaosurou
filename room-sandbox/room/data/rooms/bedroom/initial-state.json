@@ -30,6 +30,18 @@
       "clothes": "default",
       "emotion": "calm",
       "action": "idle"
+    },
+    {
+      "id": "pet",
+      "displayName": "渺渺",
+      "position": {
+        "x": 44,
+        "y": 55
+      },
+      "direction": "down",
+      "clothes": "default",
+      "emotion": "happy",
+      "action": "idle"
     }
   ],
   "furniture": [
@@ -106,8 +118,20 @@
               "companion"
             ],
             "scale": 1.2
+          },
+          {
+            "id": "seatPet",
+            "anchor": {
+              "x": -180,
+              "y": -182
+            },
+            "facing": "down",
+            "actorIds": [
+              "pet"
+            ],
+            "scale": 1.2
           }
-        ]
+]
       },
       "runtime_id": "bedroom-carpet-1",
       "semantic_role": "furniture"
@@ -214,8 +238,20 @@
               "owner"
             ],
             "scale": 1.44
+          },
+          {
+            "id": "restPet",
+            "anchor": {
+              "x": 150,
+              "y": -150
+            },
+            "facing": "down",
+            "actorIds": [
+              "pet"
+            ],
+            "scale": 1.4
           }
-        ]
+]
       },
       "blocking": true,
       "runtime_id": "bedroom-pink-european-bed-1",

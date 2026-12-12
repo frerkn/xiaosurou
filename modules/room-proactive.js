@@ -172,6 +172,25 @@
   }
 
   /** 「我现在在哪 / 在干什么」—— AI 得知道自己现在的状态, 才知道该不该接着睡。 */
+  /** 「渺渺在哪」—— 男娃得知道猫在不在自己身边 (用户 2026-12-12)。 */
+  function formatPetState(state) {
+    var chars = (state && state.characters) || [];
+    for (var i = 0; i < chars.length; i++) {
+      var c = chars[i];
+      if (!c || c.id !== 'pet') continue;
+      var name = c.display_name || '渺渺';
+      var room = roomLabel(c.current_room) || c.current_room || '';
+      var pos = c.position || {};
+      var where = room
+        ? '在' + room + '(格子 x=' + (pos.x != null ? pos.x : '?') + ', y=' + (pos.y != null ? pos.y : '?') + ')'
+        : '不在屋里';
+      return '- 「' + name + '」(你们的猫) 现在' + where + '。'
+        + (room && c.current_room && c.current_room !== (state && state.scene && state.scene.id)
+          ? '它自己在巡视, 不在你这间房是正常的。' : '');
+    }
+    return '';
+  }
+
   function formatSelfState(state, companion) {
     const roomId = (state && state.scene && state.scene.id)
       || (companion && companion.current_room) || '';
@@ -184,6 +203,8 @@
       const act = (companion && companion.activity) || 'idle';
       lines.push('- 你现在' + (ACTIVITY_LABELS[act] || act) + ', 没在做别的事。');
     }
+    const petLine = formatPetState(state);
+    if (petLine) lines.push(petLine);
     return lines.join('\n');
   }
 
@@ -1094,6 +1115,14 @@ ${(p && p.houseMapText) || ''}
       Promise.resolve(runTick({ force: true }))
         .catch(e => console.warn('[花园小屋] 激活首跑失败:', (e && e.message) || e));
     }, 2500);
+
+    // 2026-12-12: 猫 (渺渺) 的巡视也归这套开关管 —— 它的巡视刚从主聊天框搬进小屋体系。
+    //   跟男娃共用一个「AI 自主生活」开关: 关了, 屋里的人和猫都不自己动。
+    try {
+      if (window.RoomPetProactive && typeof window.RoomPetProactive.start === 'function') {
+        window.RoomPetProactive.start();
+      }
+    } catch (e) { /* 忽略 */ }
   }
 
   function stop() {
@@ -1102,6 +1131,12 @@ ${(p && p.houseMapText) || ''}
       intervalId = null;
     }
     clearChatResume();
+    // 2026-12-12: 猫的巡视一起停 (同一套开关)
+    try {
+      if (window.RoomPetProactive && typeof window.RoomPetProactive.stop === 'function') {
+        window.RoomPetProactive.stop();
+      }
+    } catch (e) { /* 忽略 */ }
     console.log('[花园小屋] 自主生活停止');
   }
 
@@ -1120,6 +1155,7 @@ ${(p && p.houseMapText) || ''}
     formatHouseMap: formatHouseMap,
     formatSelfState: formatSelfState,
     formatClock: formatClock,
+    formatPetState: formatPetState,
     buildAutonomyPrompt: buildAutonomyPrompt,
     shouldSkipNightTick: shouldSkipNightTick,
     isSleepingState: isSleepingState,

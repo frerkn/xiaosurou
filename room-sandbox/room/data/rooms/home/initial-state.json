@@ -30,6 +30,18 @@
       "clothes": "default",
       "emotion": "calm",
       "action": "idle"
+    },
+    {
+      "id": "pet",
+      "displayName": "渺渺",
+      "position": {
+        "x": 48,
+        "y": 62
+      },
+      "direction": "down",
+      "clothes": "default",
+      "emotion": "happy",
+      "action": "idle"
     }
   ],
   "furniture": [
@@ -391,7 +403,25 @@
         }
       ],
       "interactiveLayer": "back",
-      "interactions": [],
+      "interactions": [
+        "rest"
+      ],
+      "interactionSlots": {
+        "rest": [
+          {
+            "id": "pet-bed",
+            "anchor": {
+              "x": 55,
+              "y": -196
+            },
+            "facing": "down",
+            "actorIds": [
+              "pet"
+            ],
+            "scale": 1.2
+          }
+        ]
+      },
       "actionScale": 1.0,
       "blocking": true,
       "runtime_id": "home-pet-zone-1",

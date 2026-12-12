@@ -4886,23 +4886,17 @@ function careActionForButton(btnId) {
     }
     installMessageHook();
 
-    // ---- 宠物说话：本地巡视（15 分钟）+ 重新打开 App 立刻说一句 ----
-    //   【用户 2026-10-26】「不用服务器，PWA 活着就行」「重新打开 App 立刻让宠物说一句」
-    // ⚠️ pet-speech.js 是 defer 脚本、排在 pet-nest.js 【后面】→ 它执行完 window.PetSpeech 才在。
-    //    这里显式等一下，别赌加载顺序。
+    // ---- 宠物说话：主聊天框这边【不再巡视】 ----
+    //   【用户 2026-12-12】「要不把渺渺在主聊天框的巡视停掉, 主聊天框就只在喂食, 摸摸,
+    //     陪玩的时候说话 … 把渺渺的巡视从主聊天框搬进小屋体系」
+    //   → 原来这里开 15 分钟定时巡视 + 「打开 App 立刻说一句」, 现在都撤了:
+    //     定时巡视搬到 modules/room-pet-proactive.js (跟小屋里那个 AI 自主生活一套开关),
+    //     心里话改成屋里猫头顶的宠物名气泡, 不再往聊天框里塞灰色播报。
+    //   → 主聊天框只在【喂食 / 摸摸 / 陪玩】这些事件里说话 —— 下面那几处事件接线一个字没动。
+    //   ⚠️ pet-speech.js 里的定时器函数本身留着 —— 小屋那边还要用 (只是不再从聊天框调)。
+    //     所以这里仍然等一下 window.PetSpeech 出现, 免得后面事件触发时它还没加载完。
     for (let i = 0; i < 50 && !window.PetSpeech; i++) {
       await new Promise(r => setTimeout(r, 100));
-    }
-    try {
-      if (window.PetSpeech && typeof window.PetSpeech.startPatrol === 'function') {
-        window.PetSpeech.startPatrol();
-        // 稍微等一下，等界面和 messageStore 都稳了再开口
-        setTimeout(() => {
-          try { window.PetSpeech.speakOnWake(); } catch (e) { /* 忽略 */ }
-        }, 2500);
-      }
-    } catch (e) {
-      console.warn('[宠物屋] 启动说话巡视失败', e);
     }
   }
 

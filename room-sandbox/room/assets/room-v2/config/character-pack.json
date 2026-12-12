@@ -135,6 +135,60 @@
           }
         }
       }
+    },
+    "pet": {
+      "displayName": "渺渺",
+      "labelBackground": "#8a5a3b",
+      "displaySize": [306, 485],
+      "defaultOutfit": "default",
+      "contentBox": {
+        "_note": "2026-12-12: 「内容框」—— 这个角色在画布里的【身体该占多大、底边在哪】。上传页缩图时缩进这个框, 不是缩进整张画布。宠物是画在画布里的小图 (人占 240px 高, 猫只占 90px), 按填满画布缩会被撑成人大。数值是实测的 alpha 包围盒 (alpha>=32): 站立 91x90 底 295 / 走路 84x83 底 295 / 坐 74x84 底 185 / 趴 70x57 底 92。走路那组是站立除以 1.09 —— 引擎播放走路时乘 WALK_DISPLAY_SCALE=1.09, 框不除就会走起来大 9%。",
+        "locomotion": { "width": 96, "height": 90, "bottom": 296 },
+        "seated": { "width": 80, "height": 84, "bottom": 186 },
+        "lying": { "width": 76, "height": 58, "bottom": 94 }
+      },
+      "_actionsNote": "2026-12-12 用户指正两轮之后定下来的真实对照 (我按六格图猜过两次, 都猜错了, 这次逐张看图的): sit.png=抬手打招呼(睁眼抬爪) / sit_floor.png=笑(闭眼微笑坐着) / rest.png=趴地上(趴着抬头) / sleep.png=睡觉(蜷着闭眼) / read.png=吃饭(爪子凑嘴边) / work-0.png=抬手打招呼(变体) / work-1.png=笑(变体)。所以 read 和 work 这两个【动作名】从 actions 里删掉了 —— 猫不会看书工作, 引擎的 actorSupportsInteraction 会因此拒绝让它上书房/工作台。那几张图还留在目录里: 吃饭(read.png)和抬手打招呼(sit.png / work-0.png)目前没有对应的家具交互可用 (屋里没有食盆这类「吃饭」的东西)。",
+      "_uploadHiddenNote": "2026-12-12: 宠物暂不开放「我的人物」上传页。原因: 上传页的自动缩放是【缩到填满画布】, 而宠物的体型是【画在画布里的小图】(内容只有 90px 高, 人在同一张画布里是 240px)。按填满画布缩, 传进来的猫会被撑成人大。要开这个页签, 得先给上传页加「内容框」概念 (画布里只占一小块的那部分)。",
+      "outfits": {
+        "default": {
+          "frames": {
+            "idle": {
+              "down": "room/assets/pet/idle-down.png",
+              "left": "room/assets/pet/idle-left.png",
+              "right": "room/assets/pet/idle-right.png",
+              "up": "room/assets/pet/idle-up.png"
+            },
+            "walk": {
+              "down": {
+                "1": "room/assets/pet/walk-down-1.png",
+                "2": "room/assets/pet/walk-down-2.png",
+                "3": "room/assets/pet/walk-down-3.png"
+              },
+              "left": {
+                "1": "room/assets/pet/walk-left-1.png",
+                "2": "room/assets/pet/walk-left-2.png",
+                "3": "room/assets/pet/walk-left-3.png"
+              },
+              "right": {
+                "1": "room/assets/pet/walk-right-1.png",
+                "2": "room/assets/pet/walk-right-2.png",
+                "3": "room/assets/pet/walk-right-3.png"
+              },
+              "up": {
+                "1": "room/assets/pet/walk-up-1.png",
+                "2": "room/assets/pet/walk-up-2.png",
+                "3": "room/assets/pet/walk-up-3.png"
+              }
+            },
+            "actions": {
+              "sit": "room/assets/pet/actions/sit.png",
+              "sit_floor": "room/assets/pet/actions/sit_floor.png",
+              "rest": "room/assets/pet/actions/rest.png",
+              "sleep": "room/assets/pet/actions/sleep.png"
+            }
+          }
+        }
+      }
     }
   }
 }

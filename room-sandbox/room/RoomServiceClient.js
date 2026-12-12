@@ -487,6 +487,15 @@ export class RoomServiceClient {
     record.slot_id = null;
     this.scheduleSave();
 
+    // 2026-12-12: 宠物「渺渺」跟着用户走 —— 用户进门它也进门。
+    //   新房间没记过落点 -> 留空, 让场景用 initial-state 里的宠物种子位置建它。
+    const petRecord = this.ensureCharacterRecord("pet");
+    petRecord.room = targetRoom;
+    delete petRecord.positions[targetRoom];
+    petRecord.active_furniture_id = null;
+    petRecord.interaction = null;
+    petRecord.slot_id = null;
+
     const snapshot = this.buildSnapshot();
     // capture=false: 现在场景还站在**旧房间**里, 采到的是旧坐标,
     // 写进旧房间的落点会污染它。等场景切完房, replayLatestAuthority
@@ -676,6 +685,8 @@ export class RoomServiceClient {
       return { ok: true, moved: false, from, to: target };
     }
 
+    // 2026-12-12: 只带 owner + companion —— 渺渺会自己巡视全屋 (travelPet),
+    //   不再跟着用户穿门, 否则它永远不可能出现在别的房间。
     for (const actorId of ["owner", "companion"]) {
       const record = this.ensureCharacterRecord(actorId);
       record.room = target;
@@ -728,6 +739,158 @@ export class RoomServiceClient {
     const ok = scene.sayAs("owner", body, options);
     if (!ok) throw new Error("speech_failed");
     return { ok: true, actor: "owner", text: body };
+  }
+
+  /**
+   * 把宠物 (渺渺) 送到另一间房 —— 【不动用户视野】(2026-12-12)。
+   *
+   * 跟 travelCompanion 的区别:
+   *   travelCompanion 会 switchRoom (画面跟着换), 那是给"用户不在屋里"用的。
+   *   petTravel 只改宠物自己记的房间: 用户正看着客厅, 猫自己溜去花园了 ——
+   *   画面必须留在客厅, 只是猫不在了。
+   */
+  async travelPet(roomId) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const target = String(roomId || "");
+    if (!scene.roomBundle?.rooms.some((room) => room.roomId === target)) {
+      throw new Error(`unknown_room: ${target}`);
+    }
+    const record = this.ensureCharacterRecord("pet");
+    const from = record.room;
+    if (from === target) return { ok: true, moved: false, from, to: target };
+    record.room = target;
+    // 这间房没记过落点 -> 留空, 让它用种子位置
+    delete record.positions[target];
+    record.active_furniture_id = null;
+    record.interaction = null;
+    record.slot_id = null;
+    this.scheduleSave();
+    // 只改宠物自己的房间, 不动用户视野 / 不动画面
+    this.applyState(this.buildSnapshot());
+    return { ok: true, moved: true, from, to: target };
+  }
+
+  /**
+   * 让宠物 (渺渺) 在屋里自己动一动 (2026-12-12)。
+   *
+   * 【为什么这一步不调 AI】
+   *   AI 那句心里话是在宿主那边问好的 (一次后台 API)。挪窝是【纯前端】的事 ——
+   *   屋里自己挑一件猫能趴的家具, 或者自己走一格。不额外烧 API。
+   *
+   * 【规则】
+   *   ① 优先去一件「猫能坐/能趴」的家具 (interactionSlots 里 actorIds 写了 pet 的那种):
+   *      趴宠物区圆床 / 坐卧室地毯 / 睡粉色大床 / 坐影院沙发;
+   *   ② 这间房没有猫能用的家具 → 自己溜达一格 (不能让它站着不动)。
+   */
+  async wanderPet(options) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const opts = options || {};
+    const actor = scene.actors?.get("pet");
+    if (!actor) return { ok: false, error: "pet_not_here" };
+
+    // ① 猫能用的家具
+    const candidates = [];
+    for (const entry of scene.furniture.values()) {
+      const slots = entry.state.interactionSlots || {};
+      for (const interaction of Object.keys(slots)) {
+        const list = Array.isArray(slots[interaction]) ? slots[interaction] : [];
+        const usable = list.some((slot) => Array.isArray(slot.actorIds) && slot.actorIds.includes("pet"));
+        if (!usable) continue;
+        // 猫没画的姿势 (坐吧台/泡澡/搓泡泡) 直接跳过
+        if (typeof scene.actorSupportsInteraction === "function"
+          && !scene.actorSupportsInteraction(actor, entry, interaction)) continue;
+        // 巡视挑好了具体的家具 -> 只干那一件
+        if (opts.furnitureId && entry.state.id !== opts.furnitureId) continue;
+        if (opts.interaction && interaction !== opts.interaction) continue;
+        candidates.push({ furnitureId: entry.state.id, interaction });
+      }
+    }
+    if (candidates.length) {
+      const pick = candidates[Math.floor(Math.random() * candidates.length)];
+      const ok = scene.performInteraction({
+        furnitureId: pick.furnitureId,
+        interaction: pick.interaction,
+        actorId: "pet",
+      });
+      if (ok) {
+        await this.waitForCharacterIdle("pet");
+        return {
+          ok: true,
+          action: "furniture",
+          furnitureId: pick.furnitureId,
+          interaction: pick.interaction,
+        };
+      }
+    }
+
+    // ② 自己溜达一格
+    const tile = this.randomWalkableTileNear(actor);
+    if (!tile) return { ok: false, error: "nowhere_to_go" };
+    const moved = scene.moveCharacter("pet", tile, {});
+    if (!moved) return { ok: false, error: "move_failed" };
+    await this.waitForCharacterIdle("pet");
+    return { ok: true, action: "walk", tile };
+  }
+
+  /** 猫现在站的那格附近, 随便找一格能走的 (不走太远, 免得跑出画面)。 */
+  randomWalkableTileNear(actor) {
+    const scene = this.scene();
+    if (!scene || typeof scene.isWalkable !== "function") return null;
+    const cur = actor.state?.position || {};
+    const cx = Number(cur.x);
+    const cy = Number(cur.y);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+    for (let i = 0; i < 24; i += 1) {
+      const dx = Math.round((Math.random() - 0.5) * 12);
+      const dy = Math.round((Math.random() - 0.5) * 8);
+      const x = cx + dx;
+      const y = cy + dy;
+      if (x === cx && y === cy) continue;
+      if (scene.isWalkable(x, y)) return { x, y };
+    }
+    return null;
+  }
+
+  /**
+   * 宠物的【对话】回复 —— 淡黄白相间气泡 (2026-12-12)。
+   * 跟 sayPet (心里话那个奶油白药丸) 不是同一套: 这个是"小人同款, 只换颜色"。
+   */
+  async sayPetChat(text, options = {}) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const body = String(text == null ? "" : text).trim();
+    if (!body) throw new Error("empty_text");
+    if (typeof scene.sayPetChatBubble === "function") {
+      const ok = scene.sayPetChatBubble("pet", body, options);
+      if (!ok) throw new Error("speech_failed");
+      return { ok: true, actor: "pet", text: body };
+    }
+    throw new Error("speech_unsupported");
+  }
+
+  /**
+   * 让宠物 (渺渺) 说一句话 —— 用【宠物名气泡】渲染。
+   *
+   * 2026-12-12: 心里话从主聊天框搬进小屋以后, 造型跟以前主聊天框那只桌宠气泡一样
+   *   (奶油白药丸 + 棕边 + 宠物名在前), 不是男娃那种粉白相间的大气泡。
+   */
+  async sayPet(text, options = {}) {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const body = String(text == null ? "" : text).trim();
+    if (!body) throw new Error("empty_text");
+    const name = String(options.name || "").trim();
+    if (typeof scene.sayPetBubble === "function") {
+      const ok = scene.sayPetBubble("pet", name, body, options);
+      if (!ok) throw new Error("speech_failed");
+      return { ok: true, actor: "pet", name, text: body };
+    }
+    if (typeof scene.sayAs !== "function") throw new Error("speech_unsupported");
+    const ok = scene.sayAs("pet", body, options);
+    if (!ok) throw new Error("speech_failed");
+    return { ok: true, actor: "pet", name, text: body };
   }
 
   /**

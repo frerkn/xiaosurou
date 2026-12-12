@@ -30,6 +30,18 @@
       "clothes": "default",
       "emotion": "calm",
       "action": "idle"
+    },
+    {
+      "id": "pet",
+      "displayName": "渺渺",
+      "position": {
+        "x": 22,
+        "y": 78
+      },
+      "direction": "down",
+      "clothes": "default",
+      "emotion": "happy",
+      "action": "idle"
     }
   ],
   "furniture": [
@@ -57,12 +69,23 @@
           "texture": "v2-cinema-tv-back",
           "id": "back",
           "role": "wall"
+        },
+        {
+          "transform": {
+            "y": 0,
+            "scale": 1,
+            "x": 0
+          },
+          "texture": "v2-cinema-tv-hotspot",
+          "id": "hotspot",
+          "role": "wall"
         }
       ],
       "blocking": false,
       "layer": "wall",
-      "interactiveLayer": "back",
+      "interactiveLayer": "hotspot",
       "interactions": [],
+      "openTarget": "cinema",
       "runtime_id": "study-cinema-tv-1",
       "semantic_role": "wall",
       "default_position": {
@@ -131,8 +154,20 @@
               "companion"
             ],
             "scale": 1.6
+          },
+          {
+            "id": "seatPet",
+            "anchor": {
+              "x": -280,
+              "y": -221
+            },
+            "facing": "down",
+            "actorIds": [
+              "pet"
+            ],
+            "scale": 1.5
           }
-        ]
+]
       },
       "actionScale": 1.0,
       "actionAnchors": {

@@ -134,6 +134,14 @@ const WALK_PLAY_SEQUENCE_BY_ROLE = {
     left: ["11", "2", "4"],
     right: ["11", "2", "4"],
   },
+  // 2026-12-12: 宠物「渺渺」—— 走路帧是用户自己画的, 每方向 3 帧,
+  //   帧号跟人 (11/2/4 那一套) 完全不同, 所以要单独登记一遍播放顺序。
+  pet: {
+    down: ["1", "2", "3"],
+    up: ["1", "2", "3"],
+    left: ["1", "2", "3"],
+    right: ["1", "2", "3"],
+  },
 };
 const WALK_FRAME_MS = 180;  // 3 帧 x 180ms = 540ms 一个步态循环(与早期 3 帧版同速)
 // 走路帧在素材里画得比 idle 矮一截 (实测内容高度: 糖糖 idle 240 / walk 220, 屌哥 252 / 232),
@@ -439,10 +447,17 @@ export class RoomScene extends Phaser.Scene {
             path,
           );
         }
+        // 🔴 2026-12-12: work 帧也要【缺就跳过】。
+        //   上面那圈姿势早就用 IfPresent 了, 唯独这里还在用会 throw 的 characterActionPath()。
+        //   宠物「渺渺」删掉 read / work 之后 (它不会看书工作) 这里就抛
+        //   "Missing action path for work:0" → 整间房起不来白屏。
+        //   (同一个坑 2026-12-10 踩过一次: 泡澡只有 companion 有。)
         for (const frame of ["0", "1"]) {
+          const workPath = this.characterActionPathIfPresent(outfit, "work", frame);
+          if (!workPath) continue;
           this.load.image(
             this.characterActionTextureKey(id, "work", frame, outfitId),
-            this.characterActionPath(outfit, "work", frame),
+            workPath,
           );
         }
       }
@@ -974,6 +989,9 @@ export class RoomScene extends Phaser.Scene {
       this.actorSeedById.set(character.id, character);
       const knownRoom = this.authorityCharacterRoom(character.id);
       const isOwnerAvatar = character.id === "owner";
+      // 🔴 2026-12-12 改: 宠物「渺渺」现在会【自己巡视全屋】(包括大花园),
+      //   所以它跟 companion 一样按 current_room 决定显示/不显示 —— 不再永远跟着用户走。
+      //   (上一版把它当成"永远跟着用户的猫", 那样它就不可能出现在别的房间。)
       if (!isOwnerAvatar && knownRoom && knownRoom !== roomId) {
         // backend 明确说该 NPC 在别的房间 -> 当前场景不显示它
         continue;
@@ -2051,7 +2069,9 @@ export class RoomScene extends Phaser.Scene {
 
     this.hideSpeechBubble(characterId);   // 重新说话 = 换内容重计时
 
-    const cfg = SPEECH_BUBBLE;
+    // 2026-12-12: 允许换一套配色 (渺渺的对话气泡 = 白→淡黄, 几何一个字不改)。
+    //   options.palette 不传就还是男娃那套粉白。
+    const cfg = options.palette || SPEECH_BUBBLE;
     const fontSize = bubbleFontSize(body.length, cfg);
     const label = this.add.text(0, 0, body, {
       fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
@@ -2152,7 +2172,7 @@ export class RoomScene extends Phaser.Scene {
     const margin = 22;
 
     let x = actor.sprite.x;
-    let y = actor.sprite.y - actor.sprite.displayHeight - 4;
+    let y = this.bubbleHeadY(actor, bubble);
 
     if (view) {
       const halfW = (bubble.boxWidth || 0) / 2;
@@ -2317,12 +2337,51 @@ export class RoomScene extends Phaser.Scene {
     }));
   }
 
+  /**
+   * 这个角色有没有这个交互所需要的姿势贴图?
+   *
+   * 2026-12-12: 宠物「渺渺」只画了 抬手打招呼/笑/吃饭/睡觉/趴地上,
+   *   不会「坐吧台」「泡澡」「搓泡泡」—— 猫不搓泡泡。
+   *   以前没有这道检查: 走到 placeActorAtFurnitureAction 时去取一张根本不存在的贴图,
+   *   整间房直接白屏。现在这里先挡住, 只回一句「它不会这个动作」。
+   *
+   * @param {object} actor          场景里的角色
+   * @param {object} entry          家具条目
+   * @param {string} interaction    交互名 (sit / sleep / bathe / ...)
+   * @returns {boolean}
+   */
+  actorSupportsInteraction(actor, entry, interaction) {
+    const definition = ACTION_POSES[interaction];
+    if (!definition) return true;          // 不需要姿势贴图的交互 (例: toggle_tv 开关电视)
+    const role = this.characterPack.roles?.[actor.state.id];
+    const outfit = role?.outfits?.[this.characterOutfitId(actor.state.id)];
+    const actions = outfit?.frames?.actions;
+    if (!actions) return false;
+    const has = (pose) => {
+      const value = actions[pose];
+      if (typeof value === "string") return !!value;
+      return !!value && typeof value === "object" && Object.keys(value).length > 0;
+    };
+    if (definition.pose === "work") return has("work");
+    if (!has(definition.pose)) return false;
+    // 坐【贴地】家具时姿势会换成 sit_floor, 那张也得有
+    const onFloorLayer = entry.state.layers?.some((layer) => layer.role === "floor");
+    if (definition.pose === "sit" && onFloorLayer) return has("sit_floor");
+    return true;
+  }
+
   performInteraction({ furnitureId, interaction, actorId = "owner", slotId = null }) {
     const entry = this.furniture.get(furnitureId);
     const actor = this.actors.get(actorId);
     const action = INTERACTION_ACTIONS[interaction];
     if (this.buildMode || !actor || !entry || !action) return false;
     if (!entry.state.interactions.includes(interaction)) return false;
+
+    // 2026-12-12: 角色没画这个姿势就别硬上 (例: 渺渺坐吧台 / 搓泡泡)。
+    if (!this.actorSupportsInteraction(actor, entry, interaction)) {
+      this.publishNotice(`${actor.state.displayName || "它"}不会这个动作`);
+      return false;
+    }
 
     this.restoreActorFootAnchor(actor);
     const slot = this.selectInteractionSlot(entry, interaction, actor, slotId);
@@ -3640,6 +3699,7 @@ export class RoomScene extends Phaser.Scene {
       //   继续按它决定显示/销毁 (人在卧室时客厅不留分身)。
       const roleRoom = remoteCharacter.current_room;
       const isOwnerAvatar = remoteCharacter.id === "owner";
+      // 2026-12-12: 渺渺会自己巡视全屋 -> 跟 companion 一样按 current_room 销毁/显示。
       if (!isOwnerAvatar && roleRoom && roleRoom !== this.currentRoomId) {
         this.destroyActorIfPresent(remoteCharacter.id);
         continue;
@@ -3785,6 +3845,12 @@ export class RoomScene extends Phaser.Scene {
     }
 
     delete actor.remoteMovementKey;
+    // 2026-12-12: 宠物渺渺跟着用户走, 它的坐标由【当前这间房】说了算。
+    //   权威记录里的 current_room 跟当前场景不是同一间时, 那条坐标是别的房间的 ——
+    //   套过来会让它瞬移到奇怪的地方, 所以直接不套 (让它留在本房的种子位置)。
+    if (remote.id === "pet" && remote.current_room && remote.current_room !== this.currentRoomId) {
+      return;
+    }
     actor.pendingInteraction = null;
     actor.path = [];
     actor.sprite.setVelocity(0, 0);
@@ -4080,14 +4146,20 @@ export class RoomScene extends Phaser.Scene {
             }
           }
         }
+        // 🔴 2026-12-12: 缺姿势【跳过】, 不再 throw。
+        //   preload 那个循环早就用 characterActionPathIfPresent 跳过了 (见本文件 preload),
+        //   这两处自相矛盾 —— 一个跳过一个 throw, 结果就是「preload 过去了, configure 炸了」,
+        //   整间房直接白屏。
+        //   宠物「渺渺」只画了 抬手打招呼/笑/吃饭/睡觉/趴地上 (猫不搓泡泡、不泡澡、不坐吧台),
+        //   少几个姿势是正常情况, 不该把整间房弄白屏。
         for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "scrub"]) {
           const key = this.characterActionTextureKey(id, pose, null, outfitId);
-          if (!this.textures.exists(key)) throw new Error(`Missing Room action pose: ${key}`);
+          if (!this.textures.exists(key)) continue;
           this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
         }
         for (const frame of [0, 1]) {
           const key = this.characterActionTextureKey(id, "work", frame, outfitId);
-          if (!this.textures.exists(key)) throw new Error(`Missing Room work pose: ${key}`);
+          if (!this.textures.exists(key)) continue;
           this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
         }
       }
