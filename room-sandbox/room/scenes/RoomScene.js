@@ -1510,6 +1510,13 @@ export class RoomScene extends Phaser.Scene {
       if (!this.furniturePointIsSolid(state, worldPoint)) return;
       event?.stopPropagation();
       this.clickingFurniture = true;        // 标记本次 click 是家具, endCameraGesture 别关菜单
+      // 2026-12-12: 「跳转类」家具 (书房墙上那台大电视) ——
+      //   点了直接跳走: 不弹操作菜单, 也不让谁走过去演一个动作。
+      //   做法照沙发那张: 透明遮罩当热区, 点哪儿算哪儿。
+      if (state.openTarget) {
+        this.openFurnitureTarget(state.id, state.openTarget);
+        return;
+      }
       this.showFurnitureActions(state.id);
     });
 
@@ -2511,6 +2518,31 @@ export class RoomScene extends Phaser.Scene {
       doors: doors,
       characters: characters,
     };
+  }
+
+  /**
+   * 「跳转类」家具: 点了直接去别的地方 (2026-12-12)。
+   *
+   * 【为什么不走 showFurnitureActions 那套菜单 + 走过去】
+   *   电视不是让人「坐上去」的东西 —— 用户要的是「点电视就进影院」。
+   *   弹个菜单再点一下 = 多一步; 让角色先走过去再跳 = 更怪。
+   *
+   * 【沙盒自己开不了影院】
+   *   影院沙盒是宿主那边的页面 (cinema-sandbox/index.html), 聊天数据 /
+   *   API 预设 / 影院设置都在宿主手里 —— 所以这里只发一个事件,
+   *   由 embed-bridge 转给宿主去开。
+   *
+   * @param {string} furnitureId 家具 id
+   * @param {string} target      跳转目标 (例: 'cinema')
+   */
+  openFurnitureTarget(furnitureId, target) {
+    this.closeFurnitureActions();
+    const entry = this.furniture.get(furnitureId);
+    const label = this.furnitureLabel(entry ? entry.state : null) || "它";
+    this.publishNotice(`正在打开${label}…`);
+    window.dispatchEvent(new CustomEvent("room:open-target", {
+      detail: { furnitureId, target },
+    }));
   }
 
   showFurnitureActions(furnitureId) {

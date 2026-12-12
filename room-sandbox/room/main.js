@@ -38,13 +38,15 @@ const RUNTIME_CONFIG_URLS = {
   // 2026-10-31: 吧凳换成用户新画的「两张高背吧椅」(同路径换内容, stool 贴图加 ?v=1) -> v=furniture8
   // 2026-12-08: 浴室新增用户新画的「浴缸」(新目录 bathtub/back.png) -> v=furniture9
   // 2026-12-09: 浴室新增用户新画的「洗漱台 / 浴室地毯 / 装饰花盆」 -> v=furniture10
-  furnitureManifest: "room/assets/room-v2/config/furniture-manifest.json?v=furniture10",
+  // 2026-12-12: 大电视加一张全透明遮罩 (照沙发那张 invisible.png 的做法) -> v=furniture11
+  furnitureManifest: "room/assets/room-v2/config/furniture-manifest.json?v=furniture11",
   // 角色帧表缓存 ?v= 要跟 main.js 的 pose 号同步。改 character-pack.json (换动作贴图)
   // 时只 bump 这个号就够了, 不必再靠 Ctrl+Shift+R —— 否则改完看着"没反应"很难查。
   // 2026-10-13: 站姿/走路体型 ×0.85 (owner 360x570→306x485, companion 351x555→298x472) → v=pose17
   // 2026-10-27: 走路帧裁到每方向 3 帧 (两角色共 24 张), pack 里不再有 12 帧 → v=pose29
   // 2026-12-10: 新增「泡澡」动作 (bathe, 走 free 原图尺寸通道); owner=女娃 / companion=男娃 两张贴图 → v=pose32
-  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose34",
+  // 2026-12-12: 新增「宠物」角色 (渺渺) —— 16 张站走 + 7 张动作帧 -> v=pose35
+  characterPack: "room/assets/room-v2/config/character-pack.json?v=pose37",
   // 2026-10-13: 沙发双人图 transform.y。⚠️ 方向坑: position.y + transform.y, 负数=往上飞。
   // -35 → -40 → -50 → -110 全是越改越高(错), 现在 -20。往下要往 0 / 正数走。
   // 2026-10-15: 双人睡觉图 scale 1 -> 1.15, transform.y 16 -> 71 (下移 55)。-> v=pose27

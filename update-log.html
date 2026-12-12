@@ -166,11 +166,154 @@
       <p>之前有人建议我把330的更新日志做个日志放上去，问题是我的更新日志文件因为换电脑不慎丢失了，所以更新日志从本次（明天）更新后开始记录。</p>
     </div>
 
+    <!-- 4.99 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.99</span>
+        <span class="version-date">最新版本</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">书房墙上那台大电视，点一下就进家庭影院</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>再去给书房墙上那块大电视做个交互，点击就跳转去家庭影院沙盒</strong>」「<strong>沙发上加了个透明遮罩然后做的交互</strong>」。</li>
+          <li><strong>照沙发那套做法</strong> —— 书房那张白沙发本身是画在背景图里的，所以给它盖了一张<strong>全透明 PNG</strong> 当热区（只负责点击和槽位，视觉一点不变）。这次的大电视<strong>也是这么干的</strong>：画面还是原来那张贴图，另外加一张同尺寸（600×323）的<strong>透明遮罩</strong>盖在上面，点哪儿算哪儿。</li>
+          <li><strong>点一下就跳，不多一步</strong> —— 没有「先点电视、再点按钮」那一套，也没有让谁先走过去演个动作：<strong>手指点到电视上，影院沙盒直接盖上来</strong>。退出影院就回到书房原来那一屏 —— 小屋<strong>不会被销毁</strong>，AI 还在里面过日子。</li>
+          <li><strong>它不算家具动作</strong> —— 这一条<strong>没进 AI 的家具清单</strong>：男娃不会跑去「看电视」，猫也不会。只有你点它才跳。</li>
+          <li><strong>顺手修了一个连带问题</strong> —— 影院退出时会无条件把宿主的后台任务恢复起来，可这时候小屋还开着（本来就该停着的）→ 现在<strong>影院一关、小屋还开着，就再停一次</strong>。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>验过的</strong> —— 新探针 <strong>20 项</strong>全绿：电视确实是两层（画面 + 透明遮罩）、遮罩贴图实测 <strong>0 个不透明像素</strong>、遮罩跟画面盖在同一个位置、画面还看得见没被盖没、<strong>真·鼠标事件点一下电视</strong> → 沙盒发出 room:open-target → 宿主把影院沙盒开起来而且<strong>盖在房间上面</strong> → 退出影院后 iframe 被收掉、小屋还活着、后台任务被重新停了一次、控制台 0 error。<strong>拿掉跳转分支重跑同一个探针，报红 7 项</strong>（正好是「点了没跳影院」那几项），确认这探针真能抓住这个功能。</li>
+          <li><strong>没做的</strong> —— 没让男娃/猫去「看电视」（那是家具动作，跟这个是两回事）；没做「电视开着/关着」的开关；点电视<strong>不会</strong>顺带把你或猫带走。</li>
+          <li><strong>只能你手上试的</strong> —— 真机上点电视 → 影院盖上来 → 退出影院回书房，这一串要在你手机上看一眼（我这边是无头浏览器验的，影院那块尤其得用真 Safari）。</li>
+        </ul>
+      </div>
+    </div>
+
+
+    <!-- 4.98 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.98</span>
+        <span class="version-date">2026-12-12</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">点一下渺渺，就能单独跟它说话</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>先做让渺渺能单独对话，点它一下弹个跟渺渺聊，输入框就自动加一个@渺渺（自动替换别的用户宠物名）然后再打字就是给渺渺的，渺渺回话就在头上出一个淡黄白相间的气泡，样式类似于小人的样式，就颜色不一样，字体颜色一样</strong>」。</li>
+          <li><strong>点它一下，输入框自动带上「@渺渺 」</strong> —— 名字不是我写死的，取的是角色包里宠物那个名字（换成别的宠物名会自动跟着变），光标停在 @ 后面，接着打就行。</li>
+          <li><strong>带 @ 的话只给猫，不给男娃</strong> —— 你打「@渺渺 你在干嘛」，那条不会走主聊天、也不会让男娃回你。它用的是<strong>宠物自己的那套性格提示词</strong>（10 岁以内、短句、不许讲道理），不会串成男娃的语气。</li>
+          <li><strong>它的话是淡黄白气泡</strong> —— 形状、字号、停留时间跟男娃那个粉白气泡<strong>一模一样</strong>（同一段代码），只把「白→粉」换成「白→淡黄」、描边换金黄；<strong>字色两个都一样</strong>。你打的字照样从你自己头顶冒。</li>
+          <li><strong>点歪了不会误触</strong> —— 猫的贴图上方有一大片透明（为了跟人的脚底线对齐），判定按<strong>它身上那一截</strong>算：点猫算、点它头顶那片空地板不算。</li>
+          <li><strong>给它说话也发屋子快照</strong> —— 你的原话「也像男娃一样，新房间发一张屋子快照，都抄男娃的」：判据完全抄男娃那套（<strong>画面变了就发</strong>，含换房间；另外每 6 轮兜底一张），图只挂在这一轮请求里、不进历史。设置里那个「给 AI 看画面」关掉就一张都不发。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title new">它现在会自己巡视全屋，包括大花园</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>巡视每个房间都可以去嘛，包括大花园，它最喜欢去花园，巡视按男娃标准，给它全部房间家具信息，和其他人坐标</strong>」。</li>
+          <li><strong>挑地方用的是全屋信息</strong> —— 每轮巡视拿的是<strong>所有房间的家具清单</strong>（不只是当前这间）和<strong>所有人的坐标</strong>，再决定下一站。<strong>五间房等概率</strong>，不给任何房间加权（你的原话：「它想去哪间就去哪间，也别给房间加权重」）。</li>
+          <li><strong>所以它会经常不在你这间房</strong> —— 你在客厅它可能在书房或花园，这是正常的。想找它就走进那间房，或者直接 <strong>@渺渺</strong> 跟它说话（它不在本房时，话会写进聊天框）。</li>
+          <li><strong>它去花园不会把你的画面拽过去</strong> —— 只改它自己记的房间；你正看客厅，猫自己溜了，画面留在客厅，只是猫不在了。你走进花园就能看见它在。</li>
+          <li><strong>它只做自己会的</strong> —— 会：坐、坐地上、歇着、睡觉。不会：看书、工作、坐吧台、泡澡、搓泡泡。</li>
+          <li><strong>顺带纠正一个我自己认错的动作</strong> —— 你的原话：「<strong>渺渺哪会看书工作？你看岔气了吧？它是吃饭吧？</strong>」。没错，那两格是<strong>爪子凑嘴边 / 抬爪扒拉</strong>的吃饭姿势，我当初按六格图把它标成了「看书 / 工作」，还给猫配上了这两个动作——现在从它的动作表里<strong>删掉了</strong>，它不会再跑去书房或工作台。那几张图还留着（你画的），只是目前屋里没有「吃饭」这种家具能用上。</li>
+          <li><strong>男娃现在知道猫在哪了</strong> —— 你说的「男娃现在的坐标也要加上渺渺的位置」：喂给男娃的上下文里多一句「『渺渺』（你们的猫）现在在花园，格子 (x=.., y=..)，正在歇着」，同时明说<strong>它不在你这间房是正常的</strong>，免得男娃以为猫应该一直在脚边。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>验过的</strong> —— 新探针 <strong>21 项</strong>全绿：点猫输入框自动带 @、点猫身上命中而点头顶空白不命中、带 @ 的话<strong>没走主 API</strong>（男娃那条一次没调）、你的话和它的话都进了会话历史、气泡挂它头顶且按内容顶、<strong>屋子快照真的发了</strong>（轮次涨了、签名记住了）、<strong>能自己跑去花园且不动视野</strong>、不在本房就不显示、回来又出现、巡视挑站用的是<strong>全屋家具</strong>且<strong>会挑到花园</strong>、只挑它会做的动作、男娃上下文里<strong>有渺渺的位置</strong>。宠物说话单元测试 <strong>147 项</strong>全过（新增 userchat/回复对象/所在房间）。</li>
+          <li><strong>我验不了的</strong> —— <strong>真模型说出来的猫话是什么味道</strong>（无头环境没配 API，我用的是自己伪造的一句回复）。你实际跟它聊几句，觉得太像大人/太长，告诉我，我调提示词。</li>
+          <li><strong>一个我没动的旧毛病</strong> —— <strong>男娃那个粉白气泡一直飘在他头顶上方老远</strong>（它按整张画布的顶算高度，而画布上方有一大片透明）。猫这个气泡因为要贴着头，我按内容顶算了；男娃那个<strong>一个字没改</strong>（你没提，我不动）。要一起修就说一声，一行的事。</li>
+          <li><strong>没做的</strong> —— 「我的人物」页的<strong>宠物页签仍然没开</strong>（上传页是「缩到填满画布」，猫是画在画布里的小图，开了会被撑成大人）；猫的体型/贴图/家具坐标没动。</li>
+        </ul>
+      </div>
+    </div>
+    <!-- 4.97 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.97</span>
+        <span class="version-date">2026-12-12</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">渺渺的巡视搬进小屋了 —— 主聊天框不再刷它的心里话</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>要不把渺渺在主聊天框的巡视停掉，主聊天框就只在喂食，摸摸，陪玩的时候说话，然后给它加上小屋巡视，那个心里话不用灰色播报，直接还是用它那个宠物名的气泡渲染，跟以前在主聊天框巡视一样的造型，意思就是把渺渺的巡视从主聊天框搬进小屋体系</strong>」。</li>
+          <li><strong>主聊天框彻底不巡视了</strong> —— 原来「每 15 分钟嘟囔一句」的定时器，和「打开 App 立刻说一句」这两条都撤了。主聊天框里它<strong>只在喂食 / 摸摸 / 陪玩</strong>这些事件里说话，一个字没少。以前那条灰色播报（「啾啾：……」那种）不会再自己冒出来了。</li>
+          <li><strong>小屋里接管了</strong> —— 新增一块「猫的巡视」，跟男娃那个「<strong>AI 自主生活</strong>」<strong>共用同一个开关</strong>：关掉，屋里的人和猫都不自己动；打开，两个都动。频率还是你以前定的 <strong>15 分钟</strong>（跟宠物屋那个设置是同一个数）。</li>
+          <li><strong>它的心里话现在是【自己头顶的气泡】</strong> —— 就是以前主聊天框那只桌宠的那个造型：<strong>奶油白药丸 + 棕边 + 前面带它的名字</strong>，不是男娃那种粉白相间的大气泡，两个一眼能分清。</li>
+          <li><strong>它真的会自己在屋里乱走了</strong> —— 优先去一件「猫能待」的家具：趴你画的<strong>宠物区圆床</strong>、坐<strong>卧室地毯</strong>、睡<strong>粉色欧式大床</strong>、坐<strong>书房影院沙发</strong>；这间房没有它能用家具，就自己在附近溜达一格。这一步是<strong>纯前端</strong>的，不调 API。</li>
+          <li><strong>API 压力没变大，反而省了</strong> —— 心里话还是原来那套「后台活动」槽位、原来那个频率，只是换了地方。<strong>真正省掉的是</strong>：你不在小屋看着的时候，这一轮<strong>直接不调 API</strong>（以前照样调，说完塞进聊天框）；猫自己关了「允许说话」也不调。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title fix">顺带修掉的两个毛病</div>
+        <ul class="item-list">
+          <li><strong>气泡飘在猫头顶上方老远</strong> —— 气泡以前按<strong>画布顶</strong>算高度，而猫的贴图上方有一大片透明（是为了跟人的脚底线对齐），于是气泡飘出去 300 多个世界像素，看着像别人的台词。现在按<strong>真正有内容的那一截</strong>挂，气泡就贴在猫头顶。</li>
+          <li><strong>气泡看着是透明的、像个空框</strong> —— 圆角半径照搬了桌面气泡的 999px，比气泡本身还高，渲染库收到这种值会<strong>退化成几乎画不出东西</strong>（实测 28000 个像素里只有 147 个是气泡底色）。改成按高度算半径，现在是实心奶白药丸。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>验过的</strong> —— 新增 <strong>14 项</strong>小屋检查全绿：主聊天框 10 秒内<strong>一次巡视都没开</strong>、聊天框里<strong>一条心里话都没有</strong>、喂食那条路<strong>照样去调模型</strong>、猫<strong>真的挪了窝</strong>（从 (48,62) 走到 (69,67) 并趴到宠物区圆床上）、气泡<strong>挂在猫名下且写着「渺渺：」</strong>、男娃的粉白气泡<strong>没被弄坏</strong>、开关<strong>能同时管住人和猫</strong>。宠物说话的单元测试 <strong>142 项</strong>全过（含新加的「心里话不进聊天框」「只让指定的那只说」）。另外 5 个原有探针也全绿。</li>
+          <li><strong>探针抓得住这个毛病</strong> —— 我把「主聊天框开定时巡视」的老代码塞回去重跑，同一套检查<strong>立刻报红</strong>（「startPatrol 一次都没被调 → 调了 1 次」），换回来又全绿。</li>
+          <li><strong>中途自己弄坏又修好的</strong> —— 改气泡圆角时手滑把<strong>男娃气泡</strong>的圆角参数也替换掉了，男娃说话直接报错（radius is not defined）。是我这边查角色时撞出来的，已经改回来并复验「男娃说话 ok、气泡在」。</li>
+          <li><strong>我验不了的</strong> —— <strong>真机上 15 分钟到点那一刻的手感</strong>（定时器要 PWA 一直开着才跑，跟我这边跑一次探针不是一回事）。你开着小屋待一会儿，看它到点有没有自己动 + 冒那句话；不对劲告诉我。</li>
+          <li><strong>没做的</strong> —— 男娃的粉白气泡位置<strong>一个字没动</strong>（它本来就偏高，你没提，我不动）；猫的体型/贴图/家具坐标也没动。</li>
+        </ul>
+      </div>
+    </div>
+    <!-- 4.96 版本 -->
+    <div class="version-card">
+      <div class="version-header">
+        <span class="version-number">v4.96</span>
+        <span class="version-date">2026-12-12</span>
+      </div>
+      <div class="section">
+        <div class="section-title new">上传图不再要求「跟原图一像素不差」</div>
+        <ul class="item-list">
+          <li><strong>你的原话</strong> —— 「<strong>昨天我试着上传图片，发现要求大小和原图一模一样，差一个像素都不行，这也太苛刻了，你规定个不超过多少就行了啊，都是透明图，我拿去编辑完像素回来又成了不透明的，再扣也和原图不一样，至于显示大小在屋里规定一个大小不就行了</strong>」，后来又补一句「<strong>单人图也看看</strong>」。</li>
+          <li><strong>以前那条规矩是您自己定的</strong> —— 2026-12-11 您说过「上传的时候压缩不行吗？那就要求用户自己压缩」，所以双人图当时被卡成「差一个像素就拒收」。这回您亲自推翻了这条，程序自然照新的来。</li>
+          <li><strong>现在只有一条硬规矩：长边不能超过 2048 像素</strong> —— 超过才拒，而且会把您的实际尺寸摆出来告诉您（「图太大了 (3000×3000): 长边不能超过 2048 像素, 先缩小再传」）。设这个上限是因为手机拍的照片 4000×3000 解码成 RGBA 要 48MB，真解开会闪退。</li>
+          <li><strong>别的尺寸一律自动归一化，屋里显示多大由屋里定</strong> —— 您原话「至于显示大小在屋里规定一个大小不就行了」，正是这么做的：
+            <ul>
+              <li><strong>站立/走路/坐/躺</strong> —— 缩进屋里那张统一画布（192×304 / 192×280 / 224×336）。</li>
+              <li><strong>坐吧台/泡澡/搓泡泡</strong> —— 缩到屋里<strong>内置那张</strong>的像素尺寸（比如坐吧台 564×952）。以前您传多大，屋里就显示多大，人物大小会跟着变；现在跟内置一模一样。</li>
+              <li><strong>双人效果图</strong> —— 同样缩到屋里内置那张的尺寸，屋里的摆放参数一个字都不用改。</li>
+              <li><strong>泡澡那张九宫格（3×3）</strong> —— 按格子切开，每格缩进屋里那一格，帧格线跟内置完全一致，动画不会错帧。</li>
+            </ul>
+          </li>
+          <li><strong>脚不会陷进地板，也不会悬空</strong> —— 引擎是按「画布 + 锚点」算站位的，所以缩进来留的那条透明边贴错边，人就会浮在半空或者埋进地板。现在内容会<strong>按锚点方向对齐</strong>：脚底锚点贴底、臀锚点居中、枕头锚点贴顶。</li>
+          <li><strong>您亲手画的双人图不会掉画质</strong> —— 双人图以前是「原样存」，现在要重新缩放，就<strong>走无损 PNG</strong>（单人才继续用 WebP 压缩，体积小得多）。实测纯红 (255,0,0) 存进去读出来还是 (255,0,0)，一个像素不掉。</li>
+          <li><strong>透明通道一定保住</strong> —— 永远走支持 alpha 的格式，绝不退成 JPEG（透明底会变成一块方块贴在地上）。要是您那张图回来时<strong>已经不透明了</strong>，上传后会提示一句「这张没透明通道, 屋里会是个方块」。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title new">顺便：小屋里多了第三个角色「渺渺」</div>
+        <ul class="item-list">
+          <li>您手画的 23 张猫猫帧（站立 4 向 + 走路 4 向×3 帧 + 坐/坐地/看书/工作/歇/睡）都进了小屋，体型按人 <strong>38%</strong> 走（人 240px、猫 90px，脚底线一样齐）。</li>
+          <li>猫会<strong>跟着您换房间</strong>，能趴进您画的「宠物区圆床」、坐卧室地毯、睡粉色大床、坐书房影院沙发；没画过的姿势（泡澡/搓泡泡/坐吧台）它不会硬上，会直接拒绝。</li>
+        </ul>
+      </div>
+      <div class="section">
+        <div class="section-title note">这一版的边界</div>
+        <ul class="item-list">
+          <li><strong>验过的</strong> —— 新写了 <strong>24 项</strong>检查全绿：800×600 缩到 192×304、300×200 的双人图不再被拒（自动到 460×307）、九宫格 900×600 自动到 1536×1023 且九格颜色对得上、坐吧台 100×200 自动到 564×952、3000px 被拒并说清楚、透明通道保住、贴边对齐三种都对、小屋里贴图真的换成了您那张且像素尺寸就是屋里规定的。另外 9 个原有探针合计 <strong>119 项</strong>全过。</li>
+          <li><strong>探针抓得住这个毛病</strong> —— 我把「差一像素就拒」的老规矩塞回去重跑一遍，同一套检查<strong>红 6 项</strong>，报出来的字跟您当初看到的一模一样（「双人图必须和内置那张一样大: 要 460×307, 你这张是 300×200」），改回来又全绿 —— 说明这套检查不是摆设。</li>
+          <li><strong>我验不了的</strong> —— <strong>您自己那张「编辑完变不透明」的图我没法替您验</strong>（我没拿到您的原图）。您挑一张试：只要长边不超过 2048，就一定会收，然后自动缩到屋里规定的大小。要是显示出来位置不对（人悬空/陷地板），把那一张发我，我再按您的图把对齐调细。</li>
+          <li><strong>没做的</strong> —— 没改屋里的摆放参数、没改家具坐标、没动引擎的站位算法；「我的人物」页的<strong>宠物页签仍然没开</strong>（上传页是「缩到填满画布」，而猫是画在画布里的小图，开了会被撑成人大 —— 要开得先给上传页加「内容框」）。</li>
+        </ul>
+      </div>
+    </div>
     <!-- 4.95 版本 -->
     <div class="version-card">
       <div class="version-header">
         <span class="version-number">v4.95</span>
-        <span class="version-date">最新版本</span>
+        <span class="version-date">2026-12-12</span>
       </div>
       <div class="section">
         <div class="section-title new">他在小屋里住着 —— 现在主聊天里的他也知道了</div>

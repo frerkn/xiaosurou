@@ -271,6 +271,28 @@
     return true;
   }
 
+  // ---------------------------------------------------------------- 影院沙盒
+
+  /**
+   * 开影院沙盒 —— 小屋里点那台大电视过来的 (2026-12-12)。
+   *
+   * 【为什么不自己建 iframe】
+   *   影院沙盒那个 iframe 是 cinema-room.js 建的, 它还管着三件事:
+   *   iOS 键盘的视口转发、聊天数据下发、退出时的回收兜底。
+   *   在这儿重建一份必然漏掉其中几件 → 直接复现「退出影院后外面点不动」那个老事故。
+   *   所以复用宿主现成的入口: 那个「影院」按钮的 click 走的是同一条路。
+   */
+  function openCinemaSandbox() {
+    var btn = document.getElementById('open-cinema-sandbox-btn');
+    if (!btn) return false;
+    try {
+      btn.click();
+    } catch (e) {
+      return false;
+    }
+    return true;
+  }
+
   // ---------------------------------------------------------------- 我的人物
 
   /** 「我的人物」页是不是从小屋的齿轮进来的 —— 是的话返回键回小屋, 不是回外观设置。 */
@@ -475,6 +497,9 @@
     } else if (d.type === 'room:open-character-settings') {
       // 小屋里点右上角的齿轮 → 打开宿主的「我的人物」页
       openRoomCharacterSettings();
+    } else if (d.type === 'room:open-target') {
+      // 小屋里点了「跳转类」家具 (书房墙上那台大电视) → 开影院沙盒
+      openCinemaSandbox();
     } else if (d.type === 'room:commandResult') {
       var entry = pending.get(d.id);
       if (entry) {
@@ -489,6 +514,20 @@
       // 小屋问宿主要东西 (目前只有状态条)
       // noop: 预留
     }
+  });
+
+  /**
+   * 影院关掉之后, 如果花园小屋还开着 → 把宿主后台任务重新停掉。
+   *
+   * 【为什么要补这一刀】
+   *   影院那边退出时会无条件 resumeHostTimers() (它只知道「影院关了, 恢复」),
+   *   但这时小屋可能正开着 —— 小屋开着的时候宿主后台任务本来就该是停着的
+   *   (不然 AI 会在你盯着屋子的时候另外去找主聊天 API 说话)。
+   */
+  global.addEventListener('message', function (e) {
+    var d = e.data || {};
+    if (!d || d.type !== 'cinema:closed') return;
+    if (frame && visible) pauseHostTimers();
   });
 
   function d_isForeign(e, target) {

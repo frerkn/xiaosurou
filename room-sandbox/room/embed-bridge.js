@@ -67,6 +67,23 @@
     });
   }
 
+  // ---------------------------------------------------------------- 跳转类家具
+
+  /**
+   * 小屋里点了「跳转类」家具 (2026-12-12: 书房墙上那台大电视) → 告诉宿主。
+   *
+   * 【为什么不自己开】
+   *   影院沙盒是宿主那边的页面 (cinema-sandbox/index.html), 聊天数据 /
+   *   API 预设 / 影院设置全在宿主手里 —— 小屋自己开只能开一个空壳。
+   */
+  function wireOpenTarget() {
+    globalThis.addEventListener('room:open-target', function (event) {
+      var target = String((event && event.detail && event.detail.target) || '');
+      if (!target) return;
+      postToHost({ type: 'room:open-target', target: target });
+    });
+  }
+
   // ---------------------------------------------------------------- 命令执行
 
   /**
@@ -193,4 +210,5 @@
   // 齿轮按钮是静态 DOM, DOMContentLoaded 就有 —— 但也兜两次, 免得脚本顺序不对。
   document.addEventListener('DOMContentLoaded', wireCharacterGear);
   setTimeout(wireCharacterGear, 300);
+  wireOpenTarget();
 })();

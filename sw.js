@@ -3449,7 +3449,93 @@
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 自己不带 ?v=, SW 对它是 cache-first。
 //   ?v= bump: css/features-4.css 0.0.36→0.0.37 (index.html)、
 //     新增 modules/storage-persistence-ui.js?v=0.1.0 (index.html)。
-const CACHE_VERSION = 'v0.2.215.0';
+// 2026-12-12 v0.2.216.0 —— 花园小屋加「宠物」第三角色 (渺渺)
+//   · 角色包 character-pack.json 加 roles.pet: 16 张站走帧 + 7 张动作帧
+//     (素材在 room-sandbox/room/assets/pet/, 不进预缓存 —— 大 PNG 靠下面
+//      fetch 拦截里的 '/room-sandbox/' 走 cache-first, 第一次进小屋后自动进缓存)。
+//   · 5 间房的 initial-state.json 各加一条 pet 种子 (站位挑的是可走、
+//     且不在家具占地里的格子 —— RoomScene.isWalkable 会排除家具格)。
+//   · RoomScene.js: WALK_PLAY_SEQUENCE_BY_ROLE 加 pet (帧号 1/2/3);
+//     configureCharacterTextures 缺姿势改成【跳过】不再 throw
+//     (preload 早就跳过了, 两处自相矛盾 —— 少一个姿势整间房白屏);
+//     新增 actorSupportsInteraction: 角色没画这个姿势就别硬上。
+//   · modules/room-character-spec.js: ROLE_LABELS 加 pet → 上传页出现「宠物」页签。
+//   ⚠️ CACHE_VERSION 必须 bump: character-pack.json / 5 个 initial-state.json /
+//     RoomScene.js / room-character-spec.js 都在预缓存清单里。
+//   ?v= bump: room-sandbox/room/main.js 里 characterPack pose34→pose35。
+// 2026-12-12 v0.2.217.0 —— 「我的人物」上传尺寸放宽 (用户: 「要求大小和原图一模一样,
+//   差一个像素都不行, 这也太苛刻了, 你规定个不超过多少就行了啊 …
+//   至于显示大小在屋里规定一个大小不就行了」+「单人图也看看」)
+//   · modules/room-character-store.js: MAX_UPLOAD_EDGE=2048 (长边上限, 超了才拒);
+//     compress() 加 align (内容贴哪边: 脚底贴底/臀居中/枕贴顶) + maxEdge;
+//     新增 fitToSheet() (泡澡双人图 3×3 九宫格按格子归一化) + detectAlpha()。
+//   · modules/room-character-spec.js: 新增 canvasAlign() —— 从锚点位置推对齐方向;
+//     槽位带 align; 双人图槽位 align='bottom'。
+//   · modules/room-character-ui.js: saveDuoFrame (差一像素就拒) → saveSlotFrame
+//     (统一自动归一化到屋里规定的大小); 文案改成「大小随便」。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面三个模块都在预缓存清单里。
+//   ?v= bump: room-character-spec.js 0.1.2→0.1.3、room-character-store.js 0.1.1→0.1.2、
+//     room-character-ui.js 0.2.3→0.2.4 (index.html)。
+// 2026-12-12 v0.2.218.0 —— 渺渺的巡视从主聊天框搬进小屋体系
+//   用户原话:「要不把渺渺在主聊天框的巡视停掉, 主聊天框就只在喂食, 摸摸, 陪玩的时候说话,
+//     然后给它加上小屋巡视, 那个心里话不用灰色播报, 直接还是用它那个宠物名的气泡渲染,
+//     跟以前在主聊天框巡视一样的造型, 意思就是把渺渺的巡视从主聊天框搬进小屋体系」
+//   · 新增 modules/room-pet-proactive.js: 猫的小屋巡视 (跟「AI 自主生活」一个开关)。
+//   · modules/pet-nest.js: 主聊天框不再开定时巡视 (喂食/摸摸/陪玩的事件接线不动)。
+//   · modules/pet-speech.js: petSpeak 加 noChat; patrolTick 支持只挑某一只 (petId/petName)。
+//   · modules/room-proactive.js: 自主生活的 start/stop 顺带起停猫的巡视。
+//   · room-sandbox: RoomServiceClient 加 wanderPet/sayPet; embed-bridge 加 petWander 路由;
+//     RoomScene 加 showPetBubble (宠物名气泡 = 以前主聊天框桌宠气泡那个造型)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   ?v= bump: index.html 的 room-proactive.js 0.2.6→0.2.7、pet-nest.js 0.0.42→0.0.43、
+//     pet-speech.js 0.0.8→0.0.9, 新增 room-pet-proactive.js 0.1.0;
+//     room-sandbox/index.html 的 embed-bridge.js 0.3.1→0.3.2、main.js pose71→pose72;
+//     room/main.js 里 RoomScene pose68→pose69、RoomServiceClient store3→store4。
+// 2026-12-12 v0.2.219.0 —— 渺渺: 能单独对话 + 巡视全屋 (含大花园)
+//   用户原话: 「巡视每个房间都可以去嘛，包括大花园，它最喜欢去花园，巡视按男娃标准，
+//     给它全部房间家具信息，和其他人坐标，对了，男娃现在的坐标也要加上渺渺的位置」
+//     「先做让渺渺能单独对话，点它一下弹个跟渺渺聊，输入框就自动加一个@渺渺
+//     （自动替换别的用户宠物名）然后再打字就是给渺渺的，渺渺回话就在头上出一个
+//     淡黄白相间的气泡，样式类似于小人的样式，就颜色不一样，字体颜色一样」
+//     「给它说话以后，也像男娃一样，新房间发一张屋子快照，都抄男娃的」
+//   · 点渺渺 → 沙盒 dispatch room:pet-tap → room-chat.js 输入框自动带「@渺渺 」(名字取角色包)
+//   · room-host.js: handleRoomChat 开头认 @渺渺 → 转 handlePetChat (不走主聊天/不惊动男娃);
+//     宠物对话也按男娃那套判据发屋子快照 (画面变了 / 每 6 轮); 男娃上下文加一段渺渺在哪。
+//   · modules/room-pet-proactive.js: 新增 replyToUser() (宠物自己的提示词回话);
+//     runTick 用全屋家具 + 所有人坐标挑下一站, 五间房等概率 (用户: 「它想去哪间就去哪间，
+//     也别给房间加权重」)。猫只做 sit / sit_floor / rest / sleep —— 不会看书工作
+//     (用户指正: 「渺渺哪会看书工作？它是吃饭吧」)。
+//   · RoomScene.js: 淡黄白对话气泡 (小人同款几何, 只换颜色); 宠物按 current_room 显示
+//     (不再永远跟着用户 —— 否则它永远不可能出现在花园); 点击判定收窄到猫身上。
+//   · pet-speech.js: 新增 userchat 事件 + 允许外部补提示词 (回复对象/所在房间)。
+//   ⚠️ CACHE_VERSION 必须 bump: 以上文件都在预缓存清单里。
+//   ?v= bump: room-pet-proactive.js 0.1.0→0.2.0、pet-speech.js 0.0.9→0.1.0、
+//     room-host.js 0.2.9→0.3.0、room-proactive.js 0.2.7→0.2.8;
+//     room-sandbox: embed-bridge.js 0.3.2→0.4.0、room-chat.js 0.1.0→0.2.0、
+//     main.js pose72→pose73; room/main.js 里 RoomScene pose69→pose70、RoomServiceClient store4→store5。
+// 2026-12-12 v0.2.220.0 —— 修正: 猫不会看书工作 (那两格其实是吃饭), 巡视不给房间加权
+//   · character-pack.json: 从 pet 的 actions 里删掉 read / work (引擎因此拒绝它上书房/工作台)。
+//   · room-pet-proactive.js: PET_POSES 只剩 sit / sit_floor / rest / sleep;
+//     删掉 ROOM_WEIGHT 与「55% 留在你正看的房间」的偏置 —— 五间房等概率。
+//   ⚠️ CACHE_VERSION 必须 bump: character-pack.json / room-pet-proactive.js 都在预缓存清单里。
+//   ?v= bump: room-pet-proactive.js 0.2.0→0.2.1; room/main.js 里 characterPack pose35→pose36。
+// 2026-12-12 v0.2.221.0 —— 书房墙上那台大电视: 点一下跳家庭影院沙盒
+//   用户原话: 「再去给书房墙上那块大电视做个交互, 点击就跳转去家庭影院沙盒」
+//             「沙发上加了个透明遮罩然后做的交互」
+//   · 新素材 room/assets/room-v2/game/furniture/cinema-tv/hotspot.png (600×323 全透明)
+//     —— 照书房那张沙发 (cinema-sofa/invisible.png) 的做法: 画面还是原来那张贴图,
+//     另加一张同尺寸透明遮罩盖在上面当点击热区, 所以没有贴图叠贴图的接缝。
+//   · study/initial-state.json: 电视加 hotspot 层 / interactiveLayer=hotspot / openTarget='cinema'。
+//   · RoomScene.js: 带 openTarget 的家具点了直接跳 (不弹菜单, 也不让谁走过去)。
+//   · embed-bridge.js: room:open-target → postMessage 给宿主;
+//     room-host.js: 收到就开影院沙盒 (复用宿主现成的「影院」入口, 不重建 iframe)。
+//   ⚠️ CACHE_VERSION 必须 bump: study/initial-state.json / RoomScene.js /
+//     embed-bridge.js / room/main.js / room-sandbox/index.html / modules/room-host.js
+//     都在预缓存清单里。
+//   ?v= bump: main.js 里 RoomScene pose70→pose71、furnitureManifest furniture10→furniture11;
+//     room-sandbox/index.html 里 embed-bridge.js 0.4.0→0.5.0、main.js pose73→pose74;
+//     index.html 里 modules/room-host.js 0.3.0→0.4.0。
+const CACHE_VERSION = 'v0.2.221.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
