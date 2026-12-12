@@ -52,6 +52,8 @@
   var contextRefreshing = null;
   /** 场景签名 (画面变了没) —— refreshContext 时一起算好。 */
   var cachedSceneSignature = '';
+  /** 屋里那只宠物的名字 (2026-12-12: @渺渺 路由用, 缓存一次) */
+  var cachedPetName = '';
 
   /**
    * 房间 id -> 中文名。
@@ -859,9 +861,65 @@
    *   长期记忆、世界书、多层总结、关联记忆、工具循环, 全在里面。
    *   回复会落进同一段历史 (退出小屋回 330 聊天能接着看), 同时在小屋里冒气泡。
    */
+  /**
+   * 屋里那只宠物叫什么 (角色包 roles.pet.displayName; 权威在沙盒的 state 里)。
+   *
+   * 2026-12-12: 输入框自动带的那个 @名字 用的是角色包里的值,
+   *   这里必须用【同一个来源】解析, 否则名字对不上就路由不到猫。
+   */
+  async function roomPetName() {
+    // ⚠️ 缓存一次就好: 每说一句话都问一次沙盒 = 每次一个 postMessage 往返。
+    //    名字要是换了 (改角色包), 下次开小屋时这个缓存会跟着重建。
+    if (cachedPetName) return cachedPetName;
+    if (frame && ready) {
+      try {
+        var s = await requestCommand({ kind: 'state' }, 6000);
+        var st = s && s.ok ? s.state : null;
+        if (st && st.characters) {
+          for (var j = 0; j < st.characters.length; j++) {
+            var pc = st.characters[j];
+            if (pc && pc.id === 'pet' && pc.display_name) {
+              cachedPetName = String(pc.display_name);
+              return cachedPetName;
+            }
+          }
+        }
+      } catch (e) { /* ignore */ }
+    }
+    return cachedPetName;
+  }
+
+  /**
+   * 把「@渺渺 你在干嘛」拆成 { petName, body }。
+   *
+   * 用户 2026-12-12: 「点它一下弹个跟渺渺聊，输入框就自动加一个@渺渺
+   *   （自动替换别的用户宠物名）然后再打字就是给渺渺的」
+   * → @ 后面的名字不写死, 用屋里那只宠物真正的名字; 不认识的 @ 就照常给男娃。
+   */
+  async function splitPetMention(text) {
+    var body = String(text == null ? '' : text).trim();
+    if (body.charAt(0) !== '@') return null;
+    var name = await roomPetName();
+    if (!name) return null;
+    var prefix = '@' + name;
+    if (body.indexOf(prefix) !== 0) return null;
+    return { petName: name, body: body.slice(prefix.length).trim() };
+  }
+
   async function handleRoomChat(text) {
     var body = String(text == null ? '' : text).trim();
     if (!body) return;
+
+    // 2026-12-12: 开头点名的是宠物 -> 转给渺渺, 不惊动主聊天那边的男娃。
+    var mention = await splitPetMention(body);
+    if (mention) {
+      if (!mention.body) {
+        notifyRoom('在 @' + mention.petName + ' 后面说点什么吧。');
+        return;
+      }
+      await handlePetChat(mention, body);
+      return;
+    }
 
     var chat = resolveRoomChat();
     if (!chat) {
@@ -924,6 +982,100 @@
         global.state.activeChatId = null;
       }
     }
+  }
+
+  /**
+   * 你点渺渺跟它说话 -> 它回你一句 (2026-12-12)。
+   *
+   * 【跟 handleRoomChat 的关系】
+   *   上面那条走主聊天 (男娃, 全套上下文 + 主 API)。
+   *   这条【不走主聊天】—— 猫不是那个角色, 它有自己的性格提示词 (pet-speech)。
+   *   但你的话和它的回复照样落进同一个会话 (退出小屋回 330 能接着看)。
+   *
+   * 【屋子快照】用户原话: 「给它说话以后，也像男娃一样，新房间发一张屋子快照，都抄男娃的」
+   *   → 抄男娃那套判据: 画面变了 (含换房间) 或每 N 轮兜底一张。
+   *   → 图只挂在这一轮请求里 (阅后即焚), 不进历史。
+   */
+  async function handlePetChat(mention, rawBody) {
+    var chat = resolveRoomChat();
+    if (!chat) {
+      notifyRoom('你还没有聊天对象 —— 先在 330 里跟他聊一句, 再进小屋。');
+      return;
+    }
+
+    // 你的话: 落库 + 主聊天框显示 + 从你自己头顶冒泡
+    var msg = { role: 'user', content: rawBody, timestamp: Date.now() };
+    chat.history.push(msg);
+    try {
+      if (global.db && global.db.chats && global.db.chats.put) await global.db.chats.put(chat);
+    } catch (e) { /* ignore */ }
+    try {
+      if (typeof global.appendMessage === 'function') global.appendMessage(msg, chat);
+      if (typeof global.renderChatList === 'function') global.renderChatList();
+    } catch (e) { /* noop */ }
+    requestCommand({ kind: 'say', who: 'owner', text: mention.body }, 8000).catch(function () { /* ignore */ });
+    postToFrame({ type: 'room:chat', state: 'typing' });
+
+    // 屋子快照 (抄男娃的判据)
+    var image = '';
+    try {
+      if (visionEnabled() && typeof global.gardenRoomCaptureFrame === 'function') {
+        var policy = global.gardenRoomFramePolicy || {};
+        var sig = cachedSceneSignature || '';
+        var seenSig = global.__roomFrameSeenSig || '';
+        global.__roomFrameTurn = (global.__roomFrameTurn || 0) + 1;
+        var everyTurn = Number(policy.everyTurn) > 0 ? Number(policy.everyTurn) : 6;
+        var changed = !!sig && sig !== seenSig;
+        var due = (global.__roomFrameTurn % everyTurn) === 0;
+        if (changed || due) {
+          var shot = await global.gardenRoomCaptureFrame({
+            maxSize: policy.maxSize,
+            quality: policy.quality,
+          });
+          if (shot && shot.ok && shot.url) {
+            image = shot.url;
+            if (sig) global.__roomFrameSeenSig = sig;
+          }
+        }
+      }
+    } catch (e) { image = ''; }
+
+    var reply = '';
+    try {
+      if (global.RoomPetProactive && typeof global.RoomPetProactive.replyToUser === 'function') {
+        reply = await global.RoomPetProactive.replyToUser({
+          text: mention.body,
+          name: mention.petName,
+          chat: chat,
+          image: image,
+        });
+      }
+    } catch (e) {
+      console.warn('[花园小屋] 渺渺没回上话:', (e && e.message) || e);
+    }
+
+    postToFrame({ type: 'room:chat', state: 'idle' });
+    if (!reply) {
+      notifyRoom(mention.petName + '这会儿没吭声。');
+      return;
+    }
+    // 它要是正在别的房间巡视, 这句话就没法冒在它头上 —— 说清楚, 免得你以为坏了
+    try {
+      var now = await requestCommand({ kind: 'state' }, 6000);
+      var nowState = now && now.ok ? now.state : null;
+      var petNow = null;
+      var sceneNow = (nowState && nowState.scene && nowState.scene.id) || '';
+      var charsNow = (nowState && nowState.characters) || [];
+      for (var ci = 0; ci < charsNow.length; ci++) {
+        if (charsNow[ci] && charsNow[ci].id === 'pet') { petNow = charsNow[ci]; break; }
+      }
+      if (petNow && sceneNow && (petNow.current_room || sceneNow) !== sceneNow) {
+        notifyRoom(mention.petName + '正在别的房间溜达，话写到聊天框里了。');
+        return;
+      }
+    } catch (e) { /* ignore */ }
+    // 它的话: 淡黄白气泡 (沙盒里画) —— 不用再走 speakInRoom (那是男娃的粉白气泡)
+    requestCommand({ kind: 'say', who: 'petChat', text: reply }, 8000).catch(function () { /* ignore */ });
   }
 
   /** 往小屋里喊一句话 (状态条)。 */
@@ -1156,6 +1308,8 @@
   global.isGardenRoomOpen = function () { return !!frame; };
   global.isGardenRoomVisible = function () { return !!frame && visible; };
   global.isGardenRoomReady = function () { return ready; };
+  /** 屋里那只宠物叫什么 (2026-12-12: @渺渺 路由要用)。 */
+  global.gardenRoomPetName = roomPetName;
   global.hasUsedGardenRoom = function () { return everOpened; };
   global.gardenRoomRefreshContext = refreshContext;
   global.gardenRoomContext = getCachedContext;

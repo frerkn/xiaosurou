@@ -190,6 +190,43 @@ const SPEECH_BUBBLE = {
   depth: 5001,
 };
 
+// ─────────────────────────────────────────────────────────────
+// 宠物名气泡 (2026-12-12)
+// 渺渺的心里话从主聊天框搬进小屋以后, 造型跟着以前那只桌宠气泡走:
+//   奶油白药丸 + 细棕边 + 宠物名在前 (跟聊天框里 .pet-say-name 一个颜色),
+//   不是男娃那种粉白相间的大气泡。
+//   抄的是 css/pet-nest.css 里 #pn-desktop-pet-bubble 的那几个值。
+// ─────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────
+// 渺渺【对话】气泡 (2026-12-12)
+// 用户原话: 「渺渺回话就在头上出一个淡黄白相间的气泡,
+//   样式类似于小人的样式, 就颜色不一样, 字体颜色一样」
+// → 几何/字号/停留时间全部沿用 SPEECH_BUBBLE (小人那套) 一个字不改,
+//   只把 白→粉 换成 白→淡黄, 描边换金黄; 字色跟小人一样 (#5a5358)。
+// ─────────────────────────────────────────────────────────────
+const PET_CHAT_BUBBLE = Object.assign({}, SPEECH_BUBBLE, {
+  fillBottom: 0xfff3c4,   // 下半: 淡黄
+  border: 0xf2c94c,       // 描边: 金黄
+  shadow: 0xb08d3a,       // 影子: 暗金
+});
+
+const PET_BUBBLE = {
+  fill: 0xfffdf8,          // 背景: #fffdf8
+  border: 0x7a623e,        // 描边: rgba(122,98,62,.28) 的实心版
+  nameColor: "#a9762f",    // 宠物名: 跟聊天框的 .pet-say-name 同色
+  text: "#5a4f3d",         // 正文: 跟桌宠气泡同色
+  shadow: 0x583e20,        // 影子
+  radius: 999,             // 药丸形 (桌面气泡是 border-radius: 999px)
+  padX: 18,
+  padY: 10,
+  fontSize: 19,
+  maxTextWidth: 230,
+  tailSize: 12,
+  lifeMs: 6000,
+  fadeMs: 420,
+  depth: 5002,
+};
+
 /**
  * 气泡字号: 字越多越小。
  *
@@ -1674,6 +1711,13 @@ export class RoomScene extends Phaser.Scene {
     this.cameraPointers.delete(pointer.id);
     if (this.cameraPointers.size < 2) this.pinchDistance = 0;
     if (shouldMove) {
+      // 2026-12-12: 点【渺渺】= 想跟它说话 -> 输入框自动带 @渺渺。
+      //   放在 handleGroundClick 之前: 点宠物不该被当成"走过去", 也别关掉家具菜单。
+      const tapPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      if (this.hitTestPet(tapPoint)) {
+        window.dispatchEvent(new CustomEvent("room:pet-tap"));
+        return;
+      }
       if (this.clickingFurniture
         || performance.now() - this.lastShowFurnitureActionsAt < 300) {
         // 家具 sprite 已消费本次点击, 或刚弹过菜单 (<300ms), 别再触发 handleGroundClick 关掉
@@ -1687,6 +1731,41 @@ export class RoomScene extends Phaser.Scene {
       this.cameraGestureDragged = false;
       this.cameraGesturePinched = false;
     }
+  }
+
+  /**
+   * 点到的位置是不是落在【渺渺】身上 (2026-12-12)。
+   *
+   * 用 sprite 的显示范围判定即可: 宠物只有一只, 而且贴图上方那片透明区
+   * 用户根本不会去点 (点了也不像点到猫)。要更严可以扫 alpha, 这里不值得。
+   */
+  hitTestPet(worldPoint) {
+    if (!worldPoint) return false;
+    const actor = this.actors?.get("pet");
+    const sprite = actor?.sprite;
+    if (!sprite || !sprite.visible) return false;
+
+    // ⚠️ 不能直接用 sprite.getBounds(): 那是【整张画布】的矩形 (306×485),
+    //   猫只占底下 ~156px, 上方全是透明 —— 在猫头顶那片空地上点一下也会弹 @渺渺。
+    //   所以按 alpha 包围盒算实际范围 (跟气泡挂头顶用的是同一份数据)。
+    const box = this.textureContentBox(sprite.texture.key);
+    const bounds = sprite.getBounds();
+    if (!bounds) return false;
+
+    let left = bounds.x;
+    let right = bounds.x + bounds.width;
+    let top = bounds.y;
+    let bottom = bounds.y + bounds.height;
+    if (box && box.height) {
+      const scaledH = sprite.displayHeight;
+      const contentTop = (box.height - box.top) / box.height * scaledH;
+      const contentBottom = (box.height - box.bottom - 1) / box.height * scaledH;
+      top = sprite.y - contentTop;
+      bottom = sprite.y - contentBottom;
+    }
+    if (worldPoint.x < left || worldPoint.x > right) return false;
+    if (worldPoint.y < top || worldPoint.y > bottom) return false;
+    return true;
   }
 
   handleCameraWheel(pointer, deltaY) {
@@ -2113,7 +2192,12 @@ export class RoomScene extends Phaser.Scene {
     const container = this.add.container(0, 0, [graphics, label]);
     container.setDepth(cfg.depth);
 
-    const bubble = { container, timer: null, characterId, totalHeight: height + cfg.tailSize, boxWidth: width };
+    const bubble = {
+      container, timer: null, characterId,
+      totalHeight: height + cfg.tailSize, boxWidth: width,
+      // 宠物贴图上方有一大片透明 (为了跟人脚底线对齐), 气泡要按【内容顶】挂
+      contentAware: options.palette === PET_CHAT_BUBBLE,
+    };
     this.speechBubbles.set(characterId, bubble);
     this.updateSpeechBubble(characterId);
 
@@ -2125,6 +2209,109 @@ export class RoomScene extends Phaser.Scene {
       this.hideSpeechBubble(characterId, true);
     });
     return true;
+  }
+
+  /**
+   * 让宠物冒一个【宠物名气泡】(2026-12-12)。
+   *
+   * 跟 showSpeechBubble 的区别: 那是男娃的粉白相间大气泡, 这个是奶油白药丸 +
+   * 宠物名在前 —— 跟以前主聊天框那只桌宠气泡一个造型 (心里话从聊天框搬进屋以后,
+   * 造型跟着一起搬)。
+   *
+   * @param {string} characterId  角色 id (pet)
+   * @param {string} name         宠物名 (渺渺)
+   * @param {string} text         要说的话
+   * @param {{lifeMs?:number}} options
+   * @returns {boolean} 有没有真的冒出来
+   */
+  showPetBubble(characterId, name, text, options = {}) {
+    const actor = this.actors?.get(characterId);
+    const body = String(text == null ? "" : text).trim();
+    if (!actor || !body) return false;
+
+    this.hideSpeechBubble(characterId);
+
+    const cfg = PET_BUBBLE;
+    const fontFamily = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
+
+    const nameText = this.add.text(0, 0, `${String(name || "宠物")}：`, {
+      fontFamily,
+      fontSize: `${cfg.fontSize}px`,
+      color: cfg.nameColor,
+      // 桌面气泡的 .pet-say-name 是 font-weight: 600 —— 名字要压得住正文
+      fontStyle: "bold",
+    });
+    nameText.setOrigin(0, 0.5);
+
+    const bodyText = this.add.text(0, 0, body, {
+      fontFamily,
+      fontSize: `${cfg.fontSize}px`,
+      color: cfg.text,
+      align: "left",
+      lineSpacing: 4,
+    });
+    bodyText.setWordWrapWidth(cfg.maxTextWidth, true);
+    bodyText.setOrigin(0, 0.5);
+
+    const gap = 2;
+    const width = Math.max(cfg.padX * 2 + nameText.width + gap + bodyText.width, 90);
+    const height = Math.max(nameText.height, bodyText.height) + cfg.padY * 2;
+    const offsetY = -(height / 2 + cfg.tailSize);
+    const top = offsetY - height / 2;
+
+    // 🔴 圆角半径必须 ≤ 高度的一半。cfg.radius 是 999 (照桌面气泡的 border-radius: 999px),
+    //    Phaser 的 fillRoundedRect 收到比高度还大的半径会【退化成几乎画不出东西】——
+    //    实测 28000 个像素里只有 147 个是气泡底色, 看着就像一个透明框。
+    const radius = Math.min(cfg.radius, height / 2);
+    const graphics = this.add.graphics();
+    graphics.fillStyle(cfg.shadow, 0.24);
+    graphics.fillRoundedRect(-width / 2 + 3, top + 5, width, height, radius);
+    graphics.fillStyle(cfg.fill, 1);
+    graphics.fillRoundedRect(-width / 2, top, width, height, radius);
+    const tailTop = offsetY + height / 2 - 2;
+    const tailTip = offsetY + height / 2 + cfg.tailSize;
+    graphics.fillStyle(cfg.fill, 1);
+    graphics.fillTriangle(-cfg.tailSize / 2, tailTop, cfg.tailSize / 2, tailTop, 0, tailTip);
+    graphics.lineStyle(2.5, cfg.border, 0.9);
+    graphics.strokeRoundedRect(-width / 2, top, width, height, radius);
+    graphics.strokeTriangle(-cfg.tailSize / 2, tailTop, cfg.tailSize / 2, tailTop, 0, tailTip);
+
+    nameText.setPosition(-width / 2 + cfg.padX, offsetY);
+    bodyText.setPosition(nameText.x + nameText.width + gap, offsetY);
+
+    const container = this.add.container(0, 0, [graphics, nameText, bodyText]);
+    container.setDepth(cfg.depth);
+
+    // contentAware: 按【内容顶】挂, 不按【画布顶】—— 猫的贴图上方有一大片透明区
+    const bubble = {
+      container, timer: null, characterId,
+      totalHeight: height + cfg.tailSize, boxWidth: width, contentAware: true,
+    };
+    this.speechBubbles.set(characterId, bubble);
+    this.updateSpeechBubble(characterId);
+
+    const life = Number(options.lifeMs) > 0 ? Number(options.lifeMs) : cfg.lifeMs;
+    bubble.timer = this.time.delayedCall(life, () => {
+      this.hideSpeechBubble(characterId, true);
+    });
+    return true;
+  }
+
+  /**
+   * 公共入口: 让宠物说一句 (冒宠物名气泡)。RoomServiceClient / embed-bridge 都调这个。
+   */
+  sayPetBubble(characterId, name, text, options = {}) {
+    return this.showPetBubble(characterId, name, text, options);
+  }
+
+  /**
+   * 宠物的【对话】气泡 —— 你点它跟它说话、它回你的那一句 (2026-12-12)。
+   * 造型跟男娃那个粉白气泡一模一样 (同一个 showSpeechBubble), 只把颜色换成白→淡黄。
+   */
+  sayPetChatBubble(characterId, text, options = {}) {
+    return this.showSpeechBubble(characterId, text, Object.assign({}, options, {
+      palette: PET_CHAT_BUBBLE,
+    }));
   }
 
   /**
@@ -2152,6 +2339,79 @@ export class RoomScene extends Phaser.Scene {
       onComplete: () => container.destroy(),
     });
     return true;
+  }
+
+  /**
+   * 量一张贴图里【真正有内容】的那一截 (alpha 包围盒), 结果缓存。
+   *
+   * 【为什么需要】
+   *   角色帧是统一画布 (192×304), 内容只占中间一段 —— 是为了让所有角色共用
+   *   同一个脚底锚点。气泡如果按【画布顶】算高度, 就会飘到画布上方那片透明区里。
+   *   渺渺最明显: 画布 304 高、内容只有 90px, 按画布算气泡高出去 300 多世界像素。
+   *
+   * @param {string} textureKey Phaser 贴图键
+   * @returns {{width:number,height:number,top:number,bottom:number}|null}
+   *   top/bottom 是内容上下沿在【图内】的像素行号 (从图顶往下数)
+   */
+  textureContentBox(textureKey) {
+    if (!this._contentBoxCache) this._contentBoxCache = new Map();
+    if (this._contentBoxCache.has(textureKey)) return this._contentBoxCache.get(textureKey);
+    let box = null;
+    try {
+      const texture = this.textures.get(textureKey);
+      const src = texture && typeof texture.getSourceImage === "function"
+        ? texture.getSourceImage()
+        : null;
+      const w = src ? (src.width || src.naturalWidth || 0) : 0;
+      const h = src ? (src.height || src.naturalHeight || 0) : 0;
+      // 太大的不扫 (气泡只要角色帧, 最多 224×336; 超过 2048 的一定是别的贴图)
+      if (w > 0 && h > 0 && w <= 2048 && h <= 2048) {
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(src, 0, 0);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        let top = -1;
+        let bottom = -1;
+        for (let y = 0; y < h; y += 1) {
+          let hit = false;
+          const rowStart = y * w * 4;
+          for (let x = 0; x < w; x += 1) {
+            // 阈值 32 跟切图脚本一致 (1~2 的压缩噪点不算内容)
+            if (data[rowStart + x * 4 + 3] >= 32) { hit = true; break; }
+          }
+          if (hit) {
+            if (top < 0) top = y;
+            bottom = y;
+          }
+        }
+        if (top >= 0) box = { width: w, height: h, top, bottom };
+      }
+    } catch (e) {
+      box = null;
+    }
+    this._contentBoxCache.set(textureKey, box);
+    return box;
+  }
+
+  /**
+   * 气泡该挂在哪个世界高度 (尾巴尖的 y)。
+   *
+   * 老规矩 = 画布顶 (sprite.y - displayHeight) —— 男娃/用户还是这条, 一个字没改。
+   * 宠物名气泡 = 内容顶 —— 猫的贴图上方有 200 多像素透明区, 按画布算会飘上去。
+   */
+  bubbleHeadY(actor, bubble) {
+    const sprite = actor.sprite;
+    const base = sprite.y - sprite.displayHeight - 4;
+    if (!bubble || !bubble.contentAware) return base;
+    const box = this.textureContentBox(sprite.texture.key);
+    if (!box || !box.height) return base;
+    // 「画布底 → 内容顶」在画布里的占比 × 当场显示高度。
+    // 用当场 displayHeight 而不是写死像素 —— 走路帧是 setScale 过的, 会变。
+    const lift = ((box.height - box.top) / box.height) * sprite.displayHeight;
+    return sprite.y - lift - 4;
   }
 
   /**

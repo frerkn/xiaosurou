@@ -751,9 +751,22 @@ section('接线：index.html / sw.js / 聊天渲染 / AI 上下文');
   const speakCalls = (nestSrc.match(/PetSpeech\.petSpeak\(/g) || []).length;
   check('pet-nest.js 里有三处事件触发说话', speakCalls >= 3, '有 ' + speakCalls + ' 处');
 
-  // ⑦ 巡视 + 唤醒接线
-  check('pet-nest.js 启动时开巡视', /PetSpeech\.startPatrol\(\)/.test(nestSrc));
-  check('重新打开 App 会立刻说一句', /PetSpeech\.speakOnWake\(\)/.test(nestSrc));
+  // ⑦ 巡视搬家 (2026-12-12): 主聊天框不巡视了, 搬到小屋里去
+  //   用户原话「把渺渺的巡视从主聊天框搬进小屋体系」
+  check('pet-nest.js 不再开主聊天框的定时巡视',
+    !/PetSpeech\.startPatrol\(\)/.test(nestSrc), '还在调 startPatrol');
+  check('pet-nest.js 不再「打开 App 立刻说一句」',
+    !/PetSpeech\.speakOnWake\(\)/.test(nestSrc), '还在调 speakOnWake');
+  check('小屋那边接管了猫的巡视 (modules/room-pet-proactive.js)',
+    fs.existsSync(P('modules/room-pet-proactive.js')),
+    '找不到 modules/room-pet-proactive.js');
+  const roomPetSrc = read('modules/room-pet-proactive.js');
+  check('小屋巡视用的是 pet-speech 的 patrolTick (同一套后台活动槽位)',
+    /patrolTick\(/.test(roomPetSrc));
+  check('小屋巡视的心里话不进聊天框 (noChat) —— 不再是灰色播报',
+    /noChat:\s*true/.test(roomPetSrc));
+  check('小屋巡视被「AI 自主生活」开关管着',
+    /gardenRoomAutonomyEnabled/.test(roomPetSrc) || /RoomPetProactive\.start/.test(read('modules/room-proactive.js')));
 
   // ⑧ 样式
   check('有 .pet-say-name 样式', /\.pet-say-name/.test(css));
@@ -787,6 +800,102 @@ section('AI 上下文：宠物的话会被标成「[宠物 名字]」');
   const asUser = blocks.filter(b => /role:\s*'user'/.test(b));
   check('每处都当成「对方说的」喂给模型（而不是当成自己的输出）',
     asUser.length === blocks.length, 'role=user ' + asUser.length + ' / ' + blocks.length + ' 处');
+}
+
+// ============================================================
+// ⑮ 小屋里点名跟它说话 (2026-12-12)
+// ============================================================
+section('点它说话：userchat 事件 + 回复对象 + 它在哪');
+{
+  const pet = {
+    name: '渺渺', stage: 2, satiety: 70, kind: 'cat',
+    traits: { attachment: 80, energy: 40, curiosity: 60, sociability: 70, calm: 50, sensitivity: 55 },
+    appearance: { beastSpecies: '猫' }
+  };
+  const R = makeSandbox().sandbox.window.PetSpeech.rules;
+
+  const p1 = R.buildSpeechPrompt(pet, { event: 'userchat' });
+  check('userchat 事件有一句「刚发生什么」', /主人正对着你说话/.test(p1), '');
+
+  const p2 = R.buildSpeechPrompt(pet, {
+    event: 'userchat',
+    roomContext: '- 你现在在**花园**。',
+    replyTo: '你在干嘛呀',
+  });
+  check('带上「你现在在哪」', /# 你现在在哪/.test(p2) && /花园/.test(p2));
+  check('把你说的那句原样放进提示词', /# 刚才这句是冲你说的/.test(p2) && /你在干嘛呀/.test(p2));
+
+  // 提示词里仍然不许出现说话示例（老规矩①没被这次改动破坏）
+  check('没引入说话示例', !/比如说|例如说|你可以说/.test(p2));
+
+  // petSpeak 真的把 promptExtras 拼进去了（从发出去的请求体里看）
+  const S = makeSandbox({ bubble: true, chat: { id: 'c1', history: [], messages: [] } });
+  await S.sandbox.window.PetSpeech.petSpeak(
+    { id: 'pet-1', name: '渺渺', stage: 2, traits: {}, appearance: {}, canSpeak: true },
+    'userchat',
+    { silent: true, promptExtras: { replyTo: '你在干嘛呀', roomContext: '- 你现在在**花园**。' } }
+  );
+  const sent = String((S.fetchLog[0] && S.fetchLog[0].init && S.fetchLog[0].init.body) || '');
+  check('petSpeak 把 promptExtras 送进了请求', /花园/.test(sent) && /你在干嘛呀/.test(sent), sent.slice(0, 80));
+}
+// ============================================================
+// ⑭ 巡视搬家 (2026-12-12): 心里话不进聊天框 / 只让指定的那只说
+// ============================================================
+section('巡视搬家：小屋巡视的心里话不进聊天框，也不冒桌宠气泡');
+{
+  const chat = { id: 'c1', history: [], messages: [] };
+  const S = makeSandbox({
+    bubble: true,
+    chat,
+    pets: [{ id: 'pet-1', name: '渺渺', stage: 2, traits: {}, appearance: {} }]
+  });
+  const petRow = S.sandbox.window.PetNest.listPets ? { id: 'pet-1', name: '渺渺', stage: 2, traits: {}, appearance: {} } : null;
+
+  // ① 老规矩: 说一句 → 落进聊天框 + 冒桌宠气泡
+  const t1 = await S.sandbox.window.PetSpeech.petSpeak(petRow, 'idle', {});
+  check('正常说话: 有话说出来', typeof t1 === 'string' && t1.length > 0, String(t1));
+  check('正常说话: 落进聊天框 (宠物插话的老规矩没变)',
+    S.added.length === 1 && S.added[0].type === 'pet_say',
+    '进了 ' + S.added.length + ' 条');
+  check('正常说话: 冒桌宠气泡',
+    !S.getBubbleHidden() && String(S.getBubbleText()).length > 0,
+    S.getBubbleText());
+
+  // ② 小屋巡视那一句: noChat + silent
+  const S2 = makeSandbox({
+    bubble: true,
+    chat,
+    pets: [{ id: 'pet-1', name: '渺渺', stage: 2, traits: {}, appearance: {} }]
+  });
+  const t2 = await S2.sandbox.window.PetSpeech.petSpeak(petRow, 'idle', { noChat: true, silent: true });
+  check('noChat: 还是有话说出来', typeof t2 === 'string' && t2.length > 0, String(t2));
+  check('noChat: 【不落进聊天框】—— 心里话不再是那条灰色播报',
+    S2.added.length === 0, '进了 ' + S2.added.length + ' 条');
+  check('silent: 不冒桌宠气泡 (屋里用宠物名气泡显示)',
+    S2.getBubbleHidden(), 'bubble=' + S2.getBubbleText());
+
+  // ③ patrolTick 只让指定的那只说
+  const S3 = makeSandbox({
+    bubble: true,
+    pets: [
+      { id: 'pet-1', name: '啾啾', stage: 2, traits: {}, appearance: {} },
+      { id: 'pet-2', name: '渺渺', stage: 2, traits: {}, appearance: {} }
+    ]
+  });
+  const t3 = await S3.sandbox.window.PetSpeech.patrolTick({ petId: 'pet-2', noChat: true, silent: true });
+  check('patrolTick: 指定 petId 就能只让那一只说', typeof t3 === 'string' && t3.length > 0, String(t3));
+  const spokeKey = Object.keys(S3.store).filter(k => k.indexOf('petSpeechLastAt') === 0);
+  check('patrolTick: 只有指定那一只记了时间戳',
+    spokeKey.length === 1 && spokeKey[0].indexOf('pet-2') >= 0, spokeKey.join(','));
+
+  // ④ 指定的那只不存在 → 不说 (宁可不说话, 也不让别的宠物替它说话)
+  const S4 = makeSandbox({
+    bubble: true,
+    pets: [{ id: 'pet-1', name: '啾啾', stage: 2, traits: {}, appearance: {} }]
+  });
+  const t4 = await S4.sandbox.window.PetSpeech.patrolTick({ petId: '没有这只', noChat: true, silent: true });
+  check('patrolTick: 找不到指定的那只就不说', t4 === null, String(t4));
+  check('patrolTick: 找不到时一次 API 都没调', S4.fetchLog.length === 0, '调了 ' + S4.fetchLog.length + ' 次');
 }
 
 // ============================================================

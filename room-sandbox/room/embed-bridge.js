@@ -113,11 +113,30 @@
         } else if (kind === 'enterDoor') {
           promise = client.enterDoor(cmd.doorId, cmd.roomId);
         } else if (kind === 'say') {
-          // who=owner → 用户自己头顶冒泡; 不带 who (或 companion) → AI 头顶冒泡。
+          // who=owner → 用户自己头顶冒泡; 不带 who (或 companion) → AI 头顶冒泡;
+          // who=pet (2026-12-12) → 宠物 (渺渺) 头顶冒【宠物名气泡】。
           var who = String((cmd && cmd.who) || 'companion');
-          promise = (who === 'owner')
-            ? client.sayOwner(cmd.text, cmd.options || {})
-            : client.sayCompanion(cmd.text, cmd.options || {});
+          if (who === 'owner') {
+            promise = client.sayOwner(cmd.text, cmd.options || {});
+          } else if (who === 'pet') {
+            var petOpts = Object.assign({}, cmd.options || {});
+            if (cmd.name) petOpts.name = cmd.name;
+            promise = client.sayPet(cmd.text, petOpts);
+          } else if (who === 'petChat') {
+            // 2026-12-12: 你点它跟它说话、它回你的那一句 —— 淡黄白气泡 (小人同款配色)
+            promise = client.sayPetChat(cmd.text, Object.assign({}, cmd.options || {}));
+          } else {
+            promise = client.sayCompanion(cmd.text, cmd.options || {});
+          }
+        } else if (kind === 'petWander') {
+          // 2026-12-12: 让猫在屋里自己动一动 (纯前端, 不调 API)
+          promise = client.wanderPet({
+            furnitureId: cmd.furnitureId || '',
+            interaction: cmd.interaction || '',
+          });
+        } else if (kind === 'petTravel') {
+          // 2026-12-12: 猫自己溜去别的房间 (不动用户视野)
+          promise = client.travelPet(cmd.roomId);
         } else if (kind === 'capture') {
           // 🔴 2026-12-11: 抓一帧屋里的画面 (给主 API 真的看到, 不是文字描述)
           var capture = globalThis.__roomCaptureFrame;

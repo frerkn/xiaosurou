@@ -41,6 +41,44 @@
     try { return window.parent && window.parent !== window; } catch (e) { return false; }
   }
 
+  /** 宠物的名字 (角色包 roles.pet.displayName) —— @ 后面要写的就是它。 */
+  function petName() {
+    try {
+      var runtime = window.ROOM_MCP_KIT_RUNTIME;
+      var role = runtime && runtime.characterPack && runtime.characterPack.roles
+        && runtime.characterPack.roles.pet;
+      var name = role && role.displayName;
+      if (name) return String(name);
+    } catch (e) { /* ignore */ }
+    return '宠物';
+  }
+
+  /**
+   * 把输入框填好并聚焦 (点宠物时用)。
+   *
+   * 2026-12-12 用户原话: 「点它一下弹个跟渺渺聊，输入框就自动加一个@渺渺
+   *   （自动替换别的用户宠物名）然后再打字就是给渺渺的」
+   * → 名字不写死, 取角色包里宠物那个 displayName。
+   * → 光标放在 @名字 后面, 用户直接接着打。
+   */
+  function prefill(text) {
+    if (!els.input) return;
+    els.input.value = String(text || '');
+    els.input.dispatchEvent(new Event('input', { bubbles: true }));
+    try {
+      els.input.focus();
+      var end = els.input.value.length;
+      els.input.setSelectionRange(end, end);
+    } catch (e) { /* ignore */ }
+    syncSendState();
+  }
+
+  /** 点渺渺 → 输入框自动带 @渺渺。 */
+  function prefillPetMention() {
+    prefill('@' + petName() + ' ');
+    setPlaceholder('跟' + petName() + '说点什么…');
+  }
+
   function postToHost(payload) {
     if (!isEmbedded()) return false;
     try {
@@ -132,6 +170,8 @@
     }
 
     window.addEventListener('message', onHostMessage);
+    // 2026-12-12: 点渺渺 -> 输入框自动带 @渺渺
+    window.addEventListener('room:pet-tap', prefillPetMention);
   }
 
   function init() {
@@ -152,6 +192,9 @@
   // 给宿主/调试用
   window.RoomChat = {
     send: send,
+    prefill: prefill,
+    prefillPetMention: prefillPetMention,
+    petName: petName,
     focus: function () { try { if (els.input) els.input.focus(); } catch (e) { /* noop */ } }
   };
 })();
