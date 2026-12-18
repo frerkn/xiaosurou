@@ -112,6 +112,11 @@
        点卡片立刻原地换装, 卡片右上角铅笔改名/删除, 末尾「＋ 新建装扮」。纯 DOM 浮层, 样式在 js 里注入。
        事件: 监听 room:open-panel {panel:'wardrobe'}; 用 window.__roomScene.setCharacterOutfit / RoomCharacterStore 装扮表。 -->
   <script src="room/room-wardrobe.js?v=0.1.0"></script>
+  <!-- 2026-12-18: 冰箱面板 (客厅冰箱点一下弹出来) —— 库存清单 + 现在能做的菜,
+       样式照衣柜弹窗那一套。数据读 330 那边的库存库 (GardenDB):
+       小屋跟 330 同源, 所以直接调 parent.GardenStore (不另存一份, 免得两边不同步)。
+       事件: 监听 room:open-panel {panel:'fridge'}。 -->
+  <script src="room/room-fridge.js?v=0.1.0"></script>
   <!-- 2026-12-08: 小屋里的聊天输入条 (只有一条窄窄的输入框)。
        说的话不再进消息面板 —— 直接冒成头顶气泡 (你打的字从你自己头顶冒,
        AI 的话从 AI 头顶冒)。消息走 parent.postMessage 给 330 宿主,

@@ -1177,6 +1177,45 @@
       const text = await file.text();
       const data = JSON.parse(text);
 
+      // 【ZIP 分片导出里的「单独一节的文件」】
+      //   localStorage.json / petNest.json / room.json / garden.json
+      //   —— 分片导出把每一节拆成各自一个文件, 所以还原也只还原这一节 (走不了整库那条路)。
+      // ⚠️ 以前这里不认识这些文件 → 选它们导入直接报「文件格式无法识别」,
+      //    等于 ZIP 里那几节【导出了却还原不回来】(小屋状态/库存就是这么丢的)。
+      const SECTION_IMPORT = {
+        localStorage: {
+          title: '扩展设置（情侣空间/悬浮球/生图/MCP 等）',
+          run: async (section) => {
+            clearExtraLocalStorage();
+            restoreExtraLocalStorage(section);
+            return true;
+          },
+        },
+        petNest: {
+          title: '宠物屋（宠物 + 样貌图）',
+          run: (section) => importPetNestBackup(section),
+        },
+        room: {
+          title: '花园小屋（人物位置/家具摆位/装扮表）',
+          run: (section) => importRoomBackup(section),
+        },
+        garden: {
+          title: '花园小屋二期（库存/作物/菜谱/钓鱼/插花）',
+          run: (section) => importGardenBackup(section),
+        },
+      };
+      const sectionKey = (data && typeof data === 'object') ? String(data.type || '') : '';
+      if (sectionKey && SECTION_IMPORT[sectionKey] && data.data) {
+        const spec = SECTION_IMPORT[sectionKey];
+        const ok = await spec.run(data.data);
+        if (ok) {
+          await showCustomAlert('还原完成', `「${spec.title}」这一节已经还原了。`);
+        } else {
+          await showCustomAlert('还原失败', `「${spec.title}」这一节没能还原 (相关模块可能没加载)。`);
+        }
+        return;
+      }
+
       let backupDataContent;
       let backupType;
 
@@ -1898,6 +1937,19 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
           version: 4,
           type: 'petNest',
           data: petNestBackup
+        }));
+      }
+
+      // 花园小屋 (2026-12-18): 位置/摆位/装扮表 —— 贴图不带
+      // ⚠️ 这条是【分片导出(推荐)】路径 —— 上一轮接的时候漏了它,
+      //    结果「用推荐那条导出的备份」还原回来, 小屋的家具摆位和装扮全丢。
+      const roomBackup = await exportRoomBackup();
+      if (roomBackup) {
+        console.log('正在打包花园小屋数据...');
+        zip.file('room.json', JSON.stringify({
+          version: 4,
+          type: 'room',
+          data: roomBackup
         }));
       }
 

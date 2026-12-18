@@ -4245,8 +4245,30 @@
 //   ?v= bump: modules/backup-import-export.js 0.0.41→0.0.42;
 //     新增 garden-catalog.js / garden-store.js / garden-backup.js 各 0.0.1
 //     (三个新文件都不进 URLS_TO_CACHE, 走网络)。
+// v0.2.260.0 (2026-12-18): 客厅加【冰箱】+ 屋里弹「库存清单」面板 (S1 第二步)
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— 加家具 home-fridge-1
+//     (贴墙摆 600,736 / scale 0.45 / openPanel:"fridge" / hitRect 整张贴图 / solid 10x14)。
+//   · room-sandbox/room/assets/room-v2/config/furniture-manifest.json —— 加 v2-fridge-back。
+//   · room-sandbox/room/scenes/RoomScene.js —— FURNITURE_NAMES 加 fridge:"冰箱";
+//     initial-state.json ?v=22→23。
+//   · room-sandbox/room/room-fridge.js (新) —— 冰箱面板: 库存清单 + 现在能做的菜。
+//     样式照衣柜弹窗 (room-wardrobe.js) 那一套粉黄风, 冰箱点缀薄荷绿。
+//   · room-sandbox/index.html —— 挂 room-fridge.js?v=0.1.0。
+//   · room-sandbox/room/main.js —— furniture-manifest.json ?v=furniture12→furniture13。
+//   · 冰箱贴图 back.png 裁掉了透明边 (1024x1536 → 495x1073), 跟屋里其他家具一样。
+//   · modules/backup-import-export.js —— ZIP 分片导出补上 room.json (小屋摆位/装扮表,
+//     上一轮漏了); 并且 handleSmartImport 现在认得 localStorage.json / petNest.json /
+//     room.json / garden.json 这几个「单独一节的文件」—— 以前选它们导入直接报
+//     「文件格式无法识别」, 等于这几节导出了也还原不回来。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js' / './room-sandbox/room/room-fridge.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: modules/backup-import-export.js 0.0.42→0.0.43;
+//     room-sandbox/index.html 里 room-fridge.js 新增 0.1.0;
+//     room-sandbox/room/main.js 里 furniture-manifest.json furniture12→furniture13;
+//     RoomScene.js 里 initial-state.json v=22→23。
 
-const CACHE_VERSION = 'v0.2.259.0';
+const CACHE_VERSION = 'v0.2.260.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -4439,6 +4461,8 @@ const URLS_TO_CACHE = [
   // 2026-12-14: 「在屋里调」的新模块 (DOM 图层 + 影院那套手势 + 缩放滑条)
   './room-sandbox/room/room-char-adjust.js',
   './room-sandbox/room/room-wardrobe.js',
+  // 2026-12-18: 冰箱面板 (库存清单 + 现在能做的菜)
+  './room-sandbox/room/room-fridge.js',
   './room-sandbox/room/room.css',
   './room-sandbox/vendor/phaser/phaser.min.js',
   './room-sandbox/room/data/bundle.json',
