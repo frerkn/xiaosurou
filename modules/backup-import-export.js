@@ -629,6 +629,47 @@
     }
   }
 
+  /**
+   * 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼记录/插花成品
+   *
+   * 跟小屋一样是【独立库 GardenDB】—— 主库备份扫不到它, 得单独带。
+   * ⚠️ 跟小屋不同的一点: 它是 IndexedDB, 所以【绝对不能】加进
+   *    EXTRA_LOCALSTORAGE_PREFIXES (那个数组只管 localStorage, 而且导入时无条件先清)。
+   * 还原语义 = 合并 (只覆盖备份里有的, 备份里没有的一个都不动)。
+   */
+  async function exportGardenBackup() {
+    try {
+      if (!window.GardenBackup || typeof window.GardenBackup.exportBackupData !== 'function') {
+        console.warn('[备份] 二期库存模块没加载, 二期数据这次没带上');
+        return null;
+      }
+      return await window.GardenBackup.exportBackupData();
+    } catch (e) {
+      console.warn('[备份] 二期数据导出失败（不影响其它数据）', e);
+      return null;
+    }
+  }
+
+  /** 还原二期数据（备份里没这一节 = 老备份，跳过） */
+  async function importGardenBackup(section) {
+    if (!section) {
+      console.log('[备份] 备份中没有二期数据（可能是旧版备份），已跳过');
+      return false;
+    }
+    if (!window.GardenBackup || typeof window.GardenBackup.importBackupData !== 'function') {
+      console.warn('[备份] 二期库存模块没加载，二期数据这次没能还原');
+      return false;
+    }
+    try {
+      const r = await window.GardenBackup.importBackupData(section);
+      console.log('[备份] 二期数据已还原:', r);
+      return true;
+    } catch (e) {
+      console.warn('[备份] 二期数据还原失败', e);
+      return false;
+    }
+  }
+
   async function exportBackup() {
     try {
       await runPreBackupImageMigration();
@@ -792,7 +833,10 @@
         petNest: await exportPetNestBackup(),
 
         // 花园小屋 (2026-12-18): 位置/摆位/装扮表 —— 贴图不带 (用户拍板)
-        room: await exportRoomBackup()
+        room: await exportRoomBackup(),
+
+        // 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼/插花 (独立库 GardenDB)
+        garden: await exportGardenBackup()
       });
 
       const blob = new Blob(
@@ -1110,6 +1154,9 @@
       // 5. 花园小屋 (2026-12-18): 位置/摆位/装扮表 (贴图不带, 合并还原)
       await importRoomBackup(backupData.room);
 
+      // 6. 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼/插花 (独立库, 合并还原)
+      await importGardenBackup(backupData.garden);
+
     } catch (error) {
 
       throw new Error(`数据库写入失败: ${error.message}`);
@@ -1213,6 +1260,7 @@
       'emails': '邮件',
       'localStorage': '扩展设置（情侣空间/悬浮球/生图/MCP 等）',
       'room': '花园小屋（人物位置/家具摆位/装扮表）',
+      'garden': '花园小屋二期（库存/作物/菜谱/钓鱼/插花）',
       'petNest': '宠物屋（宠物 + 样貌图）'
     };
 
@@ -1233,6 +1281,13 @@
           const metaN = Array.isArray(backupDataContent[key].meta) ? backupDataContent[key].meta.length : 0;
           count = lsN + metaN;
           countText = `${lsN} 个状态键 + ${metaN} 条名字/装扮`;
+        } else if (key === 'garden' && backupDataContent[key] && typeof backupDataContent[key] === 'object') {
+          // 花园小屋二期: 独立库 GardenDB 的 5 张表 -> 显示总条目数
+          const gTables = backupDataContent[key].tables || {};
+          let gN = 0;
+          Object.keys(gTables).forEach((tn) => { if (Array.isArray(gTables[tn])) gN += gTables[tn].length; });
+          count = gN;
+          countText = `${gN} 条记录`;
         } else if (key === 'localStorage' && typeof backupDataContent[key] === 'object') {
           count = Object.keys(backupDataContent[key]).length;
           countText = `${count} 个键`;
@@ -1397,6 +1452,7 @@
       'emails': '邮件',
       'localStorage': '扩展设置（情侣空间/悬浮球/生图/MCP 等）',
       'room': '花园小屋（人物位置/家具摆位/装扮表）',
+      'garden': '花园小屋二期（库存/作物/菜谱/钓鱼/插花）',
       'petNest': '宠物屋（宠物 + 样貌图）'
     };
 
@@ -1419,6 +1475,13 @@
           const metaN = Array.isArray(backupDataContent[key].meta) ? backupDataContent[key].meta.length : 0;
           count = lsN + metaN;
           countText = `${lsN} 个状态键 + ${metaN} 条名字/装扮`;
+        } else if (key === 'garden' && backupDataContent[key] && typeof backupDataContent[key] === 'object') {
+          // 花园小屋二期: 独立库 GardenDB 的 5 张表 -> 显示总条目数
+          const gTables2 = backupDataContent[key].tables || {};
+          let gN2 = 0;
+          Object.keys(gTables2).forEach((tn) => { if (Array.isArray(gTables2[tn])) gN2 += gTables2[tn].length; });
+          count = gN2;
+          countText = `${gN2} 条记录`;
         } else if (key === 'localStorage' && typeof backupDataContent[key] === 'object') {
           count = Object.keys(backupDataContent[key]).length;
           countText = `${count} 个键`;
@@ -1525,12 +1588,17 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
         await importRoomBackup(dataToMerge.room);
       }
 
+      // 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼/插花 (独立库 GardenDB)
+      if (typesToMerge.includes('garden')) {
+        await importGardenBackup(dataToMerge.garden);
+      }
+
       // 🔴 影院立绘的 dataURL → Blob 要 await blob.arrayBuffer()，那不是 IDB 请求，
       //   在 Dexie 事务里 await 它会让事务提前提交。
       //   所以先在事务外面把二进制还原好，再进事务写库。
       const preparedRows = {};
       for (const type of typesToMerge) {
-        if (type === 'localStorage' || type === 'petNest' || type === 'room') continue;
+        if (type === 'localStorage' || type === 'petNest' || type === 'room' || type === 'garden') continue;
         const rows = dataToMerge[type];
         if (!Array.isArray(rows) || rows.length === 0) continue;
         if (isCinemaSkipTable(type)) continue;   // 影片本体不进备份
@@ -1543,7 +1611,7 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
           // 跳过 localStorage，它已经在上面处理了
           if (type === 'localStorage') continue;
           // 宠物屋也是独立库，不在主库表里
-          if (type === 'petNest' || type === 'room') continue;
+          if (type === 'petNest' || type === 'room' || type === 'garden') continue;
           // 影片本体 (cinemaBlobs) 不进备份 —— 直接丢掉，别把 {} 当文件写进去
           if (isCinemaSkipTable(type)) continue;
           
@@ -1683,6 +1751,9 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
 
       // 5. 花园小屋 (2026-12-18): 位置/摆位/装扮表 (贴图不带, 合并还原)
       await importRoomBackup(backupData.room);
+
+      // 6. 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼/插花 (独立库, 合并还原)
+      await importGardenBackup(backupData.garden);
       
     } catch (error) {
       throw new Error(`旧版备份数据写入数据库失败: ${error.message}`);
@@ -1830,6 +1901,18 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
         }));
       }
 
+      // 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼/插花 (独立库 GardenDB)
+      // ⚠️ 这一条是【分片导出(推荐)】路径 —— 漏了就等于二期数据在这条路径上直接丢。
+      const gardenBackup = await exportGardenBackup();
+      if (gardenBackup) {
+        console.log('正在打包花园小屋二期数据...');
+        zip.file('garden.json', JSON.stringify({
+          version: 4,
+          type: 'garden',
+          data: gardenBackup
+        }));
+      }
+
       console.log("所有切片已打包，开始流式下载ZIP...");
 
 
@@ -1962,6 +2045,13 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
         await writer.write(encoder.encode(JSON.stringify(roomBackup)));
       }
 
+      // 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼/插花 (独立库 GardenDB)
+      const gardenBackup = await exportGardenBackup();
+      if (gardenBackup) {
+        await writer.write(encoder.encode(',\n"garden": '));
+        await writer.write(encoder.encode(JSON.stringify(gardenBackup)));
+      }
+
 
       await writer.write(encoder.encode('\n}\n}'));
 
@@ -2012,6 +2102,9 @@ document.getElementById('confirm-merge-import-btn').onclick = () => {
 
       // 花园小屋 (2026-12-18): 位置/摆位/装扮表 —— 贴图不带
       backupData.data.room = await exportRoomBackup();
+
+      // 花园小屋二期 (2026-12-18): 库存/作物/菜谱/钓鱼/插花 (独立库 GardenDB)
+      backupData.data.garden = await exportGardenBackup();
 
       const blob = new Blob(
         [JSON.stringify(backupData, null, 2)], {

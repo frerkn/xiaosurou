@@ -4211,7 +4211,42 @@
 //   ?v= bump: modules/backup-import-export.js 0.0.40→0.0.41;
 //     新增 modules/room-backup.js 0.0.1 (新文件不进 URLS_TO_CACHE, 走网络)。
 
-const CACHE_VERSION = 'v0.2.258.0';
+// ============================================================
+// 2026-12-18: 花园小屋二期 · 独立库存库 GardenDB (S1 第一步)
+// ============================================================
+//
+// 这次加了什么:
+//   · modules/garden-catalog.js  品种库【单一真相源】
+//     12 个作物(蔬菜/水果/花卉) + 6 种鱼 + 10 种厨房常备 + 13 道初始菜谱 + 6 种花束。
+//     库存表/菜谱表/插花/AI 提示词全都引用同一批 itemKey ——
+//     【为什么必须是单一真相源】: 之前差点在 room-sandbox 里另存一份 garden-crops.json,
+//     两份数据必然不同步 (沙盒那份改了宿主那份没改 = 生长时间和库存对不上)。
+//     现在改成: 沙盒要的子集由宿主通过 embed 桥下发, 不落第二份文件。
+//   · modules/garden-store.js    独立 Dexie 库 GardenDB
+//     5 张表: inventory(库存) / crops(地块上的作物) / recipes(菜谱)
+//            / fishLog(钓鱼记录) / arrangements(插花成品)
+//     ⚠️ 主库 GeminiChatDB 冻结在 v72 —— 当年 v73 加表直接全站白屏。
+//        二期数据一律进独立库, 跟 PetNestDB / ReadingCoversDB 一个套路。
+//     ⚠️ 表【一次声明齐】, 不做运行时补表 (cinema-sandbox 那次教训:
+//        靠 ensure*Table() 现场补建 → 里面有一句 db.close() → Dexie 的 close 默认
+//        disableAutoOpen:true → iOS Safari 息屏后整页存不进去)。
+//     ⚠️ 失败时把 dbPromise 置 null 让下次能重试 (room-character-store 缺这一步,
+//        一旦 open 被拒, 失败结果被永久缓存, 之后所有读写永远失败)。
+//   · modules/garden-backup.js   二期数据进备份
+//     主库备份只扫 GeminiChatDB 的表, 扫不到独立库 → 得单独带 (跟宠物屋/小屋同一套路)。
+//     还原语义 = 【合并】(只覆盖备份里有的, 备份里没有的一个都不动), 跟小屋一致。
+//     ⚠️ GardenDB 绝对不能加进 EXTRA_LOCALSTORAGE_PREFIXES:
+//        那个数组只管 localStorage, 而且导入时无条件先清 —— 加进去会清空二期库存。
+//   · modules/backup-import-export.js 加了 14 处接线:
+//     四条导出路径 (v1 / v3 blob / 流式 / ZIP 分片) + 三条导入路径
+//     (流式全量 / 旧版全量 / 选择性合并) + 两处预览计数。
+//     ⚠️ ZIP 分片那条是 UI 上标「推荐」的路径 —— 漏了就等于二期数据在这条路上直接丢。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 自己在预缓存清单里且走 cache-first。
+//   ?v= bump: modules/backup-import-export.js 0.0.41→0.0.42;
+//     新增 garden-catalog.js / garden-store.js / garden-backup.js 各 0.0.1
+//     (三个新文件都不进 URLS_TO_CACHE, 走网络)。
+
+const CACHE_VERSION = 'v0.2.259.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
