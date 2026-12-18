@@ -4268,7 +4268,35 @@
 //     room-sandbox/room/main.js 里 furniture-manifest.json furniture12→furniture13;
 //     RoomScene.js 里 initial-state.json v=22→23。
 
-const CACHE_VERSION = 'v0.2.260.0';
+// v0.2.261.0 (2026-12-18): 冰箱挪进厨房缺口 + 生长节奏按 QQ 农场重做
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— home-fridge-1 重摆:
+//     position (600,736) → (113,1600); scale 0.45 → 0.43;
+//     footprint (31,36,14,10) → (0,90,13,10); solid 跟着改成 13 列 x 10 行。
+//     位置是量出来的, 不是目测: 吧台占 x[43,379] y[692,1388], 厨房橱柜占 x[158,1022]
+//     y[1168,1600], 两边交接的缺口 = x[43,158] y[1388,1600]。
+//     0.43 的显示高是 461, 比橱柜的 432 高 6.7% —— 就是用户要的「略高一丢丢」,
+//     顶边 y=1139 比橱柜顶边 1168 高一点, 但离相机上沿 (worldTop=235) 远得很,
+//     不会再出现「顶到天花板」。也不再压书房/卧室那两扇门 (门的 hotspot 都在 y<=630)。
+//   · room-sandbox/room/scenes/RoomScene.js —— initial-state.json ?v=23 → ?v=24。
+//   · modules/garden-catalog.js v0.0.1 → v0.0.2 —— 生长节奏重做 (用户:
+//     「你这两小时就熟了, 一天不得收多少菜? 你去看看 QQ 农场是怎么个长法」):
+//     ① 阶段 3 段 → 5 段: 发芽 → 小叶 → 大叶 → 开花 → 结果;
+//     ② 时间量级 2~12 小时 → 10~61 小时 (对齐 QQ 农场真实数据:
+//        白萝卜10 胡萝卜13 玉米14 番茄17 辣椒20 南瓜22 草莓24
+//        小雏菊17 粉玫瑰28 摇钱树37 郁金香52 薰衣草61);
+//     ③ 浇水从「剩余 ×0.7」改成「每阶段限浇一次, 每次该阶段剩余 ×0.9」;
+//     ④ 重复收获轮 = 初熟 × 0.44 (QQ 农场「再熟时间」实测 0.42~0.46)。
+//     ⚠️ garden-catalog.js 不在预缓存清单里 (走 network-first), 改 ?v= 就够。
+//   · index.html —— garden-catalog.js ?v=0.0.1 → ?v=0.0.2。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: room-sandbox/room/main.js 里 RoomScene.js pose84→pose85;
+//     room-sandbox/index.html 里 main.js pose93→pose94;
+//     RoomScene.js 里 initial-state.json v=23→v=24;
+//     index.html 里 garden-catalog.js 0.0.1→0.0.2。
+
+const CACHE_VERSION = 'v0.2.261.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -431,7 +431,9 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-15: 客厅地图 walls 第 36..39 行补成墙 (可走区对齐地板线) + 4 个门 approach y 37->40 → v=18 破缓存
       // 2026-12-16: 卧室衣柜加 openPanel:"wardrobe" (点它弹衣柜弹窗) → v=21 破缓存
       // 2026-12-18: 客厅加冰箱 home-fridge-1 (贴墙摆, 底边跟沙发齐平) → v=23 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=23`);
+      // 2026-12-18: 冰箱挪进「吧台 + 橱柜左端」的缺口, 缩到 scale 0.43 (显示高 461, 略高于橱柜 432)
+      //            位置 x=113 y=1600, footprint 0,90,13,10 → v=24 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=24`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
