@@ -286,8 +286,8 @@ const INTERACTION_ACTIONS = {
   scrub: "scrubbing",
   cook: "cooking",
   // 2026-12-19 (S2b): 菜畦的农活 —— AI 男娃去浇水/施肥/收菜。
-  //   ⚠️ 这三个【故意不配 ACTION_POSES】—— 不配 = 不需要动作贴图,
-  //   actorSupportsInteraction 直接放行, 人就走到菜畦旁边站住 (等用户画好「浇水」素材再补)。
+  //   浇水【有贴图】(用户 2026-12-19 画的「浇水素材」, 走 free 原图尺寸通道)。
+  //   施肥/收获还没有贴图 → 故意不配 ACTION_POSES, 走到旁边站住就算干完。
   water: "watering",
   fertilize: "fertilizing",
   harvest: "harvesting",
@@ -331,6 +331,10 @@ const ACTION_POSES = {
   //   贴图是用户画的全身「娃娃」(拿着锅铲炒菜), 两张图尺寸/留白都不一样 →
   //   位置和大小全靠家具的 interactionSlots (anchor + scale) 调, 引擎不套统一画布。
   cook: { pose: "cook", free: true },
+  // 「浇水」(2026-12-19, S2b): 站在菜畦旁边浇水, 同样走 free (原图尺寸) 通道。
+  //   贴图: room/assets/companion/poses/water.png (用户画的 1024x1536 全身图)。
+  //   位置/大小全看菜畦的 interactionSlots (anchor + scale), 换图不用改代码。
+  water: { pose: "water", free: true },
 };
 
 /**
@@ -444,7 +448,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-18: 冰箱挪进「吧台 + 橱柜左端」的缺口, 缩到 scale 0.43 (显示高 461, 略高于橱柜 432)
       //            位置 x=113 y=1600, footprint 0,90,13,10 → v=24 破缓存
       // 2026-12-19 (S2b): 菜畦加 interactions (water/fertilize/harvest) —— AI 男娃能去干活了 → v=37 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=37`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=38`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -519,7 +523,8 @@ export class RoomScene extends Phaser.Scene {
         //   例: 「泡澡」目前只有 companion (沈清越) 有, owner (用户自己) 还没画。
         //   原来直接 characterActionPath() → throw → 整间房 __roomScene 起不来 (白屏)。
         //   pack 就是「有哪些贴图」的唯一事实源 (跟上面 walkFrameKeysOf 一个思路), 缺就跳过。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook"]) {
+        //   water (2026-12-19 S2b): 菜畦浇水, 同样只有 companion 有图。
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook", "water"]) {
           const path = this.characterActionPathIfPresent(outfit, pose);
           if (!path) continue;
           loadCharacterTexture(

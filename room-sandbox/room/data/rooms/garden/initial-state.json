@@ -84,6 +84,23 @@
         "fertilize",
         "harvest"
       ],
+      "interactionSlots": {
+        "water": [
+          {
+            "id": "water-companion",
+            "anchor": {
+              "x": -34,
+              "y": -26
+            },
+            "facing": "up",
+            "actorIds": [
+              "companion"
+            ],
+            "scale": 0.21,
+            "depthOffset": 6
+          }
+        ]
+      },
       "textureState": "idle",
       "openPanel": "vegplot",
       "hitRect": {

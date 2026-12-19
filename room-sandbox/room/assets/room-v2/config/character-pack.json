@@ -21,7 +21,8 @@
     "sit_bar": "free",
     "bathe": "free",
     "scrub": "free",
-    "cook": "free"
+    "cook": "free",
+    "water": "free"
   },
   "animations": {
     "walk": { "frames": ["1", "2", "3", "4", "5", "7", "8", "10", "11"], "frameRate": 8 },
@@ -130,6 +131,7 @@
               "bathe": "room/assets/companion/poses/bathe.png",
               "scrub": "room/assets/companion/poses/shen-scrub.png",
               "cook": "room/assets/companion/poses/cook.png",
+              "water": "room/assets/companion/poses/water.png",
               "work": {
                 "0": "room/assets/companion/default-padded/actions/shen-sit.png",
                 "1": "room/assets/companion/default-padded/actions/shen-sit.png"

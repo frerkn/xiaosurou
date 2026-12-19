@@ -4600,7 +4600,34 @@
 //     main.js pose108->pose109; room-sandbox/room/main.js RoomServiceClient store10->store11,
 //     RoomScene pose99->pose100; garden/initial-state.json v=36->37 (加了 interactions)。
 
-const CACHE_VERSION = 'v0.2.285.0';
+// v0.2.286.0 (2026-12-19): S2b 收尾 —— 给 AI 配上「浇水」动作贴图 + 撤掉切房间例外
+//   【用户 2026-12-19 三句话】
+//     ① 「我给 AI 画了一张浇水图, 你给他配上」
+//        → 素材: room-mcp-kit/local-assets/沈清越/浇水素材.png (1024x1536) →
+//           room-sandbox/room/assets/companion/poses/water.png
+//        → character-pack.json: actions.water + actionCanvases.water='free'
+//          (跟 做饭/泡澡/搓泡泡 一样走「原图尺寸」通道)
+//        → RoomScene.js: ACTION_POSES.water = {pose:'water', free:true} +
+//          预载列表加 water (缺图会跳过, 不会白屏)
+//        → 菜畦 initial-state.json 加 interactionSlots.water (anchor/scale 先给默认值,
+//          位置不对用「我的人物 → 在屋里调」拖, 拖完把数字给我记进配置)
+//     ② 「素材图集栏里也加上这个浇水的槽位, 方便以后更换」
+//        → room-character-spec.js 的 ACTION_LABELS 加 water:'浇水' +
+//          FALLBACK_ACTION_CANVASES.water='free' → 「我的人物」页自动多一行「浇水」
+//     ③ 「巡视时不要加优先去照顾菜地的规矩, 他爱浇就浇, 不爱浇就不浇;
+//         什么切房间就更不允许了」
+//        → 删掉提示词里「先看需要你动手的事, 菜地优先」那条硬规矩
+//        → 提示词里那段状态改名【屋里现在的状态】(仅供参考, 做不做你自己定)
+//        → runAutonomyActions 撤掉「农活急事可以穿用户看着门禁」的例外 ——
+//          用户在屋里看着就【一律不换房间】, 画面不会再被切走。
+//   ?v= bump: index.html room-character-spec 0.1.7->0.1.8 / room-proactive 0.2.11->0.2.12;
+//     room-character-spec.js 里 character-pack.json v=3->v=4;
+//     room-sandbox/room/main.js characterPack pose40->pose41 / RoomScene pose100->pose101;
+//     room-sandbox/index.html main.js pose109->pose110;
+//     garden/initial-state.json v=37->38 (加 interactionSlots)。
+//   ⚠️ water.png (1.9MB) 不进预缓存清单 —— 跟 bathe.png 一个待遇, 走 cache-first。
+
+const CACHE_VERSION = 'v0.2.286.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
