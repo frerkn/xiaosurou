@@ -4403,7 +4403,21 @@
 //     RoomScene.js 里 initial-state.json v=29->v=30;
 //     room-sandbox/index.html 里 main.js pose99->pose100。
 
-const CACHE_VERSION = 'v0.2.267.0';
+// v0.2.268.0 (2026-12-19): 冰箱摆位再更新 (用户: 「那你这样修了以后，我又挪了一下
+//   冰箱的位置，你再重新记一下」)
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— 只改 home-fridge-1:
+//     position (875,1589) -> (909,1568);
+//     footprint (49,91,11,8) -> (51,90,11,8)
+//     (算法同 RoomScene.layoutFromDefinition: 旧fp + round((新pos-旧pos)/16))
+//     其他家具一个字没动。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: main.js 里 RoomScene.js pose91->pose92;
+//     RoomScene.js 里 initial-state.json v=30->v=31;
+//     room-sandbox/index.html 里 main.js pose100->pose101。
+
+const CACHE_VERSION = 'v0.2.268.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

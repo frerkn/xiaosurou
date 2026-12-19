@@ -496,12 +496,12 @@
     {
       "id": "home-fridge-1",
       "position": {
-        "x": 875,
-        "y": 1589
+        "x": 909,
+        "y": 1568
       },
       "footprint": {
-        "x": 49,
-        "y": 91,
+        "x": 51,
+        "y": 90,
         "width": 11,
         "height": 8
       },
@@ -535,12 +535,12 @@
       "runtime_id": "home-fridge-1",
       "semantic_role": "furniture",
       "default_position": {
-        "x": 875,
-        "y": 1589
+        "x": 909,
+        "y": 1568
       },
       "default_footprint": {
-        "x": 49,
-        "y": 91,
+        "x": 51,
+        "y": 90,
         "width": 11,
         "height": 8
       },
