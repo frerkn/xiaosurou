@@ -42,6 +42,7 @@
 
     "v2-study-desk-back": "room/assets/room-v2/game/furniture/study-desk/back.webp",
 
-    "v2-fridge-back": "room/assets/room-v2/game/furniture/fridge/back.png?v=fridge7"
+    "v2-fridge-back": "room/assets/room-v2/game/furniture/fridge/back.png?v=fridge7",
+    "v2-veg-plot-back": "room/assets/room-v2/game/furniture/veg-plot/back.png?v=plot1"
   }
 }

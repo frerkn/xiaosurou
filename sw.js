@@ -4487,7 +4487,45 @@
 //   ⚠️ CACHE_VERSION 必须 bump: './index.html' 在预缓存清单里。
 //   ?v= bump: index.html 里 garden-catalog.js 0.0.5->0.0.6。
 
-const CACHE_VERSION = 'v0.2.273.0';
+// v0.2.274.0 (2026-12-19): S2a 第一步 —— 花园加「菜畦」家具 (先只摆出来看位置)
+//   · room-sandbox/room/assets/room-v2/game/furniture/veg-plot/back.png (新建)
+//     用户画的「未翻土种植箱」, 压到 1618x768, 显示宽 192 (12 格) x 91。
+//   · room-sandbox/room/data/rooms/garden/initial-state.json —— 加 garden-veg-plot-1
+//     位置 (1000,1450) 下方草地; blocking:false (菜畦不挡路); hitRect 盖整张箱体。
+//   · RoomScene.js —— FURNITURE_NAMES 加 "veg-plot": "菜畦"。
+//   · ⚠️ 生长逻辑/播种/收获都还没做, 这一步只是把箱子摆出来让用户看位置。
+//   ?v= bump: main.js 里 furniture-manifest furniture19->furniture20; RoomScene pose93->pose94;
+//     room-sandbox/index.html 里 main.js pose102->pose103。
+
+// v0.2.275.0 (2026-12-19): 菜畦放大 (用户: 「你自己看看太小了，放大放大」)
+//   · 192x91 -> 640x304 (scale 0.11867 -> 0.39555);
+//     花园地图 2000x1600, 640 占 32% 宽, canvas 493px 下显示 ~158px, 跟沙发视觉占比接近。
+//   · footprint (56,85,12,6) -> (38,72,40,19); 位置保持中心 (1000,1450)。
+//   ?v= bump: RoomScene initial-state v32->v33; main.js pose94->pose95;
+//     room-sandbox/index.html main.js pose103->pose104。
+
+// v0.2.276.0 (2026-12-19): 菜畦再放大一倍 (用户: 「再放大一倍」)
+//   · 显示 192x91 -> 640x304 -> 1280x608 (scale 0.11867 -> 0.39555 -> 0.79110);
+//     花园地图 2000x1600, 1280 占 64% 宽, canvas 493px 下显示 ~315px。
+//   · footprint (38,72,40,19) -> (22,57,80,38); 位置保持中心 (1000,1450)。
+//   ?v= bump: RoomScene initial-state v33->v34; main.js pose95->pose96;
+//     room-sandbox/index.html main.js pose104->pose105。
+
+// v0.2.277.0 (2026-12-19): 菜畦缩小三分之一 (用户: 「种植箱大了又，缩小三分之一吧」)
+//   · 显示 1280x608 -> 853x405 (scale 0.79110 -> 0.52720);
+//     花园地图 2000x1600, 853 占 43% 宽。
+//   · footprint (22,57,80,38) -> (35,73,53,25); 位置保持中心 (1000,1450)。
+//   ?v= bump: RoomScene initial-state v34->v35; main.js pose96->pose97;
+//     room-sandbox/index.html main.js pose105->pose106。
+
+// v0.2.278.0 (2026-12-19): 记下用户摆好的菜畦位置
+//   · garden-veg-plot-1 (1000,1450) -> (853,1581), fp(36,65,53,25) -> (27,86,53,25)
+//   · 顺带把摆位回收工具改成支持任意房间: collector.html?room=garden,
+//     落盘到 _reports/user_layout_garden.json (house 的仍是 user_layout.json)。
+//   ?v= bump: RoomScene initial-state v35->v36; main.js pose97->pose98;
+//     room-sandbox/index.html main.js pose106->pose107。
+
+const CACHE_VERSION = 'v0.2.278.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
