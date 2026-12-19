@@ -4647,7 +4647,7 @@
 //   ?v= bump: main.js RoomServiceClient store11->store12; embed-bridge.js 0.5.4->0.5.5。
 //   验: _reports/probe_s2d_travel.mjs (18/0)。
 
-const CACHE_VERSION = 'v0.2.287.0';
+const CACHE_VERSION = 'v0.2.288.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
