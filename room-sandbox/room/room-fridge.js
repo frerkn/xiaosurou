@@ -29,10 +29,11 @@
   var lastItems = null;      // 最近一次读到的库存 (render 时用)
 
   // 类别顺序 + 各自的小图标
-  var CAT_ORDER = ['veg', 'fruit', 'flower', 'fish', 'dish', 'arr'];
+  // 2026-12-19 S2a: 加了「肥料」(cat: 'fert')
+  var CAT_ORDER = ['veg', 'fruit', 'flower', 'fish', 'dish', 'arr', 'fert'];
   var CAT_TITLE = {
     veg: '蔬菜', fruit: '水果', flower: '花卉',
-    fish: '鱼', dish: '成品菜', arr: '插花',
+    fish: '鱼', dish: '成品菜', arr: '插花', fert: '肥料',
   };
 
   // ---------------------------------------------------------------- 小工具
@@ -84,6 +85,9 @@
     }
     if (kind === 'arr') {
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.8 3 2.2 4.6 4.2 5.4-1.2 2.4-2.6 4-4.2 5-1.6-1-3-2.6-4.2-5C9.8 6.6 11.2 5 12 2zm-7 8c2.3.2 4.2 1 5.6 2.6-1 2.9-2.3 5.2-4 7-.6-2.7-1.6-5-3-7l1.4-2.6zm14 0l1.4 2.6c-1.4 2-2.4 4.3-3 7-1.7-1.8-3-4.1-4-7 1.4-1.6 3.3-2.4 5.6-2.6zM12 15c1.4 0 2.6.5 3.6 1.5-1 2.9-2.2 5.1-3.6 6.5-1.4-1.4-2.6-3.6-3.6-6.5C9.4 15.5 10.6 15 12 15z"/></svg>';
+    }
+    if (kind === 'fert') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16v2H4zM7 18c0-5 2-9 5-12 3 3 5 7 5 12H7z"/></svg>';
     }
     return '';
   }

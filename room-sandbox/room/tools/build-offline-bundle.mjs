@@ -116,6 +116,8 @@ const ROOM_IDS = ["home", "bedroom", "study", "bathroom", "garden"];
 const DATA_ENTRIES = [
   ["room/data/bundle.json", "room/data/bundle.json?v=1"],
   ["room/assets/room-v2/config/furniture-manifest.json", null],
+  // 2026-12-19 S2a: 菜畦配置 (6 个坑的坐标 + 贴图映射) —— room-vegplot.js 会 fetch 它
+  ["room/assets/room-v2/config/veg-plot-config.json", null],
   ["room/assets/room-v2/config/character-pack.json", "room/assets/room-v2/config/character-pack.json?v=pose30"],
   ["room/assets/room-v2/config/action-pack.json", "room/assets/room-v2/config/action-pack.json?v=pose28"],
 ];

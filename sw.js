@@ -4525,7 +4525,50 @@
 //   ?v= bump: RoomScene initial-state v35->v36; main.js pose97->pose98;
 //     room-sandbox/index.html main.js pose106->pose107。
 
-const CACHE_VERSION = 'v0.2.278.0';
+// v0.2.279.0 (2026-12-19): S2a 菜地 —— 蔬菜种植全链路
+//   · 品种库 v0.1.0: 阶段改成【每个品种自带】(菜 3 段 发芽/长成/成熟, 花仍 5 段);
+//     浇水从「加速器」改成【开关】(每段一开始是干的, 浇一次才走; WATER_FACTOR 删除);
+//     蔬菜时长整体 ×3 (生菜 30 / 胡萝卜 39 / 玉米 42 / 番茄 51 / 南瓜 66 小时);
+//     新增【肥料】fert_general (每坑 +1, 每轮最多 1 次, 开局白送 3 份)。
+//   · 库存库 v0.2.0: GardenDB 升 v2 —— crops 表加 stageKey/stageStartedAt/harvestsDone/fertCount,
+//     新增 plots (地块状态) 和 meta (一次性标记) 两张表。
+//   · 菜畦贴图整套换新: 3 张底图 (未翻土/已翻土/已播种, 裁到箱子本体后统一 1618x768)
+//     + 10 张作物图 (通用发芽苗 / 4 张中苗 / 5 张成熟图), 贴图路径都带 ?v=plot2。
+//   · 新增 room-sandbox/room/room-vegplot.js: 菜畦面板 (翻土/播种/浇水/施肥/收获)
+//     + 作物层渲染 + 「该浇水啦 / 可以收啦」提醒浮标。
+//   ?v= bump: main.js pose98->pose99; main.js furniture20->furniture21;
+//     room-sandbox/index.html main.js pose107->pose108;
+//     index.html garden-catalog 0.0.6->0.1.0, garden-store 0.0.1->0.2.0。
+
+// v0.2.283.0 (2026-12-19): S2a 菜地 —— 修三个真 bug + 三个视觉 bug + 把新模块加进预缓存
+//   【真 bug 1】施肥不查库存: addItem(key, -1) 扣不动时会把数量【钳在 0】(不会扣成负数),
+//     原来「先加成果效、再扣肥料」的顺序 = 库存 0 也能白拿 +1 产量。
+//     改成: 先查库存 -> 再看这轮能不能施 -> 先扣肥料 -> 最后写加成。
+//   【真 bug 2】一次性肥料只有 onRoomReady 调 ensureSeeded, 别的入口进来拿不到。
+//     现在 open() 里也补调一次 (meta 保证仍然只发一次)。
+//   · 预缓存加 './room-sandbox/room/room-vegplot.js' (新模块, 原来不在清单里)
+//     和 './room-sandbox/room/assets/room-v2/config/veg-plot-config.json'。
+//   ⚠️ 13 张菜畦贴图【不进预缓存】(合计 7.2MB, 其中 3 张底图各 1.5MB) ——
+//     跟浴缸/冰箱贴图一个待遇, 走下面的 fetch 拦截 cache-first。
+//   【真 bug 3】面板异步渲染竞态: renderPanel 是异步的 (先清空 body, 读完库再画),
+//     而 drawPanel 自己不清空。两次渲染交叠 → 后一次把内容【追加】到前一次上面
+//     → 面板里出现 12 个坑格 (应为 6)。
+//     修法: drawPanel 开头自己清一次 + 加 renderSeq 渲染序号 (后发起的那次说了算)。
+//   【视觉 bug 1】作物贴图没跟箱子一起缩放: 贴图按 1618x768 的贴图空间烘焙 (成熟胡萝卜 372x320),
+//     箱子在游戏里只显示 853x405 (scale 0.527), 作物却是 scale 1
+//     -> 372px 宽的菜塞进 284px 宽的坑里, 6 棵的叶子连成一片把箱子盖住。
+//     修法: 作物 sprite 用箱子的 scale 缩放。
+//   【视觉 bug 2】提醒浮标埋在菜叶里: 原来固定放在箱体顶边 - 34, 可成熟菜比箱顶还高 200 多 px。
+//     修法: 放在【最高的那株作物】上面。
+//   【视觉 bug 3】提醒浮标【根本看不见】(最严重的一个):
+//     createBubble() 把上下浮动的 tween 直接挂在 container 上, 而 Phaser 的 tween
+//     每帧都【写】目标的 y -> setBubble() 里算好的「浮在作物上面」的位置被覆盖回 0,
+//     浮标实际一直停在世界原点 (853, ~0), 飞到房间顶上去了。
+//     探针只断言了 visible=true 没断言位置, 所以没抓到 —— 截图才看出来。
+//     修法: 分两层 (holder 管位置 + inner 管浮动), tween 只动 inner。
+//   ?v= bump: room-sandbox/index.html 里 room-vegplot.js 0.1.0->0.1.4。
+
+const CACHE_VERSION = 'v0.2.283.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -4720,6 +4763,9 @@ const URLS_TO_CACHE = [
   './room-sandbox/room/room-wardrobe.js',
   // 2026-12-18: 冰箱面板 (库存清单 + 现在能做的菜)
   './room-sandbox/room/room-fridge.js',
+  // 2026-12-19 S2a: 菜畦面板 (翻土/播种/浇水/施肥/收获) + 地块配置
+  './room-sandbox/room/room-vegplot.js',
+  './room-sandbox/room/assets/room-v2/config/veg-plot-config.json',
   './room-sandbox/room/room.css',
   './room-sandbox/vendor/phaser/phaser.min.js',
   './room-sandbox/room/data/bundle.json',

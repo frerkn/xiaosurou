@@ -28,14 +28,23 @@
   'use strict';
 
   var DB_NAME = 'GardenDB';
-  var DB_VERSION = 1;
+  var DB_VERSION = 2;
 
-  // 表结构: 一次声明齐 (改动走 version(2).stores({...全部...}), 不能只写增量)
+  // 表结构: 一次声明齐 (改动走 version(N).stores({...全部...}), 不能只写增量)
   var TABLES = {
     // 库存: 一个 itemKey 一行, qty 是数量
     inventory: '++id, &itemKey, updatedAt',
     // 地块上的作物: plotId + slotIndex 定位到某一格
-    crops: '++id, plotId, slotIndex, itemKey, plantedAt',
+    // ⚠️ 2026-12-19 S2a 加了 4 个字段 (门闸式时间模型):
+    //    stageKey       当前阶段 (sprout / grow / ripe ...)
+    //    stageStartedAt 本段开始跑的时刻; null = 干的(卡住, 时间完全不走)
+    //    harvestsDone   已经收了几次 (当前是第几轮 = harvestsDone + 1)
+    //    fertCount      这一轮施了几次肥
+    crops: '++id, plotId, slotIndex, itemKey, plantedAt, stageKey, stageStartedAt, harvestsDone, fertCount',
+    // 地块本身的状态: idle 未翻土 / tilled 已翻土 / sown 已播种
+    plots: '++id, &plotId, state, updatedAt',
+    // 杂项标记 (比如「开局已经送过肥料了」这种一次性标记)
+    meta: '&key, value',
     // 菜谱: 初始 13 道 + AI 发明的
     recipes: '++id, name, creator, createdAt',
     // 钓鱼记录
@@ -220,6 +229,114 @@
     });
   }
 
+  // ---------------------------------------------------------------- 作物 / 地块 / meta
+
+  /**
+   * 某一块地上的所有作物行 (按 slotIndex 排)。
+   * 一行 = 一个坑, 状态字段见 TABLES.crops 的注释。
+   */
+  async function listCrops(plotId) {
+    if (!plotId) return [];
+    var rows = await withDb(function (d) { return d.crops.where('plotId').equals(plotId).toArray(); });
+    if (!rows) return [];
+    rows.sort(function (a, b) { return (a.slotIndex || 0) - (b.slotIndex || 0); });
+    return rows;
+  }
+
+  /** 写一批作物行 (按 plotId + slotIndex upsert —— 同一坑不会重复) */
+  async function saveCrops(rows) {
+    var list = Array.isArray(rows) ? rows : [];
+    if (!list.length) return 0;
+    var n = 0;
+    await withDb(async function (d) {
+      for (var i = 0; i < list.length; i++) {
+        var r = list[i];
+        if (!r || !r.plotId) continue;
+        var old = await d.crops.where('plotId').equals(r.plotId)
+          .and(function (x) { return x.slotIndex === r.slotIndex; }).first();
+        var rec = Object.assign({}, r);
+        if (old) rec.id = old.id;
+        await d.crops.put(rec);
+        n++;
+      }
+    });
+    return n;
+  }
+
+  /** 删掉某块地上的全部作物行 (收获完了 / 重新翻土时用) */
+  async function clearCrops(plotId) {
+    if (!plotId) return 0;
+    var n = 0;
+    await withDb(async function (d) {
+      var rows = await d.crops.where('plotId').equals(plotId).toArray();
+      for (var i = 0; i < rows.length; i++) {
+        await d.crops.delete(rows[i].id);
+        n++;
+      }
+    });
+    return n;
+  }
+
+  /**
+   * 读地块状态。
+   * @returns {Promise<{plotId:string,state:string,updatedAt:number}|null>}
+   *          没有记录 = 还没翻过土 (idle)。
+   */
+  async function getPlot(plotId) {
+    if (!plotId) return null;
+    var row = await withDb(function (d) { return d.plots.where('plotId').equals(plotId).first(); });
+    if (!row) return null;
+    return { plotId: row.plotId, state: row.state || 'idle', updatedAt: row.updatedAt || 0 };
+  }
+
+  /** 写地块状态 (idle / tilled / sown) */
+  async function setPlot(plotId, state) {
+    if (!plotId) return null;
+    return withDb(async function (d) {
+      var old = await d.plots.where('plotId').equals(plotId).first();
+      var rec = { plotId: plotId, state: state || 'idle', updatedAt: Date.now() };
+      if (old) rec.id = old.id;
+      await d.plots.put(rec);
+      return rec;
+    });
+  }
+
+  // ---------------------------------------------------------------- meta (一次性标记)
+
+  /** 读一个标记 (没有就是 undefined) */
+  async function getMeta(key) {
+    if (!key) return undefined;
+    var row = await withDb(function (d) { return d.meta.where('key').equals(key).first(); });
+    return row ? row.value : undefined;
+  }
+
+  /** 写一个标记 */
+  async function setMeta(key, value) {
+    if (!key) return undefined;
+    return withDb(async function (d) {
+      await d.meta.put({ key: key, value: value });
+      return value;
+    });
+  }
+
+  /**
+   * 开局白送几份肥料 —— 【只送一次】。
+   * ⚠️ 必须用 meta 表记住「送过了」: 否则用户把 3 份用完再进游戏, 又会被补 3 份,
+   *    肥料就永远用不完 (踩过的坑: 一次性奖励要么给要么不给, 不能每次都给)。
+   * @returns {Promise<boolean>} true = 这次真的送了
+   */
+  async function ensureSeeded() {
+    var c = catalog();
+    var gift = (c && typeof c.FERT_INITIAL_GIFT === 'number') ? c.FERT_INITIAL_GIFT : 0;
+    if (gift <= 0) return false;
+    var already = await getMeta('fertGiftGiven');
+    if (already) return false;
+    var fertKey = (c && c.FERT && c.FERT[0] && c.FERT[0].key) || 'fert_general';
+    await addItem(fertKey, gift);
+    await setMeta('fertGiftGiven', Date.now());
+    return true;
+  }
+
   // ---------------------------------------------------------------- 备份接口
 
   /** 把 5 张表全 dump 出来 (给 garden-backup.js 用) */
@@ -290,6 +407,31 @@
         await d.arrangements.put(arrs[n]);
         result.arrangements++;
       }
+      // 2026-12-19 S2a: 新增的 plots / meta 也走同一套 upsert, 不用再单独写一遍
+      var extra = ['plots', 'meta'];
+      for (var e = 0; e < extra.length; e++) {
+        var name = extra[e];
+        var rows = Array.isArray(tables[name]) ? tables[name] : [];
+        var count = 0;
+        for (var p = 0; p < rows.length; p++) {
+          var r = rows[p];
+          if (!r) continue;
+          if (name === 'plots') {
+            // plotId 是唯一索引 —— 必须按 plotId 找旧行, 不能直接塞备份里的 id
+            if (!r.plotId) continue;
+            var oldP = await d.plots.where('plotId').equals(r.plotId).first();
+            var recP = Object.assign({}, r);
+            if (oldP) recP.id = oldP.id;
+            await d.plots.put(recP);
+          } else {
+            // meta: key 是主键
+            if (!r.key) continue;
+            await d.meta.put({ key: r.key, value: r.value });
+          }
+          count++;
+        }
+        result[name] = count;
+      }
     });
     return { ok: true, restored: result };
   }
@@ -317,6 +459,14 @@
     setQty: setQty,
     removeItem: removeItem,
     consume: consume,
+    listCrops: listCrops,
+    saveCrops: saveCrops,
+    clearCrops: clearCrops,
+    getPlot: getPlot,
+    setPlot: setPlot,
+    getMeta: getMeta,
+    setMeta: setMeta,
+    ensureSeeded: ensureSeeded,
     dumpTables: dumpTables,
     restoreTables: restoreTables,
     clearAll: clearAll

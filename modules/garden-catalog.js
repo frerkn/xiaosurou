@@ -1,6 +1,6 @@
 // ============================================================
 // modules/garden-catalog.js
-// 花园小屋二期 · 品种库（单一真相源）  v0.0.6 · 2026-12-19
+// 花园小屋二期 · 品种库（单一真相源）  v0.1.0 · 2026-12-19
 // ============================================================
 //
 // 【为什么要有这个文件】
@@ -9,21 +9,19 @@
 //   → 所以: 全部品种只在这里定义一次, 沙盒要的子集由宿主下发（不另存一份 JSON）。
 //
 // 【key 规范】<类别>_<英文小写>, 全小写下划线, 不含中文。
-//   veg_ / fruit_ / flower_ / fish_ / dish_ / arr_ / seed_ / pantry_
+//   veg_ / fruit_ / flower_ / fish_ / dish_ / arr_ / seed_ / pantry_ / fert_
 //   ⚠️ key 一旦定下不能改 —— 改了 = 全库数据作废（库存/作物/菜谱都引用它）。
 //
-// 【v0.0.2 生长节奏重做 (2026-12-18)】
-//   用户反馈: 「你这两小时就熟了, 一天不得收多少菜? 你去看看 QQ 农场是怎么个长法」。
-//   → 按 QQ 农场的真实机制重做, 三个改动:
-//     ① 阶段从 3 段 (种子/幼苗/成熟) 改成 5 段:
-//        发芽 → 小叶 → 大叶 → 开花 → 成熟
-//        (QQ 农场就是 5 段, 每段都要单独等几小时)
-//     ② 时间从「2~12 小时」拉到 QQ 农场的量级:
-//        普通菜 10~22 小时, 花 17~61 小时。
-//        参照值: 白萝卜10 胡萝卜13 玉米14 番茄17 南瓜22
-//                草莓24 苹果21 小雏菊17 粉玫瑰28 郁金香52 薰衣草61
-//     ③ 浇水从「剩余 ×0.7」改成「每阶段限浇一次, 每次该阶段剩余 ×0.9」
-//        (原设计太猛: 一浇就省掉三成时间, 10 小时的菜直接变 7 小时, 节奏全乱)
+// 【v0.1.0 (2026-12-19) S2a 菜地开工 —— 三处大改】
+//   ① 阶段从「全局一套」改成「每个品种自带」(stageKeys)
+//      蔬菜 3 段 (发芽→长成→成熟) —— 素材就 3 档作物图, 一段换一张;
+//      花卉 5 段 (发芽→小叶→大叶→开花→成熟) —— 原来那套, 不动。
+//   ② 浇水从「加速器」改成「开关」(门闸式)
+//      老规矩: 每阶段限浇一次, 浇完该阶段剩余时间 ×0.9。
+//      新规矩: 每段一开始是【干的】→ 时间【完全不走】; 浇一次水这段才跑。
+//      → WATER_FACTOR 整个删掉了。
+//   ③ 时长整体 ×3 (用户: 「十几个小时就熟了, 那不是等于天天有菜收? 吃的完吗?」)
+//      生菜 30 / 胡萝卜 39 / 玉米 42 / 番茄 51 / 南瓜 66 小时。
 //
 // 【每个品种要做什么】
 //   ① 在下面加一条配置 ② 加它的贴图 ③ 完成。
@@ -35,11 +33,22 @@
   'use strict';
 
   // ============================================================
-  // 0. 生长阶段（5 段）
+  // 0. 生长阶段
   // ============================================================
 
-  /** 阶段 key, 顺序 = 时间顺序 */
-  const STAGE_KEYS = ['sprout', 'leaf', 'bigleaf', 'bloom', 'ripe'];
+  /**
+   * 阶段 key —— 【每个品种自带一套】, 不再是全局唯一的一套。
+   *
+   * 【为什么改】(2026-12-19, S2a 菜地开工)
+   *   蔬菜的美术只有 3 档 (通用发芽苗 / 品种中苗 / 品种成熟图),
+   *   硬套 5 段会出现「两段用同一张图」→ 用户根本看不出区别。
+   *   → 蔬菜 3 段: 发芽 → 长成 → 成熟 (一段换一张图, 视觉零歧义)
+   *   → 花卉 5 段: 发芽 → 小叶 → 大叶 → 开花 → 成熟 (QQ 农场那套, S2b 再调细节)
+   * 改了某个品种的段数, 不影响别的品种。
+   */
+  const STAGE_KEYS_VEG = ['sprout', 'grow', 'ripe'];
+  const STAGE_KEYS_FLOWER = ['sprout', 'leaf', 'bigleaf', 'bloom', 'ripe'];
+  const STAGE_KEYS = STAGE_KEYS_FLOWER;      // 兼容旧引用 (= 花那套)
 
   /** 阶段中文名（UI 直接用） */
   const STAGE_NAMES = {
@@ -47,28 +56,46 @@
     leaf: '小叶',
     bigleaf: '大叶',
     bloom: '开花',
+    grow: '长成',
     ripe: '成熟',
   };
 
   /**
-   * 五个阶段的时长比例。
-   * ⚠️ 不是拍脑袋 —— 是拿 QQ 农场的真实数据反推的:
+   * 3 段 (蔬菜) 的时长比例: 发芽 / 长成 / 成熟。
+   * 慢的品种前面短一点、后面长一点:
+   *   生菜 30h → 9/11/10 ≈ 0.30/0.37/0.33
+   *   番茄 51h → 15/19/17 ≈ 0.29/0.37/0.33
+   */
+  const STAGE_RATIO_VEG = [0.30, 0.36, 0.34];
+
+  /**
+   * 5 段 (花卉) 的时长比例 —— 拿 QQ 农场的真实数据反推的:
    *   南瓜 3/4/5/5/5 = 22h  →  0.136 / 0.182 / 0.227 / 0.227 / 0.227
    *   青葫芦 6/6/6/7/7 = 32h →  0.188 / 0.188 / 0.188 / 0.219 / 0.219
    *   花儿朵朵 15×5 = 75h   →  五段一样长
    * 取中间值 → 早段短一点, 后段长一点。
-   * 用 splitStages(22) 能算出 3/4/5/5/5, 和 QQ 农场的南瓜一模一样。
    */
-  const STAGE_RATIO = [0.16, 0.19, 0.22, 0.215, 0.215];
+  const STAGE_RATIO_FLOWER = [0.16, 0.19, 0.22, 0.215, 0.215];
+
+  /** 兼容旧引用 (= 蔬菜那套, 新代码一律写 STAGE_RATIO_VEG / _FLOWER) */
+  const STAGE_RATIO = STAGE_RATIO_VEG;
+
+  /** 按段数取默认比例 */
+  function ratioFor(stageCount) {
+    return stageCount === 3 ? STAGE_RATIO_VEG : STAGE_RATIO_FLOWER;
+  }
 
   /**
-   * 把总时长拆成 5 个阶段的整小时数（最大余数法, 保证加起来 == 总时长）。
+   * 把总时长按权重拆成整小时数（最大余数法, 保证加起来 == 总时长）。
    * 纯函数, 不依赖页面。
+   * @param {number} total 总小时数
+   * @param {number[]} [weights] 权重 (默认 3 段比例); 传 5 个数就是花那套
    */
-  function splitStages(total) {
+  function splitStages(total, weights) {
     const t = Math.max(0, Number(total) || 0);
-    if (t <= 0) return [0, 0, 0, 0, 0];
-    const raw = STAGE_RATIO.map((r) => r * t);
+    const w = (Array.isArray(weights) && weights.length) ? weights : STAGE_RATIO_VEG;
+    if (t <= 0) return w.map(() => 0);
+    const raw = w.map((r) => r * t);
     const base = raw.map((x) => Math.floor(x));
     let rest = t - base.reduce((a, b) => a + b, 0);
     const order = raw
@@ -84,27 +111,42 @@
   /** 重复收获轮的时间比例（QQ 农场「再熟时间」≈ 初熟 × 0.42~0.46, 取 0.44） */
   const REGROW_RATIO = 0.44;
 
-  /** 浇水折扣: 每次浇完, 该阶段剩余时间 ×0.9（每阶段限浇一次） */
-  const WATER_FACTOR = 0.9;
+  /**
+   * 【重复收获轮】各阶段多少小时。
+   * ⚠️ 重复轮**不是**把上一轮每段乘 0.44 —— 那样加起来不等于「再熟时间」那个整数。
+   *   而是用【本品种各段的相对比例】重新拆一遍, 保证 sum == round(总时长 × 0.44)。
+   * 例: 生菜 30h (9/11/10) → 重复轮 13h → 相对比例 0.300/0.367/0.333 → 4/5/4 (加起来正好 13)。
+   */
+  function regrowStageHours(def) {
+    const base = Array.isArray(def.stageHours) ? def.stageHours : [];
+    if (!base.length) return [];
+    const sum = base.reduce((a, b) => a + b, 0);
+    if (!sum) return base.slice();
+    const total = Math.max(1, Math.round(sum * (def.regrowRatio || REGROW_RATIO)));
+    return splitStages(total, base.map((h) => h / sum));
+  }
 
   // ============================================================
-  // 1. 库存物品（作物 / 花卉 / 鱼 / 成品 / 常备）
+  // 1. 库存物品（作物 / 花卉 / 鱼 / 成品 / 常备 / 肥料）
   // ============================================================
 
   /**
    * 蔬菜 / 水果 / 花卉 —— 统称「作物」
+   * stageKeys  : 这个品种自己的阶段序列 (3 段或 5 段)
+   * stageHours : 各阶段多少小时 (不填就按比例自动拆)
    * growHours  : 从播种到成熟的真实小时数（页面关了也照长）
-   * stageHours : 五个阶段各多少小时（不填就按 STAGE_RATIO 自动拆）
    * regrow     : **总共能收几次**（1 = 一次性, 收完这块地就空了; 2 = 收完回到幼苗还能再收一次）
-   * yield      : 每次收获产出几个
+   * yield      : 每个坑一次收获产出几个
    * regrowRatio: 重复收获一轮需要原时间的比例（默认 0.44）
    */
   const CROPS = [
-    { key: 'veg_lettuce',    name: '生菜',   cat: 'veg',   growHours: 10, regrow: 2, yield: 1, desc: '最快的一茬，10 小时能收' },
-    { key: 'veg_carrot',     name: '胡萝卜', cat: 'veg',   growHours: 13, regrow: 1, yield: 1, desc: '一次性，凉拌/配菜' },
-    { key: 'veg_corn',       name: '玉米',   cat: 'veg',   growHours: 14, regrow: 1, yield: 2, desc: '一次性但给两个' },
-    { key: 'veg_tomato',     name: '番茄',   cat: 'veg',   growHours: 17, regrow: 3, yield: 2, desc: '菜谱主力食材，能连摘三回' },
-    { key: 'veg_pumpkin',    name: '南瓜',   cat: 'veg',   growHours: 22, regrow: 1, yield: 1, desc: '压轴作物，22 小时' },
+    // —— S2a 菜地的 5 种菜。2026-12-19 用户拍板: 整体 ×3 拉长 (「十几个小时就熟了,
+    //    那不是等于天天有菜收? 吃的完吗?」), 3 段对应 3 档作物图 ——
+    { key: 'veg_lettuce',    name: '生菜',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 30, stageHours: [9, 11, 10],  regrow: 2, yield: 1, desc: '最快的一茬，30 小时能收' },
+    { key: 'veg_carrot',     name: '胡萝卜', cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 39, stageHours: [12, 14, 13], regrow: 1, yield: 1, desc: '一次性，凉拌/配菜' },
+    { key: 'veg_corn',       name: '玉米',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 42, stageHours: [13, 15, 14], regrow: 1, yield: 2, desc: '一次性但给两个' },
+    { key: 'veg_tomato',     name: '番茄',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 51, stageHours: [15, 19, 17], regrow: 3, yield: 2, desc: '菜谱主力食材，能连摘三回' },
+    { key: 'veg_pumpkin',    name: '南瓜',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 66, stageHours: [20, 24, 22], regrow: 1, yield: 1, desc: '压轴作物，66 小时' },
     { key: 'fruit_strawberry', name: '草莓', cat: 'fruit', growHours: 24, regrow: 2, yield: 2, desc: '一株能连着摘两回，每次两个' },
     // —— 花卉 12 种。月季 7 个品种按用户 2026-12-19 点名的名单定 ——
     { key: 'flower_daisy',   name: '雏菊',   cat: 'flower', growHours: 17, regrow: 1, yield: 1, desc: '插花最省事的花，一次性的' },
@@ -121,10 +163,13 @@
     { key: 'flower_lavender', name: '薰衣草', cat: 'flower', growHours: 61, regrow: 3, yield: 1, desc: '紫调，做香包，最慢' },
   ];
 
-  // 阶段时长: 没写 stageHours 的按比例自动拆
+  // 阶段时长: 没写 stageHours 的按自己段数对应的比例自动拆
   CROPS.forEach((c) => {
-    if (!Array.isArray(c.stageHours) || c.stageHours.length !== STAGE_KEYS.length) {
-      c.stageHours = splitStages(c.growHours);
+    if (!Array.isArray(c.stageKeys) || !c.stageKeys.length) {
+      c.stageKeys = STAGE_KEYS_FLOWER.slice();
+    }
+    if (!Array.isArray(c.stageHours) || c.stageHours.length !== c.stageKeys.length) {
+      c.stageHours = splitStages(c.growHours, ratioFor(c.stageKeys.length));
     }
     if (typeof c.regrowRatio !== 'number') c.regrowRatio = REGROW_RATIO;
   });
@@ -162,6 +207,28 @@
     { key: 'pantry_scallion', name: '葱' },
     { key: 'pantry_milk',    name: '牛奶' },
   ];
+
+  // ============================================================
+  // 2. 肥料 (S2a 菜地)
+  // ============================================================
+  //
+  // ⚠️ key 一旦定下不能改 —— 改了 = 全库数据作废 (库存/作物都引用它)。
+  //   用户 2026-12-19 拍板: 施肥【每坑 +1】、【每轮最多 1 次】、【开局白送 3 份】(商店是 S4)。
+  const FERT = [
+    { key: 'fert_general', name: '通用肥', desc: '施一次，这一轮每个坑多收 1 个' },
+  ];
+
+  /** 一次施肥给每个坑加多少产量 */
+  const FERT_BONUS = 1;
+
+  /** 同一轮最多能施几次肥 (用户 2026-12-19 拍板: 1 次) */
+  const FERT_MAX_PER_ROUND = 1;
+
+  /** 开局白送几份肥料 (商店是 S4, 先白送让玩法跑起来) */
+  const FERT_INITIAL_GIFT = 3;
+
+  /** 一块地有几个坑 (3 列 × 2 行) —— 产量按这个乘 */
+  const PLOT_SLOTS = 6;
 
   // ============================================================
   // 2. 初始菜谱（AI 发明的新菜也进同一张表）
@@ -247,24 +314,186 @@
   CROPS.forEach(c => { ITEMS[c.key] = c; });
   FISH.forEach(f => { ITEMS[f.key] = f; });
   PANTRY.forEach(p => { ITEMS[p.key] = Object.assign({ cat: 'pantry' }, p); });
+  FERT.forEach(f => { ITEMS[f.key] = Object.assign({ cat: 'fert' }, f); });
   RECIPES.forEach(r => { ITEMS[r.key] = Object.assign({ cat: 'dish' }, r); });
   BOUQUETS.forEach(b => { ITEMS[b.key] = Object.assign({ cat: 'arr' }, b); });
 
   const CAT_NAME = {
     veg: '蔬菜', fruit: '水果', flower: '花卉', fish: '鱼',
-    dish: '成品菜', arr: '插花', pantry: '常备', seed: '种子',
+    dish: '成品菜', arr: '插花', pantry: '常备', seed: '种子', fert: '肥料',
   };
 
   // ============================================================
-  // 5. 对外 API
+  // 5. 菜地逻辑 (S2a) —— 【门闸式】时间模型
+  // ============================================================
+  //
+  //   每进入一个新阶段, 作物就是【干的】→ 时间【完全不走】, 卡在那一段。
+  //   浇一次水, 这段才开始跑; 跑满自动进下一段, 又是干的, 等下一次浇水。
+  //   → 浇水不是加速器, 是【开关】。
+  //   → 播种自带一次浇水 (种子入土带水), 播完直接开始发芽。
+  //
+  //   状态存 crops 表, 一行 = 一个坑:
+  //     { id, plotId, slotIndex, itemKey, plantedAt,
+  //       stageKey, stageStartedAt, harvestsDone, fertCount }
+  //   stageStartedAt = null → 干的 (卡住); 有值 → 本段从这一刻开始跑。
+  //
+  //   ⚠️ 下面全是纯函数 —— 不写库、不看页面。关页面照长 (靠时间戳算)。
+  // ============================================================
+
+  const HOUR_MS = 3600000;
+
+  /** 一个品种在某轮 (第 1 轮 / 重复轮) 各阶段多少小时 */
+  function stageHoursFor(def, round) {
+    if (!def) return [];
+    if (!round || round <= 1) return (def.stageHours || []).slice();
+    return regrowStageHours(def);
+  }
+
+  /** 算一个坑现在什么状态 */
+  function plotSlotState(row, now) {
+    const def = row && ITEMS[row.itemKey];
+    const stageKeys = def ? (def.stageKeys || STAGE_KEYS_FLOWER) : STAGE_KEYS_FLOWER;
+    const round = (Number(row && row.harvestsDone) || 0) + 1;
+    if (!def) {
+      return {
+        ok: false, def: null, stageKeys,
+        stageKey: stageKeys[0], stageIndex: 0, stageName: STAGE_NAMES[stageKeys[0]],
+        stageHours: 0, hours: [], round: 1,
+        dry: true, mature: false, elapsedHours: 0, remainHours: 0,
+        harvestsLeft: 0, fertCount: 0, canWater: false, needsWater: true,
+      };
+    }
+    const hours = stageHoursFor(def, round);
+    let idx = stageKeys.indexOf(row.stageKey);
+    if (idx < 0) idx = 0;
+    const stageHours = hours[idx] || 0;
+    const startedAt = row.stageStartedAt == null ? null : Number(row.stageStartedAt);
+    const dry = startedAt == null;
+    const elapsedH = dry ? 0 : Math.max(0, (now - startedAt) / HOUR_MS);
+    const stageDone = !dry && elapsedH >= stageHours;
+    const isLast = idx >= stageKeys.length - 1;
+    const mature = isLast && stageDone;
+    return {
+      ok: true, def, stageKeys,
+      stageKey: stageKeys[idx],
+      stageIndex: idx,
+      stageName: STAGE_NAMES[stageKeys[idx]] || stageKeys[idx],
+      stageHours, hours, round,
+      dry, mature,
+      elapsedHours: elapsedH,
+      remainHours: dry ? stageHours : Math.max(0, stageHours - elapsedH),
+      harvestsLeft: Math.max(0, (def.regrow || 1) - (Number(row.harvestsDone) || 0)),
+      fertCount: Number(row.fertCount) || 0,
+      canWater: dry && !mature,
+      needsWater: dry && !mature,
+    };
+  }
+
+  /**
+   * 阶段推进 —— 跑完一段就进下一段 (新的一段是干的, 要再浇一次)。
+   * @returns {object|null} 需要改的 row; null = 不用改。
+   */
+  function plotAdvance(row, now) {
+    const st = plotSlotState(row, now);
+    if (!st.ok || st.dry || st.mature) return null;
+    if (st.elapsedHours < st.stageHours) return null;   // 这段还没跑完
+    const nextIdx = st.stageIndex + 1;
+    if (nextIdx >= st.stageKeys.length) return null;    // 已是最后一段 = 成熟, 等收获
+    return Object.assign({}, row, {
+      stageKey: st.stageKeys[nextIdx],
+      stageStartedAt: null,      // 新的一段是干的 —— 卡住, 等浇水
+    });
+  }
+
+  /**
+   * 浇水 —— 把「干的」那一段放行。
+   * @returns {object|null} 改后的 row; null = 不用浇 (不是干的 / 已成熟)。
+   */
+  function plotWater(row, now) {
+    const st = plotSlotState(row, now);
+    if (!st.ok || !st.dry || st.mature) return null;
+    return Object.assign({}, row, { stageStartedAt: now });
+  }
+
+  /**
+   * 播种 —— 新行。播种自带一次浇水 (种子入土带水), 所以第一段直接开跑。
+   */
+  function plotSow(itemKey, plotId, slotIndex, now) {
+    const def = ITEMS[itemKey];
+    if (!def) return null;
+    return {
+      plotId, slotIndex, itemKey,
+      plantedAt: now,
+      stageKey: (def.stageKeys || STAGE_KEYS_FLOWER)[0],
+      stageStartedAt: now,     // ← 播种即浇过第一遍
+      harvestsDone: 0,
+      fertCount: 0,
+    };
+  }
+
+  /**
+   * 一次收获的总产量 (整块地 6 个坑一起收)。
+   * 每坑 = 品种基础 yield + 施肥加成。
+   */
+  function plotHarvestYield(def, fertCount) {
+    if (!def) return 0;
+    const times = Math.min(Number(fertCount) || 0, FERT_MAX_PER_ROUND);
+    const per = (Number(def.yield) || 0) + times * FERT_BONUS;
+    return PLOT_SLOTS * per;
+  }
+
+  /**
+   * 收获之后这一轮变成什么样。
+   * @returns {{done:boolean, row:object|null}} done=true = 这一茬种完了, 地要回「未翻土」
+   */
+  function plotAfterHarvest(row) {
+    const def = row && ITEMS[row.itemKey];
+    if (!def) return { done: true, row: null };
+    const done = (Number(row.harvestsDone) || 0) + 1;
+    const total = Number(def.regrow) || 1;
+    if (done >= total) return { done: true, row: null };
+    // 还有下一轮 → 退回发芽, 【干的】(新一轮第一段要重新浇一次水)
+    return {
+      done: false,
+      row: Object.assign({}, row, {
+        harvestsDone: done,
+        stageKey: (def.stageKeys || STAGE_KEYS_FLOWER)[0],
+        stageStartedAt: null,
+        fertCount: 0,
+      }),
+    };
+  }
+
+  /**
+   * 施肥 —— 每坑 +1, 同一轮最多 FERT_MAX_PER_ROUND 次。
+   * @returns {object|null} 改后的 row; null = 这轮不能施了。
+   */
+  function plotFertilize(row) {
+    const st = plotSlotState(row, Date.now());
+    if (!st.ok) return null;
+    if ((Number(row.fertCount) || 0) >= FERT_MAX_PER_ROUND) return null;
+    return Object.assign({}, row, { fertCount: (Number(row.fertCount) || 0) + 1 });
+  }
+
+  /** 施肥能加多少 (每坑) */
+  function plotFertBonus(row) {
+    const times = Math.min(Number(row && row.fertCount) || 0, FERT_MAX_PER_ROUND);
+    return times * FERT_BONUS;
+  }
+
+  // ============================================================
+  // 6. 对外 API
   // ============================================================
 
   const api = {
-    CROPS, FISH, PANTRY, RECIPES, BOUQUETS, ITEMS, CAT_NAME,
-    STAGE_KEYS, STAGE_NAMES, REGROW_RATIO, WATER_FACTOR,
+    CROPS, FISH, PANTRY, FERT, RECIPES, BOUQUETS, ITEMS, CAT_NAME,
+    STAGE_KEYS, STAGE_KEYS_VEG, STAGE_KEYS_FLOWER, STAGE_NAMES,
+    REGROW_RATIO, FERT_BONUS, FERT_MAX_PER_ROUND, FERT_INITIAL_GIFT, PLOT_SLOTS,
 
     /** 拆阶段（纯函数, 外部也能调, 方便以后加品种时预览） */
     splitStages,
+    /** 重复收获轮各阶段多少小时（纯函数） */
+    regrowStageHours,
 
     /** 取物品定义（没有就返回 null） */
     getItem(key) { return ITEMS[key] || null; },
@@ -299,116 +528,25 @@
           key: c.key, name: c.name, cat: c.cat,
           growHours: c.growHours, stageHours: c.stageHours.slice(),
           regrow: c.regrow, yield: c.yield, regrowRatio: c.regrowRatio,
-          stages: STAGE_KEYS.slice(),
+          // ⚠️ 每个品种自己的阶段序列 (菜 3 段 / 花 5 段), 别再发全局 STAGE_KEYS
+          stages: (c.stageKeys || STAGE_KEYS_FLOWER).slice(),
         })),
+        fert: FERT.map(f => ({ key: f.key, name: f.name, bonus: FERT_BONUS })),
+        plotSlots: PLOT_SLOTS,
+        fertMaxPerRound: FERT_MAX_PER_ROUND,
       };
     },
 
-    /**
-     * 算一株作物现在处于哪个阶段 + 还剩多少小时。
-     * ⚠️ 纯函数, 不依赖页面开着 —— 生长按时间戳算, 关掉页面照长。
-     *
-     * @param {object} cropRow  crops 表的一行:
-     *        {itemKey, plantedAt, lastHarvestAt, waterings, harvestCount}
-     * @param {number} now     当前时间戳(ms)
-     */
-    stageOf(cropRow, now) {
-      const def = cropRow && ITEMS[cropRow.itemKey];
-      if (!def || typeof def.growHours !== 'number') {
-        return {
-          stage: 'sprout', stageIndex: 0, stageName: STAGE_NAMES.sprout,
-          remainHours: 0, elapsedHours: 0, done: false, def: null,
-          regrowCycle: false, harvestsLeft: 0, canWater: false, wateredStages: [],
-        };
-      }
-
-      const H = 3600000;
-      const done = cropRow.harvestCount || 0;
-
-      // regrow = 总共能收几次 (1 = 一次性, 收完这块地就空了)
-      if (def.regrow >= 1 && done >= def.regrow) {
-        return {
-          stage: 'gone', stageIndex: -1, stageName: '已收完', def,
-          remainHours: 0, elapsedHours: 0, cycleHours: 0,
-          done: true, regrowCycle: false, harvestsLeft: 0,
-          canWater: false, wateredStages: [],
-        };
-      }
-
-      // ── 本轮从什么时候开始 ──
-      //   第 1 轮: 从播种算。
-      //   第 2 轮及以后 (可重复收获): 从【上次收获】算, 而且只按原时间的 regrowRatio 算。
-      //   ⚠️ 这里必须用 lastHarvestAt —— 用 plantedAt 的话, 收完之后 elapsed 会一直 >= base,
-      //      作物会永远停在「成熟」, 永远不会回到幼苗继续长第二轮。
-      const isRegrow = done > 0;
-      const cycleStart = isRegrow
-        ? (cropRow.lastHarvestAt || cropRow.plantedAt || now)
-        : (cropRow.plantedAt || now);
-      const factor = isRegrow ? (def.regrowRatio || REGROW_RATIO) : 1;
-
-      // 本轮五个阶段各多少小时（重复轮整体按 factor 缩）
-      const stageHours = def.stageHours.map((h) => h * factor);
-      const cycleHours = stageHours.reduce((a, b) => a + b, 0);
-
-      // 名义时间轴: bounds[i] = 第 i 阶段结束的时刻
-      const bounds = [];
-      let acc = 0;
-      for (let i = 0; i < stageHours.length; i += 1) {
-        acc += stageHours[i];
-        bounds.push(cycleStart + acc * H);
-      }
-
-      // ── 浇水: 每阶段限浇一次, 每次该阶段剩余时间 ×0.9 ──
-      //   「这一浇算在哪个阶段」用【名义时间轴】判断 —— 名义时间轴不随浇水漂移,
-      //   所以阶段归属是确定的, 不会因为浇了水就换阶段导致重复计次。
-      const waters = Array.isArray(cropRow.waterings)
-        ? cropRow.waterings.slice().sort((a, b) => a - b)
-        : [];
-      const wateredStages = new Set();
-      const counted = [];
-      for (const w of waters) {
-        if (w < cycleStart) continue;   // 上一轮浇的不算
-        if (w > now) break;              // 未来的浇水不算
-        let idx = 0;
-        while (idx < bounds.length && w >= bounds[idx]) idx += 1;
-        if (wateredStages.has(idx)) continue;  // 同一阶段只认第一次
-        wateredStages.add(idx);
-        counted.push(w);
-      }
-
-      let remainH = cycleHours;
-      let cursor = cycleStart;
-      for (const w of counted) {
-        remainH = Math.max(0, remainH - (w - cursor) / H);
-        remainH *= WATER_FACTOR;        // ← 该阶段剩余时间打九折
-        cursor = w;
-      }
-      remainH = Math.max(0, remainH - (now - cursor) / H);
-      const elapsedH = cycleHours - remainH;
-
-      // 当前阶段（同样按名义时间轴）
-      let stageIndex = 0;
-      while (stageIndex < bounds.length && now >= bounds[stageIndex]) stageIndex += 1;
-      const finished = remainH <= 0;
-      const idx = finished ? STAGE_KEYS.length - 1 : Math.min(stageIndex, STAGE_KEYS.length - 1);
-      const stage = STAGE_KEYS[idx];
-
-      return {
-        stage, stageIndex: idx, stageName: STAGE_NAMES[stage], def,
-        remainHours: Math.max(0, remainH),
-        elapsedHours: elapsedH,
-        cycleHours,
-        done: finished,
-        // 这一轮是不是「重复收获轮」(收完还能再长)
-        regrowCycle: isRegrow,
-        // 还能再收几次
-        harvestsLeft: Math.max(0, (def.regrow || 1) - done),
-        // 能不能浇水: 当前阶段还没浇过, 且还没成熟
-        canWater: !finished && stageIndex < bounds.length && !wateredStages.has(stageIndex),
-        // 已经浇过的阶段下标（UI 可以标成「浇过了」）
-        wateredStages: Array.from(wateredStages),
-      };
-    },
+    // ── 菜地逻辑 (S2a) —— 全部是纯函数, 详见第 5 节 ──
+    stageHoursFor,
+    plotSlotState,
+    plotAdvance,
+    plotWater,
+    plotSow,
+    plotHarvestYield,
+    plotAfterHarvest,
+    plotFertilize,
+    plotFertBonus,
   };
 
   window.GardenCatalog = api;

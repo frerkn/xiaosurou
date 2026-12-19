@@ -796,6 +796,11 @@ export class RoomScene extends Phaser.Scene {
     for (const characterId of this.speechBubbles.keys()) {
       this.updateSpeechBubble(characterId);
     }
+    // 2026-12-19 S2a: 菜畦 —— 每 5 秒查一次库, 推进阶段 + 刷新作物贴图/提醒。
+    //   (模块自己内部节流, 这里每帧调一次很便宜)
+    try {
+      if (globalThis.RoomVegPlot?.tick) globalThis.RoomVegPlot.tick(this, delta);
+    } catch (e) { /* ignore */ }
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -865,6 +870,11 @@ export class RoomScene extends Phaser.Scene {
     // 2026-12-16: 换房 / 重建房间 → 把打开的弹窗 (衣柜…) 收掉
     try {
       window.dispatchEvent(new CustomEvent("room:close-panel", { detail: { reason: "room-cleanup" } }));
+    } catch (e) { /* ignore */ }
+    // 2026-12-19 S2a: 菜畦的作物层 + 提醒浮标是【额外挂的 sprite】,
+    //   不在 entry.layerSprites 里 → 必须让 room-vegplot.js 自己收。
+    try {
+      if (globalThis.RoomVegPlot?.onRoomCleanup) globalThis.RoomVegPlot.onRoomCleanup(this);
     } catch (e) { /* ignore */ }
     // 1. 销毁 actors (含 collider, sprite, label, actionBadge)
     for (const actor of this.actors.values()) {
@@ -1132,6 +1142,11 @@ export class RoomScene extends Phaser.Scene {
     this.publishState();
     this.publishCameraState();
     this.publishLayoutSnapshot("loaded");
+    // 10. 2026-12-19 S2a: 菜畦 —— 挂上作物层 + 提醒浮标, 并把地块状态刷成库里的样子。
+    //   (菜畦的状态存在宿主 GardenDB 里, 不在房间种子里 → 得运行时去读)
+    try {
+      if (globalThis.RoomVegPlot?.onRoomReady) globalThis.RoomVegPlot.onRoomReady(this);
+    } catch (e) { console.warn('[菜畦] 挂接失败', e); }
     // 摆位手柄必须在家具建完之后才有意义: room:ready 比 loadRoomData 先触发,
     // 所以「刷新后恢复摆位模式」那条路径进来时 this.furniture 还是空的,
     // 手柄会一个都建不出来 (2026-10-11 实测: 模式恢复了但手柄没了)。

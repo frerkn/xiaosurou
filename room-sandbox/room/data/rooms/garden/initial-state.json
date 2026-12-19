@@ -62,7 +62,12 @@
       "layers": [
         {
           "id": "back",
-          "texture": "v2-veg-plot-back",
+          "texture": "v2-veg-plot-idle",
+          "textures": {
+            "idle": "v2-veg-plot-idle",
+            "tilled": "v2-veg-plot-tilled",
+            "sown": "v2-veg-plot-sown"
+          },
           "role": "back",
           "transform": {
             "x": 0.0,
@@ -75,6 +80,8 @@
       ],
       "interactiveLayer": "back",
       "interactions": [],
+      "textureState": "idle",
+      "openPanel": "vegplot",
       "hitRect": {
         "x": 0,
         "y": 0,

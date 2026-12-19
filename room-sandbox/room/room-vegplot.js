@@ -1,0 +1,1050 @@
+/* ============================================================================
+ * room-vegplot.js — 花园小屋 · 菜畦 (2026-12-19, S2a)
+ * ============================================================================
+ *
+ * 【干什么】
+ *   花园里的菜畦 (garden-veg-plot-1) 点一下 → 弹一个面板:
+ *     · 翻土 → 播种(6 个坑种同一种) → 浇水 → 收获 → 收完回未翻土
+ *   地块上会实时长出作物 (发芽苗 / 中苗 / 成熟图), 需要浇水或能收获时,
+ *   箱子头顶会冒一个小提醒浮标。
+ *
+ * 【数据在哪】
+ *   全部在【330 宿主】的 GardenDB (modules/garden-store.js):
+ *     · plots 表 —— 地块状态 (idle / tilled / sown)
+ *     · crops 表 —— 6 个坑各自的阶段与时间
+ *     · inventory 表 —— 收获进来的菜 + 肥料
+ *   小屋跟 330 同源 (room-host.js 里 iframe 用相对路径, 没有 sandbox 属性),
+ *   所以这里直接调 parent.GardenStore —— 不另存一份, 也不会两份不同步。
+ *   ⚠️ 小屋单独跑 (room-mcp-kit 独立版, 没有 parent) 时读不到库存,
+ *      面板会明说「库存库在 330 里」, 而不是假装是空的。
+ *
+ * 【时间模型: 门闸式】
+ *   每进入一个新阶段, 作物就是干的 → 时间【完全不走】, 卡在那一段。
+ *   浇一次水, 这段才开始跑。→ 浇水是【开关】, 不是加速器。
+ *   播种自带一次浇水 (种子入土带水)。
+ *   阶段推进 / 剩余时间全部在 modules/garden-catalog.js 的纯函数里算,
+ *   本文件只负责【读出来 → 画出来】。
+ *
+ * 【为什么单独一个文件】
+ *   RoomScene.js 已经 5700 行, 菜畦这摊事 (贴图 + 提醒 + 面板 + 存档)
+ *   挤进去只会更难维护 → 单独一个模块, RoomScene.js 只留 3 个钩子。
+ * ========================================================================== */
+
+(function (global) {
+  'use strict';
+
+  var CONFIG_URL = 'room/assets/room-v2/config/veg-plot-config.json';
+  var PLOT_ID = 'garden-veg-plot-1';
+  // 肥料的 key (跟品种库 FERT[0].key 一致, 一经定下不能改)
+  var FERT_KEY = 'fert_general';
+  var TICK_MS = 5000;          // 每 5 秒查一次库 (阶段推进 + 刷新画面)
+  var SPRITE_KEY_PREFIX = 'furniture-';
+
+  // ---------------------------------------------------------------- 状态
+
+  var config = null;           // 坑位坐标 + 贴图映射 (来自 veg-plot-config.json)
+  var configPromise = null;
+  var scene = null;            // 当前 Phaser 场景
+  var entry = null;            // 菜畦家具 entry
+  var cropSprites = [];        // 6 个作物 sprite
+  var bubble = null;           // 提醒浮标
+  var els = null;              // 面板 DOM
+  var selectedItemKey = 'veg_tomato';   // 面板里选中的品种
+  var busy = false;            // 防重入 (读写库时)
+  var tickAcc = 0;             // 距离上次查库过了多少毫秒
+  var lastNotice = 0;          // 上次弹提示的时间 (防刷屏)
+  var renderSeq = 0;           // 面板渲染序号 (异步渲染用, 防止两次渲染交叠)
+
+  // 地块三态 —— 跟 garden-catalog / 方案的约定一致
+  var PLOT_IDLE = 'idle';
+  var PLOT_TILLED = 'tilled';
+  var PLOT_SOWN = 'sown';
+
+  // ---------------------------------------------------------------- 小工具
+
+  /** 宿主的库存库 (330 那边的 window.GardenStore) */
+  function hostStore() {
+    var w = global;
+    try {
+      if (global.parent && global.parent !== global && global.parent.GardenStore) {
+        w = global.parent;
+      }
+    } catch (e) { /* 跨域时会抛, 当没有 */ }
+    var store = w.GardenStore;
+    return (store && typeof store.listInventory === 'function') ? store : null;
+  }
+
+  /** 宿主的品种库 (阶段/产量/推进算法都在里面) */
+  function hostCatalog() {
+    var w = global;
+    try {
+      if (global.parent && global.parent !== global && global.parent.GardenCatalog) {
+        w = global.parent;
+      }
+    } catch (e) { /* ignore */ }
+    return w.GardenCatalog || null;
+  }
+
+  function fmtHours(h) {
+    var v = Number(h) || 0;
+    if (v <= 0) return '好了';
+    if (v < 1) return Math.round(v * 60) + ' 分钟';
+    if (v < 10) return (Math.round(v * 10) / 10) + ' 小时';
+    if (v < 24) return Math.round(v) + ' 小时';
+    var d = Math.floor(v / 24);
+    var rest = Math.round(v - d * 24);
+    return d + ' 天' + (rest > 0 ? ' ' + rest + ' 小时' : '');
+  }
+
+  function svgIcon(kind) {
+    if (kind === 'close') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    }
+    if (kind === 'seed') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3 3.5 4.5 7 4.5 10.5C16.5 17.6 14.6 21 12 21S7.5 17.6 7.5 12.5C7.5 9 9 5.5 12 2z"/></svg>';
+    }
+    if (kind === 'water') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5s6.5 7.2 6.5 11.4A6.5 6.5 0 0 1 5.5 13.9C5.5 9.7 12 2.5 12 2.5z"/></svg>';
+    }
+    if (kind === 'fert') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16v2H4zM7 18c0-5 2-9 5-12 3 3 5 7 5 12H7z"/></svg>';
+    }
+    if (kind === 'basket') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h18l-2 11H5L3 9zm4 0a5 5 0 0 1 10 0"/></svg>';
+    }
+    if (kind === 'shovel') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3l7 7-2 2-2-2-6 6 1 4-2 2-4-4 2-2 4 1 6-6-2-2 2-2z"/></svg>';
+    }
+    return '';
+  }
+
+  // ---------------------------------------------------------------- 配置
+
+  function loadConfig() {
+    if (config) return Promise.resolve(config);
+    if (configPromise) return configPromise;
+    configPromise = fetch(CONFIG_URL, { cache: 'no-cache' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        config = data;
+        return config;
+      })
+      .catch(function (err) {
+        console.warn('[菜畦] 配置读不到', err);
+        configPromise = null;
+        return null;
+      });
+    return configPromise;
+  }
+
+  // ---------------------------------------------------------------- 场景挂接
+
+  /** RoomScene 加载完一个房间后调它 */
+  function onRoomReady(sceneRef) {
+    detach();
+    if (!sceneRef || sceneRef.currentRoomId !== 'garden') return;
+    scene = sceneRef;
+    loadConfig().then(function () {
+      if (scene !== sceneRef) return;   // 期间又切房了
+      attach();
+    });
+  }
+
+  /** RoomScene 清理房间 (切走) 时调它 */
+  function onRoomCleanup() {
+    detach();
+  }
+
+  function detach() {
+    for (var i = 0; i < cropSprites.length; i += 1) {
+      if (cropSprites[i] && cropSprites[i].active) cropSprites[i].destroy();
+    }
+    cropSprites = [];
+    destroyBubble();
+    entry = null;
+    scene = null;
+    tickAcc = 0;
+  }
+
+  function attach() {
+    if (!scene || !config) return;
+    entry = scene.furniture ? scene.furniture.get(PLOT_ID) : null;
+    if (!entry) return;                 // 花园里没有这件家具 (老存档?) → 不管
+    createCropSprites();
+    createBubble();
+    // 首次进菜地时白送几份肥料 (只送一次, 由库里的 meta 记住)
+    var store = hostStore();
+    if (store && typeof store.ensureSeeded === 'function') {
+      store.ensureSeeded().catch(function () { /* 送不到就算了 */ });
+    }
+    refresh();
+  }
+
+  // ---------------------------------------------------------------- 作物层
+
+  function createCropSprites() {
+    for (var i = 0; i < config.slots; i += 1) {
+      var sprite = scene.add
+        .image(0, 0, SPRITE_KEY_PREFIX + config.sproutKey)
+        .setOrigin(0.5, 1)
+        .setScale(plotScale())      // 跟箱子同一个缩放 (贴图空间 → 世界像素)
+        .setVisible(false);
+      sprite.setDepth(plotDepth());
+      cropSprites.push(sprite);
+    }
+  }
+
+  /** 作物层要压在箱子上面, 但别压过人物 */
+  function plotDepth() {
+    if (!entry || !entry.state) return 3;
+    var fp = entry.state.footprint || { y: 0, height: 0 };
+    return (fp.y + fp.height) * 16 - 1;
+  }
+
+  /**
+   * 箱子贴图的缩放比例 —— 作物贴图【必须】跟它一样。
+   * 贴图是按 1618x768 的贴图空间烘焙的, 箱子在游戏里只显示 853x405 (scale 0.527),
+   * 作物要是还按原尺寸摆, 372px 宽的菜会塞进 284px 宽的坑里, 6 棵的叶子连成一片。
+   */
+  function plotScale() {
+    if (!entry || !entry.state) return 1;
+    var layer = (entry.state.layers && entry.state.layers[0]) || {};
+    var scale = Number((layer.transform || {}).scale) || 1;
+    return scale;
+  }
+
+  /** 坑的世界坐标 (贴图归一化 → 世界像素) */
+  function holeWorldPos(hole) {
+    var sprite = entry.sprite;
+    var scale = plotScale();
+    var texW = config.targetSize[0];
+    var texH = config.targetSize[1];
+    var dispW = texW * scale;
+    var dispH = texH * scale;
+    // 箱子 sprite 的 origin 是 (0.5, 1) → 底边中心
+    return {
+      x: sprite.x + (hole.u - 0.5) * dispW,
+      y: sprite.y - (1 - hole.v) * dispH,
+    };
+  }
+
+  /** 这个阶段该用哪张贴图 */
+  function textureForCrop(row, stageKey) {
+    if (stageKey === 'sprout') return SPRITE_KEY_PREFIX + config.sproutKey;
+    var art = config.cropArt ? config.cropArt[row.itemKey] : null;
+    if (!art) return null;
+    var key = stageKey === 'ripe' ? art.ripe : art.grow;
+    return key ? SPRITE_KEY_PREFIX + key : null;
+  }
+
+  // ---------------------------------------------------------------- 提醒浮标
+
+  var BUBBLE_STYLE = {
+    water: { fill: 0x6fc7e8, stroke: 0x2f7f9e, text: '#0d3d52', label: '该浇水啦' },
+    ready: { fill: 0xffcf6b, stroke: 0xc98a2b, text: '#5a3a08', label: '可以收啦' },
+    fert: { fill: 0xb8dc86, stroke: 0x6f9b3d, text: '#2f4718', label: '可以施肥' },
+  };
+
+  function createBubble() {
+    if (!scene) return;
+    // 【两层】holder 管位置 (setBubble 里算好的), inner 只管上下浮动。
+    // ⚠️ 别把 tween 直接挂在 holder 上 —— Phaser 的 tween 每帧都【写】目标的 y,
+    //    会把算好的位置覆盖回 0, 浮标就飞到世界原点去了 (这个坑踩过)。
+    var holder = scene.add.container(0, 0).setDepth(plotDepth() + 1).setVisible(false);
+    var inner = scene.add.container(0, 0);
+    var graphics = scene.add.graphics();
+    var text = scene.add.text(0, 0, '', {
+      fontFamily: 'ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif',
+      fontSize: '30px',
+      fontStyle: 'bold',
+      color: '#0d3d52',
+    }).setOrigin(0.5, 0.5);
+    inner.add([graphics, text]);
+    holder.add(inner);
+    bubble = { container: holder, inner: inner, graphics: graphics, text: text, style: null };
+    // 轻轻上下浮动, 吸引注意 (只动 inner)
+    scene.tweens.add({
+      targets: inner,
+      y: { from: 0, to: -8 },
+      duration: 1400,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+  }
+
+  function destroyBubble() {
+    if (!bubble) return;
+    if (bubble.container && bubble.container.active) bubble.container.destroy();
+    bubble = null;
+  }
+
+  /** 重画提醒浮标 (kind = water / ready / fert, null = 不显示) */
+  function setBubble(kind) {
+    if (!bubble) return;
+    if (!kind) {
+      bubble.container.setVisible(false);
+      bubble.style = null;
+      return;
+    }
+    var style = BUBBLE_STYLE[kind];
+    if (!style) return;
+    if (bubble.style !== kind) {
+      bubble.style = kind;
+      bubble.text.setText(style.label).setColor(style.text);
+      var w = bubble.text.width + 44;
+      var h = 52;
+      var g = bubble.graphics;
+      g.clear();
+      // 影子
+      g.fillStyle(0x000000, 0.14);
+      g.fillRoundedRect(-w / 2 + 3, -h / 2 + 5, w, h, 20);
+      // 底 + 描边
+      g.fillStyle(style.fill, 1);
+      g.fillRoundedRect(-w / 2, -h / 2, w, h, 20);
+      g.lineStyle(3, style.stroke, 1);
+      g.strokeRoundedRect(-w / 2, -h / 2, w, h, 20);
+      // 小尾巴 (指向箱子)
+      g.fillStyle(style.fill, 1);
+      g.beginPath();
+      g.moveTo(-13, h / 2 - 2);
+      g.lineTo(0, h / 2 + 17);
+      g.lineTo(13, h / 2 - 2);
+      g.closePath();
+      g.fillPath();
+    }
+    // 位置: 放在【最高的那株作物】上面。
+    // (原来固定放在箱体顶边 - 34, 可成熟菜的高度比箱顶还高 200 多 px,
+    //  浮标就埋进菜叶里, 等于看不见。)
+    var sprite = entry.sprite;
+    var dispH = config.targetSize[1] * plotScale();
+    var topY = sprite.y - dispH;
+    for (var i = 0; i < cropSprites.length; i += 1) {
+      var cs = cropSprites[i];
+      if (!cs || !cs.visible) continue;
+      var h = Number(cs.displayHeight) || ((Number(cs.height) || 0) * (Number(cs.scaleY) || 1));
+      if (h && cs.y - h < topY) topY = cs.y - h;
+    }
+    bubble.container.setPosition(sprite.x, topY - 34);
+    bubble.container.setVisible(true);
+  }
+
+  // ---------------------------------------------------------------- 读库 / 写库
+
+  /** 读一次库, 把画面刷成库里的样子 */
+  function refresh() {
+    var store = hostStore();
+    var catalog = hostCatalog();
+    if (!store || !catalog) {
+      applyView(PLOT_IDLE, []);
+      return Promise.resolve();
+    }
+    return Promise.all([
+      store.getPlot(PLOT_ID),
+      store.listCrops(PLOT_ID),
+    ]).then(function (res) {
+      var plot = res[0];
+      var crops = res[1] || [];
+      applyView(plot ? plot.state : PLOT_IDLE, crops);
+      if (panelOpen()) renderPanel();
+    }).catch(function (err) {
+      console.warn('[菜畦] 读库失败', err);
+    });
+  }
+
+  /** 把「地块状态 + 6 个坑」画出来 */
+  function applyView(plotState, crops) {
+    if (!entry) return;
+    // ① 底图
+    var bottomAlias = config.bottoms[plotState] || config.bottoms.idle;
+    var bottomKey = SPRITE_KEY_PREFIX + bottomAlias;
+    var layerId = (entry.state.layers && entry.state.layers[0] && entry.state.layers[0].id) || 'back';
+    var bottomSprite = entry.layerSprites ? entry.layerSprites.get(layerId) : null;
+    if (bottomSprite && scene.textures.exists(bottomKey)) {
+      if (bottomSprite.texture.key !== bottomKey) bottomSprite.setTexture(bottomKey);
+    }
+
+    // ② 作物层
+    var catalog = hostCatalog();
+    var bySlot = {};
+    for (var i = 0; i < crops.length; i += 1) {
+      bySlot[crops[i].slotIndex] = crops[i];
+    }
+    var needWater = false;
+    var allRipe = true;
+    var hasCrop = false;
+    for (var s = 0; s < config.slots; s += 1) {
+      var sprite = cropSprites[s];
+      if (!sprite) continue;
+      var row = bySlot[s];
+      if (!row || !catalog) {
+        sprite.setVisible(false);
+        continue;
+      }
+      hasCrop = true;
+      var st = catalog.plotSlotState(row, Date.now());
+      var tex = textureForCrop(row, st.stageKey);
+      if (tex && scene.textures.exists(tex) && sprite.texture.key !== tex) {
+        sprite.setTexture(tex);
+      }
+      var pos = holeWorldPos(config.holes[s]);
+      sprite.setPosition(pos.x, pos.y);
+      sprite.setScale(plotScale());   // 箱子被改过大小的话, 这里跟上
+      sprite.setVisible(true);
+      if (st.needsWater) needWater = true;
+      if (!st.mature) allRipe = false;
+    }
+
+    // ③ 提醒
+    if (allRipe && hasCrop) setBubble('ready');
+    else if (needWater) setBubble('water');
+    else setBubble(null);
+  }
+
+  /** 查库 → 推进阶段 → 写回 → 刷新画面 */
+  function advanceStages() {
+    if (busy) return Promise.resolve();
+    var store = hostStore();
+    var catalog = hostCatalog();
+    if (!store || !catalog) return Promise.resolve();
+    busy = true;
+    var now = Date.now();
+    return store.listCrops(PLOT_ID)
+      .then(function (crops) {
+        if (!crops || !crops.length) return null;
+        var changed = [];
+        for (var i = 0; i < crops.length; i += 1) {
+          var next = catalog.plotAdvance(crops[i], now);
+          if (next) changed.push(next);
+        }
+        if (!changed.length) return null;
+        return store.saveCrops(changed);
+      })
+      .then(function () { return refresh(); })
+      .catch(function (err) { console.warn('[菜畦] 推进失败', err); })
+      .then(function () { busy = false; });
+  }
+
+  // ---------------------------------------------------------------- 操作
+
+  /** 翻土 */
+  function till() {
+    var store = hostStore();
+    if (!store) return Promise.resolve(false);
+    busy = true;
+    return store.setPlot(PLOT_ID, PLOT_TILLED)
+      .then(function () { return refresh(); })
+      .then(function () { busy = false; return true; })
+      .catch(function (err) {
+        console.warn('[菜畦] 翻土失败', err);
+        busy = false;
+        return false;
+      });
+  }
+
+  /** 播种: 一次种满 6 个坑, 种同一个品种 */
+  function sow(itemKey) {
+    var store = hostStore();
+    var catalog = hostCatalog();
+    if (!store || !catalog) return Promise.resolve(false);
+    busy = true;
+    var now = Date.now();
+    var rows = [];
+    for (var i = 0; i < config.slots; i += 1) {
+      var row = catalog.plotSow(itemKey, PLOT_ID, i, now);
+      if (row) rows.push(row);
+    }
+    return store.saveCrops(rows)
+      .then(function () { return store.setPlot(PLOT_ID, PLOT_SOWN); })
+      .then(function () { return refresh(); })
+      .then(function () {
+        busy = false;
+        notice('种下啦，过段时间就能收');
+        return true;
+      })
+      .catch(function (err) {
+        console.warn('[菜畦] 播种失败', err);
+        busy = false;
+        return false;
+      });
+  }
+
+  /** 浇水: 整块地 6 个坑一起放行 */
+  function water() {
+    var store = hostStore();
+    var catalog = hostCatalog();
+    if (!store || !catalog) return Promise.resolve(false);
+    busy = true;
+    var now = Date.now();
+    return store.listCrops(PLOT_ID)
+      .then(function (crops) {
+        var changed = [];
+        for (var i = 0; i < (crops || []).length; i += 1) {
+          var next = catalog.plotWater(crops[i], now);
+          if (next) changed.push(next);
+        }
+        if (!changed.length) return 0;
+        return store.saveCrops(changed);
+      })
+      .then(function () { return refresh(); })
+      .then(function () {
+        busy = false;
+        notice('浇好水啦，接着长');
+        return true;
+      })
+      .catch(function (err) {
+        console.warn('[菜畦] 浇水失败', err);
+        busy = false;
+        return false;
+      });
+  }
+
+  /** 施肥: 这一轮每坑 +1, 最多施 1 次 */
+  function fertilize() {
+    var store = hostStore();
+    var catalog = hostCatalog();
+    if (!store || !catalog) return Promise.resolve(false);
+    busy = true;
+    var applied = false;
+    // 【顺序不能反】先查库存 -> 再看这轮能不能施 -> 先扣肥料 -> 最后写加成。
+    // 踩过的坑: addItem 扣不动时会把数量钳在 0 (不会扣成负数),
+    //           所以「先加成果效再扣」等于库存 0 也能白拿 +1 产量。必须先查库存。
+    return store.countOf(FERT_KEY)
+      .then(function (have) {
+        if (!have || have < 1) {
+          notice('没有肥料了');
+          return null;
+        }
+        return store.listCrops(PLOT_ID).then(function (crops) {
+          var changed = [];
+          for (var i = 0; i < (crops || []).length; i += 1) {
+            var next = catalog.plotFertilize(crops[i]);
+            if (next) changed.push(next);
+          }
+          if (!changed.length) {
+            notice('这一轮已经施过肥了');
+            return null;
+          }
+          // 先扣肥料, 扣成功再写加成
+          return store.addItem(FERT_KEY, -1).then(function () {
+            return store.saveCrops(changed).then(function () { applied = true; });
+          });
+        });
+      })
+      .then(function () {
+        if (!applied) { busy = false; return false; }
+        return refresh();
+      })
+      .then(function (ok) {
+        busy = false;
+        if (ok === false) return false;
+        notice('施肥完成，这一轮每个坑多收 1 个');
+        return true;
+      })
+      .catch(function (err) {
+        console.warn('[菜畦] 施肥失败', err);
+        busy = false;
+        return false;
+      });
+  }
+
+  /** 收获: 6 个坑一起收, 进库存 */
+  function harvest() {
+    var store = hostStore();
+    var catalog = hostCatalog();
+    if (!store || !catalog) return Promise.resolve(false);
+    busy = true;
+    var now = Date.now();
+    return store.listCrops(PLOT_ID)
+      .then(function (crops) {
+        if (!crops || !crops.length) return null;
+        // 全熟才能收
+        var allRipe = true;
+        var def = null;
+        for (var i = 0; i < crops.length; i += 1) {
+          var st = catalog.plotSlotState(crops[i], now);
+          if (!st.mature) allRipe = false;
+          def = st.def;
+        }
+        if (!allRipe || !def) return null;
+        var qty = catalog.plotHarvestYield(def, crops[0].fertCount);
+        // 先入库, 成功了再改地块 —— 顺序反了会丢菜
+        return store.addItem(def.key, qty).then(function () {
+          // 还有下一轮?
+          var after = catalog.plotAfterHarvest(crops[0]);
+          if (after.done) {
+            return store.clearCrops(PLOT_ID).then(function () {
+              return store.setPlot(PLOT_ID, PLOT_IDLE);
+            }).then(function () { return { qty: qty, name: def.name, done: true }; });
+          }
+          var rows = [];
+          for (var k = 0; k < crops.length; k += 1) {
+            var next = catalog.plotAfterHarvest(crops[k]);
+            if (next.row) rows.push(next.row);
+          }
+          return store.saveCrops(rows).then(function () {
+            return { qty: qty, name: def.name, done: false };
+          });
+        });
+      })
+      .then(function (result) {
+        return refresh().then(function () {
+          busy = false;
+          if (result) {
+            notice('收下 ' + result.qty + ' 个' + result.name
+              + (result.done ? '，这块地要重新翻土了' : '，还能再收一轮'));
+          }
+          return !!result;
+        });
+      })
+      .catch(function (err) {
+        console.warn('[菜畦] 收获失败', err);
+        busy = false;
+        return false;
+      });
+  }
+
+  // ---------------------------------------------------------------- 面板
+
+  var CSS = [
+    '#room-vegplot{position:fixed;inset:0;z-index:62;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
+    '#room-vegplot[hidden]{display:none;}',
+    '#room-vegplot .vp-backdrop{position:absolute;inset:0;background:radial-gradient(circle at 16% 10%,rgba(198,240,190,.55),transparent 52%),radial-gradient(circle at 88% 90%,rgba(255,226,170,.5),transparent 52%),rgba(74,66,58,.44);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}',
+    '#room-vegplot .vp-panel{position:relative;width:min(100%,460px);max-height:100%;display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#fffdf6 0%,#f0f7e8 46%,#f6e6c8 100%);box-shadow:0 20px 50px rgba(84,92,70,.42),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(150,206,140,.5);overflow:hidden;}',
+    '#room-vegplot .vp-panel.vp-anim{animation:vpPop .24s cubic-bezier(.2,.9,.3,1.15);}',
+    '@keyframes vpPop{from{opacity:0;transform:translateY(16px) scale(.96);}to{opacity:1;transform:translateY(0) scale(1);}}',
+    '#room-vegplot .vp-panel::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.4;background-image:radial-gradient(circle at 13px 13px,rgba(160,206,140,.5) 2.4px,transparent 3px),radial-gradient(circle at 36px 36px,rgba(222,176,110,.55) 2.4px,transparent 3px),radial-gradient(circle at 36px 13px,rgba(255,255,255,.95) 1.3px,transparent 2px),radial-gradient(circle at 13px 36px,rgba(255,255,255,.95) 1.3px,transparent 2px);background-size:49px 49px;}',
+    '#room-vegplot .vp-head{position:relative;display:flex;align-items:center;gap:8px;padding:13px 14px 12px 18px;background:linear-gradient(90deg,#a8dfa2 0%,#ffe1a6 76%,#ffe9cc 100%);border-bottom:2px dashed rgba(255,255,255,.9);}',
+    '#room-vegplot .vp-head::after{content:"";position:absolute;left:0;right:0;bottom:-8px;height:9px;pointer-events:none;background:radial-gradient(circle at 9px 0,#ffe3b4 6.5px,transparent 7.5px) repeat-x;background-size:19px 9px;opacity:.95;}',
+    '#room-vegplot .vp-ico{width:19px;height:19px;flex:0 0 auto;color:#fff;filter:drop-shadow(0 1px 1px rgba(70,120,60,.45));}',
+    '#room-vegplot .vp-ico svg{width:100%;height:100%;fill:currentColor;}',
+    '#room-vegplot .vp-title{font-size:17px;font-weight:800;letter-spacing:.08em;background:linear-gradient(90deg,#4d9a4a 0%,#b07b2e 62%,#c98a3c 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 1px 0 rgba(255,255,255,.85));}',
+    '#room-vegplot .vp-title small{font-size:10.5px;font-weight:700;letter-spacing:.14em;margin-left:6px;color:#6f9a6a;-webkit-text-fill-color:#6f9a6a;}',
+    '#room-vegplot .vp-badge{flex:0 0 auto;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:800;letter-spacing:.04em;color:#fff;background:linear-gradient(180deg,#9bbf7e,#6f9a52);box-shadow:0 2px 5px rgba(90,120,70,.3),inset 0 0 0 1.5px rgba(255,255,255,.55);}',
+    '#room-vegplot .vp-badge.vp-busy{background:linear-gradient(180deg,#ffc98a,#e08f3c);}',
+    '#room-vegplot .vp-close{margin-left:auto;width:30px;height:30px;padding:0;border-radius:50%;border:2px solid #fff;background:linear-gradient(180deg,#8fd9a3,#4fb394);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(60,120,90,.4);cursor:pointer;}',
+    '#room-vegplot .vp-close svg{width:14px;height:14px;fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;}',
+    '#room-vegplot .vp-close:active{transform:scale(.92);}',
+    '#room-vegplot .vp-body{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:13px 13px 6px;overscroll-behavior:contain;}',
+    '#room-vegplot .vp-sec{margin-bottom:13px;}',
+    '#room-vegplot .vp-sec-head{display:flex;align-items:center;gap:7px;margin:2px 4px 8px;}',
+    '#room-vegplot .vp-sec-ico{width:22px;height:22px;flex:0 0 auto;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#fff,#e6f5e2);box-shadow:inset 0 0 0 1.5px #bfe3b4,0 1px 3px rgba(90,130,80,.2);}',
+    '#room-vegplot .vp-sec-ico svg{width:13px;height:13px;fill:#63a857;}',
+    '#room-vegplot .vp-sec-name{font-size:13.5px;font-weight:800;color:#4f8a4c;letter-spacing:.04em;}',
+    '#room-vegplot .vp-sec-count{margin-left:auto;font-size:10.5px;color:#86a886;}',
+    '#room-vegplot .vp-empty{padding:17px 14px;border-radius:16px;border:2px dashed #c3e3b8;background:linear-gradient(160deg,rgba(255,255,255,.84),rgba(238,248,232,.88));text-align:center;color:#6f9a6a;font-size:12.5px;line-height:1.8;}',
+    '#room-vegplot .vp-empty b{display:block;font-size:14px;color:#4f8a4c;margin-bottom:4px;}',
+    '#room-vegplot .vp-seeds{display:flex;flex-direction:column;gap:7px;}',
+    '#room-vegplot .vp-seed{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:15px;background:linear-gradient(180deg,#ffffff 0%,#f2f9ec 100%);box-shadow:0 3px 8px rgba(110,140,96,.16),inset 0 0 0 1.5px #d3eac9;cursor:pointer;text-align:left;font-family:inherit;width:100%;}',
+    '#room-vegplot .vp-seed.vp-picked{background:linear-gradient(180deg,#fffbee 0%,#ffeec6 100%);box-shadow:0 4px 12px rgba(190,150,70,.28),inset 0 0 0 2px #f0b95c;}',
+    '#room-vegplot .vp-seed-ico{width:30px;height:30px;flex:0 0 auto;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#fff,#e8f7e2);box-shadow:inset 0 0 0 1.5px #bfe3b4;}',
+    '#room-vegplot .vp-seed-ico svg{width:16px;height:16px;fill:#5fa353;}',
+    '#room-vegplot .vp-seed-main{flex:1 1 auto;min-width:0;}',
+    '#room-vegplot .vp-seed-name{font-size:13.5px;font-weight:800;color:#456b41;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+    '#room-vegplot .vp-seed-meta{margin-top:2px;font-size:10.5px;color:#8aa585;}',
+    '#room-vegplot .vp-seed-pick{flex:0 0 auto;width:16px;height:16px;border-radius:50%;border:2px solid #c6dcc0;background:#fff;}',
+    '#room-vegplot .vp-seed.vp-picked .vp-seed-pick{border-color:#e0a23f;background:radial-gradient(circle,#f0b95c 55%,#fff 60%);}',
+    '#room-vegplot .vp-slots{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;}',
+    '#room-vegplot .vp-slot{padding:8px 6px 7px;border-radius:13px;text-align:center;background:linear-gradient(180deg,#ffffff 0%,#f4f8ef 100%);box-shadow:0 2px 6px rgba(110,140,96,.14),inset 0 0 0 1.5px #dcecD2;}',
+    '#room-vegplot .vp-slot.vp-slot-dry{background:linear-gradient(180deg,#eaf6fd 0%,#d4ecf7 100%);box-shadow:0 2px 6px rgba(90,140,170,.18),inset 0 0 0 1.5px #a8d8ee;}',
+    '#room-vegplot .vp-slot.vp-slot-ripe{background:linear-gradient(180deg,#fff8e2 0%,#ffe6ac 100%);box-shadow:0 3px 9px rgba(190,150,60,.26),inset 0 0 0 1.5px #f3c878;}',
+    '#room-vegplot .vp-slot-stage{font-size:12px;font-weight:800;color:#4e7f49;}',
+    '#room-vegplot .vp-slot.vp-slot-dry .vp-slot-stage{color:#2f7f9e;}',
+    '#room-vegplot .vp-slot.vp-slot-ripe .vp-slot-stage{color:#a8701a;}',
+    '#room-vegplot .vp-slot-time{margin-top:2px;font-size:10.5px;color:#93a88e;}',
+    '#room-vegplot .vp-slot.vp-slot-dry .vp-slot-time{color:#5d95b0;}',
+    '#room-vegplot .vp-slot.vp-slot-ripe .vp-slot-time{color:#b5822c;}',
+    '#room-vegplot .vp-bar{position:relative;height:10px;border-radius:999px;background:rgba(150,180,130,.28);overflow:hidden;margin:9px 4px 0;}',
+    '#room-vegplot .vp-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,#8fd08a,#d9c05a);}',
+    '#room-vegplot .vp-tip{margin:0 4px 10px;font-size:11px;color:#8fae88;line-height:1.65;}',
+    '#room-vegplot .vp-foot{position:relative;display:flex;align-items:center;gap:8px;padding:9px 12px 12px;border-top:2px dashed rgba(150,206,140,.42);background:linear-gradient(180deg,rgba(255,255,255,.4),rgba(240,250,232,.88));}',
+    '#room-vegplot .vp-fert{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;font-size:11px;color:#7d9c78;}',
+    '#room-vegplot .vp-fert svg{width:15px;height:15px;fill:#7fae5f;flex:0 0 auto;}',
+    '#room-vegplot .vp-fert b{color:#5d8a44;font-weight:800;}',
+    '#room-vegplot .vp-action{flex:0 0 auto;padding:9px 16px;border:0;border-radius:999px;background:linear-gradient(90deg,#8fd08a,#ffc27a);color:#fff;font-size:12.5px;font-weight:800;letter-spacing:.04em;box-shadow:0 4px 10px rgba(120,170,100,.36),inset 0 0 0 1.5px rgba(255,255,255,.45);cursor:pointer;font-family:inherit;}',
+    '#room-vegplot .vp-action:active{transform:scale(.95);}',
+    '#room-vegplot .vp-action[disabled]{opacity:.5;cursor:default;box-shadow:none;}',
+    '#room-vegplot .vp-toast{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);padding:8px 15px;border-radius:999px;background:rgba(58,74,50,.92);color:#fff;font-size:12px;font-weight:700;box-shadow:0 6px 16px rgba(50,60,40,.34);opacity:0;transition:opacity .2s ease,transform .2s ease;pointer-events:none;white-space:nowrap;}',
+    '#room-vegplot .vp-toast.vp-show{opacity:1;transform:translateX(-50%) translateY(-6px);}',
+    '@media (max-height:640px){#room-vegplot .vp-head{padding-top:11px;padding-bottom:10px;}#room-vegplot .vp-body{padding-top:10px;}}'
+  ].join('\n');
+
+  function ensureStyle() {
+    if (document.getElementById('room-vegplot-style')) return;
+    var style = document.createElement('style');
+    style.id = 'room-vegplot-style';
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+
+  function ensureDom() {
+    if (els) return els;
+    ensureStyle();
+    var root = document.createElement('div');
+    root.id = 'room-vegplot';
+    root.hidden = true;
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', '菜畦');
+
+    var backdrop = document.createElement('div');
+    backdrop.className = 'vp-backdrop';
+    backdrop.addEventListener('click', close);
+
+    var panel = document.createElement('div');
+    panel.className = 'vp-panel';
+
+    var head = document.createElement('div');
+    head.className = 'vp-head';
+    head.innerHTML =
+      '<span class="vp-ico">' + svgIcon('seed') + '</span>'
+      + '<span class="vp-title">菜畦<small>VEG PLOT</small></span>';
+    var badge = document.createElement('span');
+    badge.className = 'vp-badge';
+    badge.id = 'vp-badge';
+    badge.textContent = '未翻土';
+    head.appendChild(badge);
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'vp-close';
+    closeBtn.setAttribute('aria-label', '关闭菜畦');
+    closeBtn.innerHTML = svgIcon('close');
+    closeBtn.addEventListener('click', close);
+    head.appendChild(closeBtn);
+
+    var body = document.createElement('div');
+    body.className = 'vp-body';
+    body.id = 'vp-body';
+
+    var toast = document.createElement('div');
+    toast.className = 'vp-toast';
+    toast.id = 'vp-toast';
+
+    var foot = document.createElement('div');
+    foot.className = 'vp-foot';
+    var fert = document.createElement('div');
+    fert.className = 'vp-fert';
+    fert.id = 'vp-fert';
+    var action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'vp-action';
+    action.id = 'vp-action';
+    foot.appendChild(fert);
+    foot.appendChild(action);
+
+    panel.appendChild(head);
+    panel.appendChild(body);
+    panel.appendChild(toast);
+    panel.appendChild(foot);
+    root.appendChild(backdrop);
+    root.appendChild(panel);
+    document.body.appendChild(root);
+    els = { root: root, panel: panel, body: body, badge: badge, fert: fert, action: action, toast: toast };
+    return els;
+  }
+
+  function panelOpen() {
+    return !!(els && els.root && !els.root.hidden);
+  }
+
+  function notice(text) {
+    if (!els || !els.toast) return;
+    var now = Date.now();
+    if (now - lastNotice < 400) return;    // 连点别刷屏
+    lastNotice = now;
+    els.toast.textContent = text;
+    els.toast.classList.add('vp-show');
+    clearTimeout(notice._timer);
+    notice._timer = setTimeout(function () {
+      if (els && els.toast) els.toast.classList.remove('vp-show');
+    }, 2200);
+  }
+
+  /** 面板内容 */
+  function renderPanel() {
+    if (!panelOpen()) return;
+    var store = hostStore();
+    var catalog = hostCatalog();
+    var body = els.body;
+    var badge = els.badge;
+    var fertBox = els.fert;
+    var actionBtn = els.action;
+    // 渲染序号: 后发起的这次说了算, 早先那次的异步结果作废。
+    // (面板是异步渲染的 —— 先清空, 读完库再画; 两次渲染交叠会叠出重复内容)
+    var seq = ++renderSeq;
+
+    if (!store || !catalog) {
+      badge.textContent = '未连接';
+      badge.classList.add('vp-busy');
+      body.innerHTML = '<div class="vp-empty"><b>库存库没连上</b>'
+        + '菜畦的收成记在 330 的库存库 (GardenDB) 里，<br>回 330 主界面再打开小屋就能用了。</div>';
+      fertBox.innerHTML = '';
+      actionBtn.textContent = '知道了';
+      actionBtn.onclick = close;
+      return;
+    }
+
+    Promise.all([
+      store.getPlot(PLOT_ID),
+      store.listCrops(PLOT_ID),
+      store.countOf('fert_general'),
+    ]).then(function (res) {
+      if (seq !== renderSeq) return;   // 已经有更新的那次渲染了, 这次作废
+      var plot = res[0];
+      var crops = res[1] || [];
+      var fertCount = res[2] || 0;
+      var plotState = plot ? plot.state : PLOT_IDLE;
+      drawPanel(plotState, crops, fertCount, catalog);
+    }).catch(function (err) {
+      console.warn('[菜畦] 面板读库失败', err);
+    });
+  }
+
+  function drawPanel(plotState, crops, fertCount, catalog) {
+    var body = els.body;
+    var badge = els.badge;
+    var fertBox = els.fert;
+    var actionBtn = els.action;
+    var now = Date.now();
+
+    // 【自己清一次】renderPanel 是异步的, 两次渲染交叠时, 后一次会把内容【追加】
+    // 到前一次上面 → 6 个坑格变 12 个。谁来画谁先清。
+    body.innerHTML = '';
+    badge.classList.remove('vp-busy');
+
+    // ---- 未翻土 ----
+    if (plotState === PLOT_IDLE || !crops.length) {
+      badge.textContent = '未翻土';
+      body.innerHTML = '<div class="vp-empty"><b>这块地还没翻土</b>'
+        + '翻好了土才能播种。<br>翻一次土能种一茬，收完再翻一次。</div>';
+      fertBox.innerHTML = fertHtml(fertCount, 0);
+      actionBtn.textContent = '翻 土';
+      actionBtn.onclick = function () { till().then(function () { renderPanel(); }); };
+      return;
+    }
+
+    var def = catalog.getItem(crops[0].itemKey);
+    var first = catalog.plotSlotState(crops[0], now);
+    var allRipe = true;
+    var needWater = false;
+    var states = [];
+    for (var i = 0; i < crops.length; i += 1) {
+      var st = catalog.plotSlotState(crops[i], now);
+      states.push(st);
+      if (!st.mature) allRipe = false;
+      if (st.needsWater) needWater = true;
+    }
+
+    // ---- 已翻土 (还没种) ----
+    if (plotState === PLOT_TILLED) {
+      badge.textContent = '已翻土';
+      var sec0 = document.createElement('div');
+      sec0.className = 'vp-sec';
+      sec0.innerHTML = '<div class="vp-sec-head"><span class="vp-sec-ico">' + svgIcon('seed') + '</span>'
+        + '<span class="vp-sec-name">选一样种下去</span>'
+        + '<span class="vp-sec-count">一次种满 ' + config.slots + ' 个坑</span></div>';
+      var list = document.createElement('div');
+      list.className = 'vp-seeds';
+      var vegCrops = catalog.CROPS.filter(function (c) { return c.cat === 'veg'; });
+      vegCrops.forEach(function (c) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'vp-seed' + (c.key === selectedItemKey ? ' vp-picked' : '');
+        btn.setAttribute('data-key', c.key);
+        btn.innerHTML = '<span class="vp-seed-ico">' + svgIcon('seed') + '</span>'
+          + '<span class="vp-seed-main"><span class="vp-seed-name">' + escapeHtml(c.name) + '</span>'
+          + '<span class="vp-seed-meta">' + c.growHours + ' 小时 · 每坑 ' + c.yield + ' 个 · 可收 '
+          + c.regrow + ' 次</span></span>'
+          + '<span class="vp-seed-pick"></span>';
+        btn.addEventListener('click', function () {
+          selectedItemKey = c.key;
+          renderPanel();
+        });
+        list.appendChild(btn);
+      });
+      sec0.appendChild(list);
+      var tip0 = document.createElement('p');
+      tip0.className = 'vp-tip';
+      tip0.textContent = '整块地种同一种，熟了就是一次收 ' + config.slots + ' 个坑。';
+      sec0.appendChild(tip0);
+      body.appendChild(sec0);
+
+      fertBox.innerHTML = fertHtml(fertCount, 0);
+      actionBtn.textContent = '播 种';
+      actionBtn.onclick = function () {
+        actionBtn.disabled = true;
+        sow(selectedItemKey).then(function () { renderPanel(); });
+      };
+      return;
+    }
+
+    // ---- 已播种 ----
+    badge.textContent = '已播种';
+    var sec = document.createElement('div');
+    sec.className = 'vp-sec';
+    var headHtml = '<div class="vp-sec-head"><span class="vp-sec-ico">' + svgIcon('seed') + '</span>'
+      + '<span class="vp-sec-name">' + (def ? escapeHtml(def.name) : '作物') + '</span>'
+      + '<span class="vp-sec-count">第 ' + first.round + ' 轮 · 共 ' + (def ? def.regrow : 1) + ' 次</span></div>';
+    sec.innerHTML = headHtml;
+
+    var grid = document.createElement('div');
+    grid.className = 'vp-slots';
+    states.forEach(function (st) {
+      var cell = document.createElement('div');
+      var cls = 'vp-slot';
+      if (st.mature) cls += ' vp-slot-ripe';
+      else if (st.needsWater) cls += ' vp-slot-dry';
+      cell.className = cls;
+      var stageText = st.mature ? '成熟' : st.stageName;
+      var timeText = st.mature ? '可以收' : (st.needsWater ? '需浇水' : '还有 ' + fmtHours(st.remainHours));
+      cell.innerHTML = '<div class="vp-slot-stage">' + stageText + '</div>'
+        + '<div class="vp-slot-time">' + timeText + '</div>';
+      grid.appendChild(cell);
+    });
+    sec.appendChild(grid);
+
+    // 本轮进度条
+    var totalH = 0;
+    var doneH = 0;
+    states.forEach(function (st) {
+      totalH += st.stageHours || 0;
+      doneH += st.mature ? (st.stageHours || 0) : Math.min(st.elapsedHours || 0, st.stageHours || 0);
+    });
+    var pct = totalH > 0 ? Math.max(0, Math.min(1, doneH / totalH)) : 0;
+    var bar = document.createElement('div');
+    bar.className = 'vp-bar';
+    bar.innerHTML = '<i style="width:' + (pct * 100).toFixed(1) + '%"></i>';
+    sec.appendChild(bar);
+
+    var tip = document.createElement('p');
+    tip.className = 'vp-tip';
+    tip.textContent = allRipe
+      ? '都熟了 —— 点「收获」把它们收进冰箱。'
+      : (needWater
+        ? '有一段时间没浇水了，时间停在原地。浇一次就接着长。'
+        : '正在长，阶段走完会自动停下等你浇水。');
+    sec.appendChild(tip);
+    body.appendChild(sec);
+
+    var bonus = catalog.plotFertBonus(crops[0]);
+    fertBox.innerHTML = fertHtml(fertCount, bonus);
+    actionBtn.textContent = allRipe ? '收 获' : (needWater ? '浇 水' : '浇 水');
+    actionBtn.disabled = false;
+    actionBtn.onclick = function () {
+      actionBtn.disabled = true;
+      var p = allRipe ? harvest() : water();
+      p.then(function () { renderPanel(); });
+    };
+
+    // 施肥按钮 (单独一行, 放在提示后面)
+    var fertBtn = document.createElement('button');
+    fertBtn.type = 'button';
+    fertBtn.className = 'vp-action';
+    fertBtn.style.cssText = 'display:block;margin:0 auto 6px;background:linear-gradient(90deg,#9ed08a,#d9c05a);';
+    var used = Number(crops[0].fertCount) || 0;
+    var canFert = fertCount > 0 && used < catalog.FERT_MAX_PER_ROUND;
+    fertBtn.textContent = used >= catalog.FERT_MAX_PER_ROUND ? '这轮已经施过肥了' : '施 肥 (+' + catalog.FERT_BONUS + '/坑)';
+    fertBtn.disabled = !canFert;
+    fertBtn.addEventListener('click', function () {
+      fertBtn.disabled = true;
+      fertilize().then(function () { renderPanel(); });
+    });
+    body.appendChild(fertBtn);
+  }
+
+  function fertHtml(count, bonus) {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16v2H4zM7 18c0-5 2-9 5-12 3 3 5 7 5 12H7z"/></svg>'
+      + '<span>肥料 <b>' + count + '</b> 份' + (bonus > 0 ? ' · 这轮每坑 +' + bonus : '') + '</span>';
+  }
+
+  function escapeHtml(text) {
+    return String(text == null ? '' : text)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ---------------------------------------------------------------- 开 / 关
+
+  function open() {
+    ensureDom();
+    els.root.hidden = false;
+    els.panel.classList.remove('vp-anim');
+    try { void els.panel.offsetWidth; } catch (e) { /* ignore */ }
+    els.panel.classList.add('vp-anim');
+    // 白送肥料只送一次 (库里的 meta 记住送过了)。这里也调一次,
+    // 保证不管从哪条路进菜畦都能拿到 —— 之前只有 onRoomReady 调, 别的入口拿不到。
+    var seedStore = hostStore();
+    if (seedStore && typeof seedStore.ensureSeeded === 'function') {
+      seedStore.ensureSeeded().then(function () {
+        if (panelOpen()) renderPanel();
+      }).catch(function () { /* 送不到就算了 */ });
+    }
+    renderPanel();
+    refresh();
+  }
+
+  function close() {
+    if (!els) return;
+    els.root.hidden = true;
+  }
+
+  function isOpen() {
+    return panelOpen();
+  }
+
+  // ---------------------------------------------------------------- 事件
+
+  global.addEventListener('room:open-panel', function (event) {
+    var panel = event && event.detail && event.detail.panel;
+    if (panel === 'vegplot') open();
+  });
+  global.addEventListener('room:close-panel', function () { close(); });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && isOpen()) close();
+  });
+
+  global.RoomVegPlot = {
+    open: open,
+    close: close,
+    isOpen: isOpen,
+    onRoomReady: onRoomReady,
+    onRoomCleanup: onRoomCleanup,
+    tick: function (sceneRef, delta) {
+      if (!scene || sceneRef !== scene) return;
+      tickAcc += Number(delta) || 0;
+      if (tickAcc < TICK_MS) return;
+      tickAcc = 0;
+      advanceStages();
+    },
+    // 给探针/调试用
+    _debug: {
+      till: till, sow: sow, water: water, fertilize: fertilize, harvest: harvest,
+      refresh: refresh, advanceStages: advanceStages,
+      state: function () {
+        return {
+          config: config,
+          entry: !!entry,
+          sprites: cropSprites.map(function (s) {
+            return {
+              visible: !!s.visible,
+              texture: s.texture ? s.texture.key : null,
+              x: Math.round(s.x),
+              y: Math.round(s.y),
+            };
+          }),
+          boxTop: entry ? Math.round(entry.sprite.y - config.targetSize[1] * plotScale()) : null,
+          bubble: bubble
+            ? {
+                visible: !!bubble.container.visible,
+                style: bubble.style,
+                x: Math.round(bubble.container.x),
+                y: Math.round(bubble.container.y),
+              }
+            : null,
+        };
+      },
+    },
+  };
+})(window);

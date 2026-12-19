@@ -1,0 +1,92 @@
+{
+  "plotId": "garden-veg-plot-1",
+  "slots": 6,
+  "targetSize": [
+    1618,
+    768
+  ],
+  "holes": [
+    {
+      "u": 0.2408,
+      "v": 0.2506,
+      "px": 34,
+      "srcX": 403.6,
+      "srcY": 349.1
+    },
+    {
+      "u": 0.5026,
+      "v": 0.2484,
+      "px": 44,
+      "srcX": 773.7,
+      "srcY": 347.7
+    },
+    {
+      "u": 0.762,
+      "v": 0.2496,
+      "px": 45,
+      "srcX": 1140.4,
+      "srcY": 348.5
+    },
+    {
+      "u": 0.2197,
+      "v": 0.5954,
+      "px": 48,
+      "srcX": 373.6,
+      "srcY": 572.2
+    },
+    {
+      "u": 0.5039,
+      "v": 0.5946,
+      "px": 48,
+      "srcX": 775.5,
+      "srcY": 571.7
+    },
+    {
+      "u": 0.78,
+      "v": 0.5961,
+      "px": 43,
+      "srcX": 1166.0,
+      "srcY": 572.7
+    }
+  ],
+  "bottoms": {
+    "idle": "v2-veg-plot-idle",
+    "tilled": "v2-veg-plot-tilled",
+    "sown": "v2-veg-plot-sown"
+  },
+  "sprites": {
+    "v2-veg-sprout": "sprout.png",
+    "v2-veg-grow-lettuce": "grow-lettuce.png",
+    "v2-veg-grow-shared": "grow-shared.png",
+    "v2-veg-grow-corn": "grow-corn.png",
+    "v2-veg-grow-pumpkin": "grow-pumpkin.png",
+    "v2-veg-ripe-lettuce": "ripe-lettuce.png",
+    "v2-veg-ripe-carrot": "ripe-carrot.png",
+    "v2-veg-ripe-corn": "ripe-corn.png",
+    "v2-veg-ripe-tomato": "ripe-tomato.png",
+    "v2-veg-ripe-pumpkin": "ripe-pumpkin.png"
+  },
+  "cropArt": {
+    "veg_lettuce": {
+      "grow": "v2-veg-grow-lettuce",
+      "ripe": "v2-veg-ripe-lettuce"
+    },
+    "veg_carrot": {
+      "grow": "v2-veg-grow-shared",
+      "ripe": "v2-veg-ripe-carrot"
+    },
+    "veg_corn": {
+      "grow": "v2-veg-grow-corn",
+      "ripe": "v2-veg-ripe-corn"
+    },
+    "veg_tomato": {
+      "grow": "v2-veg-grow-shared",
+      "ripe": "v2-veg-ripe-tomato"
+    },
+    "veg_pumpkin": {
+      "grow": "v2-veg-grow-pumpkin",
+      "ripe": "v2-veg-ripe-pumpkin"
+    }
+  },
+  "sproutKey": "v2-veg-sprout"
+}

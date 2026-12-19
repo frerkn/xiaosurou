@@ -43,6 +43,19 @@
     "v2-study-desk-back": "room/assets/room-v2/game/furniture/study-desk/back.webp",
 
     "v2-fridge-back": "room/assets/room-v2/game/furniture/fridge/back.png?v=fridge7",
-    "v2-veg-plot-back": "room/assets/room-v2/game/furniture/veg-plot/back.png?v=plot1"
+
+    "v2-veg-plot-idle": "room/assets/room-v2/game/furniture/veg-plot/idle.png?v=plot2",
+    "v2-veg-plot-tilled": "room/assets/room-v2/game/furniture/veg-plot/tilled.png?v=plot2",
+    "v2-veg-plot-sown": "room/assets/room-v2/game/furniture/veg-plot/sown.png?v=plot2",
+    "v2-veg-sprout": "room/assets/room-v2/game/furniture/veg-plot/sprout.png?v=plot2",
+    "v2-veg-grow-lettuce": "room/assets/room-v2/game/furniture/veg-plot/grow-lettuce.png?v=plot2",
+    "v2-veg-grow-shared": "room/assets/room-v2/game/furniture/veg-plot/grow-shared.png?v=plot2",
+    "v2-veg-grow-corn": "room/assets/room-v2/game/furniture/veg-plot/grow-corn.png?v=plot2",
+    "v2-veg-grow-pumpkin": "room/assets/room-v2/game/furniture/veg-plot/grow-pumpkin.png?v=plot2",
+    "v2-veg-ripe-lettuce": "room/assets/room-v2/game/furniture/veg-plot/ripe-lettuce.png?v=plot2",
+    "v2-veg-ripe-carrot": "room/assets/room-v2/game/furniture/veg-plot/ripe-carrot.png?v=plot2",
+    "v2-veg-ripe-corn": "room/assets/room-v2/game/furniture/veg-plot/ripe-corn.png?v=plot2",
+    "v2-veg-ripe-tomato": "room/assets/room-v2/game/furniture/veg-plot/ripe-tomato.png?v=plot2",
+    "v2-veg-ripe-pumpkin": "room/assets/room-v2/game/furniture/veg-plot/ripe-pumpkin.png?v=plot2"
   }
 }
