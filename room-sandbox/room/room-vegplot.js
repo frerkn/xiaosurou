@@ -1,5 +1,5 @@
 /* ============================================================================
- * room-vegplot.js — 花园小屋 · 菜畦 (2026-12-19, S2a)
+ * room-vegplot.js — 花园小屋 · 菜畦 (2026-12-19, S2a + S2b)
  * ============================================================================
  *
  * 【干什么】
@@ -7,6 +7,15 @@
  *     · 翻土 → 播种(6 个坑种同一种) → 浇水 → 收获 → 收完回未翻土
  *   地块上会实时长出作物 (发芽苗 / 中苗 / 成熟图), 需要浇水或能收获时,
  *   箱子头顶会冒一个小提醒浮标。
+ *
+ * 【S2b: AI 男娃也能照顾菜地】(2026-12-19)
+ *   AI 干的是【浇水 / 施肥 / 收获】三件事 (翻土、播种归用户管 —— 种什么由玩家定)。
+ *   本文件多干两件事:
+ *     ① describeStatus()  —— 把菜畦现状算出来 (「该浇水啦 / 可以收啦」),
+ *        宿主拿它拼进 AI 的提示词, AI 才知道该不该去。
+ *     ② onFurnitureAction() —— 人已经走到菜畦旁边了, 这里【真的干活】。
+ *   ⚠️ 动作表现先不做 (等用户画「浇水 / 翻土」素材) → 不配 ACTION_POSES,
+ *      人就只是【走到菜畦旁边站住】, 然后活儿干完。
  *
  * 【数据在哪】
  *   全部在【330 宿主】的 GardenDB (modules/garden-store.js):
@@ -56,11 +65,34 @@
   var tickAcc = 0;             // 距离上次查库过了多少毫秒
   var lastNotice = 0;          // 上次弹提示的时间 (防刷屏)
   var renderSeq = 0;           // 面板渲染序号 (异步渲染用, 防止两次渲染交叠)
+  var lastStatus = null;       // 最近一次算出来的菜畦现状 (给 AI 看的那份)
 
   // 地块三态 —— 跟 garden-catalog / 方案的约定一致
   var PLOT_IDLE = 'idle';
   var PLOT_TILLED = 'tilled';
   var PLOT_SOWN = 'sown';
+
+  // S2b: AI 能干的农活。跟 initial-state.json 里菜畦的 interactions 一致。
+  //   ⚠️ 翻土 / 播种【不在】里面 —— 种什么由玩家决定 (用户 2026-12-19 拍板)。
+  var FARM_ACTIONS = {
+    water: 'water',
+    fertilize: 'fertilize',
+    harvest: 'harvest',
+  };
+
+  /** 干完活说什么 (贴在屋里的状态条上) */
+  var FARM_NOTICE = {
+    water: ' 浇好了水, 菜接着长',
+    fertilize: ' 施了肥, 这一轮能多收一点',
+    harvest: ' 把菜收了, 放进冰箱',
+  };
+
+  /** 没干成说什么 */
+  var FARM_FAIL = {
+    water: ' 不用浇水 (地是湿的)',
+    fertilize: ' 没法施肥 (没肥料了)',
+    harvest: ' 还不能收 (没熟)',
+  };
 
   // ---------------------------------------------------------------- 小工具
 
@@ -175,6 +207,7 @@
     if (!scene || !config) return;
     entry = scene.furniture ? scene.furniture.get(PLOT_ID) : null;
     if (!entry) return;                 // 花园里没有这件家具 (老存档?) → 不管
+    ensureFarmInteractions();
     createCropSprites();
     createBubble();
     // 首次进菜地时白送几份肥料 (只送一次, 由库里的 meta 记住)
@@ -183,6 +216,26 @@
       store.ensureSeeded().catch(function () { /* 送不到就算了 */ });
     }
     refresh();
+  }
+
+  /**
+   * 菜畦的 interactions 里必须有这三个农活动作 —— 否则 RoomScene.performInteraction
+   * 第一步就 return false, AI 走过去也干不了活。
+   *
+   * 【为什么还要在这里补一遍】种子里写了不算完 ——
+   *   存档快照里那份 furniture 会把 entry.state.interactions 覆盖回去
+   *   (RoomScene 同步后端状态那段), 老存档里存的是 `[]` → 光改种子不顶用。
+   *   所以运行时再保证一次。
+   */
+  function ensureFarmInteractions() {
+    if (!entry || !entry.state) return;
+    var list = Array.isArray(entry.state.interactions) ? entry.state.interactions : [];
+    var changed = false;
+    for (var key in FARM_ACTIONS) {
+      if (!Object.prototype.hasOwnProperty.call(FARM_ACTIONS, key)) continue;
+      if (list.indexOf(key) < 0) { list.push(key); changed = true; }
+    }
+    if (changed) entry.state.interactions = list;
   }
 
   // ---------------------------------------------------------------- 作物层
@@ -609,6 +662,105 @@
       });
   }
 
+  // ---------------------------------------------------------------- AI 视角 (S2b)
+
+  /**
+   * 菜畦现状 —— 给 AI 看的。
+   *
+   * 【为什么不能直接看画面】AI 是靠文字提示词行动的, 它看不见 Phaser 画面。
+   *   那个「该浇水啦」的浮标是人眼看的, AI 一点都收不到。
+   *   → 这里把现状算成文字 + 一个动作名, 宿主拼进提示词。
+   *
+   * 【算法在哪】modules/garden-catalog.js 的 plotStatus() —— 纯函数,
+   *   沙盒通过 parent.GardenCatalog 调它, 全项目只有一份实现。
+   *
+   * @returns {Promise<object|null>} 现状快照; 读不到库就 null
+   */
+  function describeStatus() {
+    var store = hostStore();
+    var catalog = hostCatalog();
+    if (!store || !catalog || typeof catalog.plotStatus !== 'function') {
+      return Promise.resolve(null);
+    }
+    return Promise.all([
+      store.getPlot(PLOT_ID),
+      store.listCrops(PLOT_ID),
+      store.countOf(FERT_KEY),
+    ]).then(function (res) {
+      var plot = res[0];
+      var crops = res[1] || [];
+      var status = catalog.plotStatus(
+        crops,
+        plot ? plot.state : PLOT_IDLE,
+        Date.now(),
+        Number(res[2]) || 0
+      );
+      status.plotId = PLOT_ID;
+      lastStatus = status;
+      return status;
+    }).catch(function (err) {
+      console.warn('[菜畦] 读现状失败', err);
+      return null;
+    });
+  }
+
+  /**
+   * 干一桩农活 —— 先看状态对不对得上, 再动手。
+   * @returns {Promise<object>} {ok, action, reason?, status?}
+   */
+  function runFarmAction(action) {
+    var want = FARM_ACTIONS[action];
+    if (!want) return Promise.resolve({ ok: false, reason: 'unknown_action' });
+    return describeStatus().then(function (status) {
+      if (!status) return { ok: false, reason: 'no_status' };
+      // 状态对不上就不干 —— AI 挑错了, 或者情况刚变 (免得白跑一趟还把地搞乱)
+      var allowed = {
+        water: status.needsWater,
+        harvest: status.canHarvest,
+        fertilize: status.canFertilize,
+      };
+      if (!allowed[want]) {
+        return { ok: false, reason: 'not_needed', action: want, status: status };
+      }
+      var p = want === 'water' ? water()
+        : (want === 'fertilize' ? fertilize() : harvest());
+      return p.then(function (done) {
+        return { ok: !!done, action: want, status: status };
+      });
+    });
+  }
+
+  /**
+   * RoomScene 的钩子 —— 「人已经走到菜畦旁边了, 现在【真的干活】」。
+   *
+   * 【为什么干活不在 RoomScene 里】RoomScene 只管画面和走位,
+   *   它不知道菜长到哪、库存里还有几份肥料 —— 那些都在库和品种库里。
+   *   → 它只负责把人带过来, 活儿交给这里 (这里才有库的访问权)。
+   *
+   * 【动作表现先不做】不配 ACTION_POSES → 人只是走到菜畦旁边站住,
+   *   干完活再站回原样 (等用户画好「浇水」素材再加姿势)。
+   */
+  function onFurnitureAction(detail) {
+    if (!detail) return;
+    if (detail.furnitureId !== PLOT_ID) return;
+    var action = String(detail.interaction || '');
+    if (!FARM_ACTIONS[action]) return;
+    var actor = detail.actor || null;
+    var sceneRef = detail.scene || scene;
+    runFarmAction(action).then(function (result) {
+      if (sceneRef && typeof sceneRef.publishNotice === 'function') {
+        var who = (actor && actor.state && actor.state.displayName) || '他';
+        sceneRef.publishNotice(who + (result.ok
+          ? (FARM_NOTICE[action] || ' 干完活了')
+          : (FARM_FAIL[action] || ' 没干成')));
+      }
+      // 干完活人就回到站着 —— 别一直卡在「浇水」这个动作上
+      if (actor && sceneRef && typeof sceneRef.restoreActorFootAnchor === 'function') {
+        sceneRef.restoreActorFootAnchor(actor);
+      }
+    });
+  }
+
   // ---------------------------------------------------------------- 面板
 
   var CSS = [
@@ -1013,6 +1165,10 @@
     isOpen: isOpen,
     onRoomReady: onRoomReady,
     onRoomCleanup: onRoomCleanup,
+    // S2b: 给 RoomScene / RoomServiceClient 用的三个接口
+    describeStatus: describeStatus,
+    runFarmAction: runFarmAction,
+    onFurnitureAction: onFurnitureAction,
     tick: function (sceneRef, delta) {
       if (!scene || sceneRef !== scene) return;
       tickAcc += Number(delta) || 0;
@@ -1028,6 +1184,8 @@
         return {
           config: config,
           entry: !!entry,
+          lastStatus: lastStatus,
+          interactions: entry && entry.state ? entry.state.interactions : null,
           sprites: cropSprites.map(function (s) {
             return {
               visible: !!s.visible,

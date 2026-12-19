@@ -285,6 +285,12 @@ const INTERACTION_ACTIONS = {
   bathe: "bathing",
   scrub: "scrubbing",
   cook: "cooking",
+  // 2026-12-19 (S2b): 菜畦的农活 —— AI 男娃去浇水/施肥/收菜。
+  //   ⚠️ 这三个【故意不配 ACTION_POSES】—— 不配 = 不需要动作贴图,
+  //   actorSupportsInteraction 直接放行, 人就走到菜畦旁边站住 (等用户画好「浇水」素材再补)。
+  water: "watering",
+  fertilize: "fertilizing",
+  harvest: "harvesting",
 };
 const ACTION_BADGES = {
   sleeping: "Zzz",
@@ -296,6 +302,9 @@ const ACTION_BADGES = {
   bathing: "泡澡",
   scrubbing: "搓泡泡",
   cooking: "做饭",
+  watering: "浇水",
+  fertilizing: "施肥",
+  harvesting: "收获",
 };
 const ACTION_POSES = {
   sleep: { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
@@ -434,7 +443,8 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-18: 客厅加冰箱 home-fridge-1 (贴墙摆, 底边跟沙发齐平) → v=23 破缓存
       // 2026-12-18: 冰箱挪进「吧台 + 橱柜左端」的缺口, 缩到 scale 0.43 (显示高 461, 略高于橱柜 432)
       //            位置 x=113 y=1600, footprint 0,90,13,10 → v=24 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=36`);
+      // 2026-12-19 (S2b): 菜畦加 interactions (water/fertilize/harvest) —— AI 男娃能去干活了 → v=37 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=37`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -3758,11 +3768,40 @@ export class RoomScene extends Phaser.Scene {
     this.refreshFurnitureActionVisual(furnitureId);
     if (!actor.activeFurnitureAction) actor.sprite.setTint(0xffedcf);
     this.syncActorDecorations(actor);
+    // 2026-12-19 (S2b): 农活类交互 —— 人已经走到菜畦旁边了, 该【真的干活】了。
+    //   干活的是 room-vegplot.js (它才有库和算法的访问权), 这里只递个话。
+    this.runFurnitureSideEffect(actor, entry, interaction);
     if (options.publish !== false) this.publishState();
     const style = this.characterPack.roles[actor.state.id];
     const actorName = actor.state.displayName || style?.displayName || actor.state.id;
     if (options.notice !== false) {
       this.publishNotice(`${actorName} 正在使用${this.furnitureLabel(entry.state)}`);
+    }
+  }
+
+  /**
+   * 家具交互的「副作用」—— 交互本身只是让角色摆个姿势,
+   * 真正改变世界状态的那部分在这里做。
+   *
+   * 【2026-12-19 (S2b) 菜畦的农活】
+   *   浇水 / 施肥 / 收获: 人走到菜畦旁边 (performInteraction → finishMovement
+   *   → executeFurnitureAction) 之后, 活儿才真的干。
+   *   干活的是 room-vegplot.js —— 它才有 GardenStore / GardenCatalog 的访问权
+   *   (RoomScene 只管画面和走位, 不知道菜长到哪、肥料还剩几份)。
+   *   没注册 side effect 的家具 → 什么都不发生 (跟以前一样)。
+   */
+  runFurnitureSideEffect(actor, entry, interaction) {
+    const veg = globalThis.RoomVegPlot;
+    if (!veg || typeof veg.onFurnitureAction !== "function") return;
+    try {
+      veg.onFurnitureAction({
+        interaction,
+        furnitureId: entry.state.id,
+        actor,
+        scene: this,
+      });
+    } catch (error) {
+      console.warn("[RoomScene] 家具副作用执行失败", error);
     }
   }
 

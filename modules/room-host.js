@@ -90,6 +90,10 @@
     scrubbing: '搓泡泡',
     cook: '做饭',
     scrub: '搓泡泡',
+    // 2026-12-19 (S2b): 菜畦农活
+    water: '浇水',
+    fertilize: '施肥',
+    harvest: '收菜',
     sleep_together: '一起睡觉',
     rest_together: '一起休息',
     sit_together: '一起坐着',
@@ -109,7 +113,41 @@
     bathe: '泡澡',
     scrub: '搓泡泡',
     cook: '做饭',
+    // 2026-12-19 (S2b): 菜畦农活 —— AI 男娃能去浇水/施肥/收菜
+    water: '浇水',
+    fertilize: '施肥',
+    harvest: '收菜',
   };
+
+  /**
+   * 菜畦现状 -> 给 AI 看的一段话 (2026-12-19 S2b)。
+   *
+   * 【为什么要有】光告诉 AI「菜畦可以浇水」不够 —— 它不知道【现在】该不该去。
+   *   状态由沙盒的 RoomServiceClient.houseMap() 算好挂在家具的 status 字段上。
+   * @returns {string} 空串 = 没状态 / 不用管
+   */
+  function formatFarmStatus(houseMap) {
+    if (!Array.isArray(houseMap) || !houseMap.length) return '';
+    for (var i = 0; i < houseMap.length; i++) {
+      var room = houseMap[i];
+      if (!room) continue;
+      var list = room.furniture || [];
+      for (var j = 0; j < list.length; j++) {
+        var f = list[j];
+        if (!f || !f.status || !f.status.hasCrop) continue;
+        var status = f.status;
+        var roomName = ROOM_LABELS[room.roomId] || room.roomId || '';
+        var base = roomName + '的' + (f.label || '菜畦');
+        if (!status.urgentAction) {
+          return '- ' + base + '：' + (status.message || '不用管') + '。';
+        }
+        var verb = INTERACTION_LABELS[status.urgentAction] || status.urgentAction;
+        return '- **' + base + '**：' + (status.message || '需要干活')
+          + '。需要的话可以用 ' + status.urgentAction + '（' + verb + '）。';
+      }
+    }
+    return '';
+  }
 
   /**
    * 家具 id -> {label, roomId}。
@@ -769,6 +807,15 @@
       }
     }
 
+    // ---- ③.5 菜畦现状 (2026-12-19 S2b) ----
+    //   你在小屋里说的话也会让男娃去照顾菜地 —— 所以主聊天这条线也要知道菜地怎么样了。
+    //   数据从 houseMap 里带上来 (沙盒 RoomServiceClient.houseMap 挂的 status)。
+    var farmHint = formatFarmStatus(houseMap);
+    if (farmHint) {
+      lines.push('');
+      lines.push(farmHint);
+    }
+
     // ---- ④ 当前房间的门 ----
     if (describe.doors && describe.doors.length) {
       lines.push('- 能走的门：');
@@ -800,7 +847,8 @@
           for (var hf = 0; hf < hFurn.length; hf++) {
             var hItem = hFurn[hf];
             var hActs = (hItem.interactions && hItem.interactions.length) ? hItem.interactions.join(' / ') : '';
-            hLines.push(hItem.label + (hActs ? '（可以：' + hActs + '）' : ''));
+            var hStatus = (hItem.status && hItem.status.message) ? ' —— ' + hItem.status.message : '';
+            hLines.push(hItem.label + (hActs ? '（可以：' + hActs + '）' : '') + hStatus);
           }
           lines.push('  · ' + hLabel + (hIsHere ? '（你现在就在这儿）' : '') + '：' + hLines.join('、'));
         }

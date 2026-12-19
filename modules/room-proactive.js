@@ -88,7 +88,11 @@
     toggle_tv: '看电视',
     bathe: '泡澡',
     scrub: '搓泡泡',
-    cook: '做饭'
+    cook: '做饭',
+    // 2026-12-19 (S2b): 菜畦农活
+    water: '浇水',
+    fertilize: '施肥',
+    harvest: '收菜'
   };
 
   /**
@@ -108,7 +112,11 @@
     cook: (f) => '在' + f + '前做饭',
     work: (f) => '在' + f + '上忙活',
     read: (f) => '在' + f + '上看书',
-    toggle_tv: (f) => '看' + f
+    toggle_tv: (f) => '看' + f,
+    // 2026-12-19 (S2b): 菜畦农活的播报 —— 第一人称, 跟别的动作一个句式
+    water: (f) => '给' + f + '浇水',
+    fertilize: (f) => '给' + f + '施肥',
+    harvest: (f) => '把' + f + '的菜收了'
   };
 
   /** 角色活动状态 -> 中文 (RoomServiceClient.ACTIVITY_BY_ACTION 那套名字)。 */
@@ -124,7 +132,11 @@
     bathing: '在泡澡',
     scrubbing: '在搓泡泡',
     scrub: '在搓泡泡',
-    cook: '在做饭'
+    cook: '在做饭',
+    // 2026-12-19 (S2b): 菜畦农活
+    water: '在浇水',
+    fertilize: '在施肥',
+    harvest: '在收菜'
   };
 
   function roomLabel(roomId) {
@@ -150,6 +162,7 @@
    */
   function formatHouseMap(houseMap) {
     const lines = [];
+    const farmLines = [];
     lines.push('# 这屋都有啥 (所有房间 · 能用的东西)');
     if (!Array.isArray(houseMap) || !houseMap.length) {
       lines.push('（暂时读不到屋里的家具清单 —— 这一轮就在原地待着。）');
@@ -168,10 +181,42 @@
           const label = INTERACTION_LABELS[name];
           return label ? name + '（' + label + '）' : name;
         });
-        lines.push('  · ' + item.label + '（' + item.id + '）—— 可以：' + acts.join(' / '));
+        // 2026-12-19 (S2b): 菜畦是【有状态的】家具 —— 现在该浇水 / 能收 / 不用管。
+        //   ⚠️ 光写「可以浇水」不够: AI 不知道现在该不该去, 只能瞎挑 → 白跑一趟。
+        //   状态是宿主 (沙盒 RoomServiceClient.houseMap) 算好带上来的。
+        const statusLine = formatFurnitureStatus(item, room.roomId);
+        if (statusLine) farmLines.push(statusLine);
+        lines.push('  · ' + item.label + '（' + item.id + '）—— 可以：' + acts.join(' / ')
+          + (statusLine ? ' —— ' + statusLine : ''));
       }
     }
+    // 单独拎一段放到最前面: 需要干活的提示要够显眼, 不然 AI 会 buried 在家具清单里看不见。
+    if (farmLines.length) {
+      const out = [];
+      out.push('【现在屋里需要你动手的事】');
+      for (const l of farmLines) out.push(l);
+      out.push('');
+      out.push(lines.join('\n'));
+      return out.join('\n');
+    }
     return lines.join('\n');
+  }
+
+  /**
+   * 一件家具的【现状】—— 只处理带 status 的家具 (目前只有菜畦)。
+   *
+   * @returns {string} 给 AI 看的那句提示; 没状态 / 不用管 → 空串
+   */
+  function formatFurnitureStatus(item, roomId) {
+    const status = item && item.status;
+    if (!status) return '';
+    const label = roomLabel(roomId) + '的' + (item.label || '菜畦');
+    if (!status.hasCrop) return label + '：' + (status.message || '现在是空的');
+    const action = status.urgentAction;
+    if (!action) return label + '：' + (status.message || '不用管');
+    const verb = INTERACTION_LABELS[action] || action;
+    return label + '：' + (status.message || '需要干活')
+      + ' —— 你可以用 ' + action + '（' + verb + '）';
   }
 
   /** 「我现在在哪 / 在干什么」—— AI 得知道自己现在的状态, 才知道该不该接着睡。 */
@@ -550,8 +595,11 @@ ${(p && p.houseMapText) || ''}
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
 1. **必须挑一个房间 + 那间房里的一件东西和它的交互**, 只能挑一个。
    只能从上面「这屋都有啥」那张表里挑 —— 别自己编家具名, 也别挑没列出来的东西。
-2. 别站着发呆: 走过去、坐下、躺下、泡个澡, 像个真住在屋里的人那样过日子。
-3. 写一句你此刻的【心里话】—— 为什么想做这件事 / 你心里在想什么。
+2. 🔴 **先看「现在屋里需要你动手的事」那一段** —— 有的话, 这一轮就去办那件事,
+   别挑别的。那是你自己种的菜: 渴了要浇水 (不浇就停止生长)、熟了要收 (不收就白长)。
+   办完再挑点别的坐坐歇歇也成, 但菜地的事优先。
+3. 别站着发呆: 走过去、坐下、躺下、泡个澡, 像个真住在屋里的人那样过日子。
+4. 写一句你此刻的【心里话】—— 为什么想做这件事 / 你心里在想什么。
    最多一句, 要短, 像心里嘀咕一句; 别写成对用户说的话, 也别写汇报。
    不写也行 (那就只做动作)。
 
@@ -909,6 +957,12 @@ ${(p && p.houseMapText) || ''}
    * 【什么时候不送】
    *   用户正在小屋里看着 → 不切画面 (切了用户的视野就变了, 糖糖也会瞬移过去)。
    *   这时候就只在当前这间屋里做, 别的房间下一轮再说。
+   *
+   * 🔴 2026-12-19 (S2b) 农活的例外:
+   *   菜畦的「浇水/施肥/收获」是【有状态驱动的急事】—— 渴了不浇就停止生长,
+   *   熟了不收就白长。所以这种情况用户正在看着时也【照做】:
+   *   男娃走过去浇水, 用户正好看着 —— 这本来就是用户想要的画面。
+   *   (判据: 家具带 status 且 status.urgentAction === 这次要做的交互)
    */
   async function runAutonomyActions(actions, houseMap, currentRoomId) {
     if (!Array.isArray(actions) || !actions.length) return [];
@@ -920,12 +974,18 @@ ${(p && p.houseMapText) || ''}
       let roomId = currentRoomId;
       if (action && action.action === 'use' && action.furnitureId) {
         const targetRoom = roomOfFurniture(houseMap, action.furnitureId);
-        if (targetRoom && currentRoomId && targetRoom !== currentRoomId) {
-          if (visible) {
-            console.log('[花园小屋] 用户正在屋里看着, 不换房间 —— 这一轮只在'
-              + roomLabel(currentRoomId) + '里做');
-            results.push({ action: action, ok: false, roomId: currentRoomId, skipped: 'user_watching' });
-            continue;
+        const needTravel = !!(targetRoom && currentRoomId && targetRoom !== currentRoomId);
+        // 农活急事 (渴了/熟了): 用户正看着也去 —— 这是他自己种的菜, 拖着不干会真出事。
+        const urgentFarm = needTravel && isUrgentFarmAction(houseMap, action);
+        if (needTravel && visible && !urgentFarm) {
+          console.log('[花园小屋] 用户正在屋里看着, 不换房间 —— 这一轮只在'
+            + roomLabel(currentRoomId) + '里做');
+          results.push({ action: action, ok: false, roomId: currentRoomId, skipped: 'user_watching' });
+          continue;
+        }
+        if (needTravel) {
+          if (urgentFarm) {
+            console.log('[花园小屋] 菜地正需要 ' + action.interaction + ' —— 用户在屋里也去');
           }
           const moved = await window.gardenRoomTravel(targetRoom);
           if (!moved || !moved.ok) {
@@ -942,6 +1002,17 @@ ${(p && p.houseMapText) || ''}
       results.push({ action: action, ok: !!(first && first.ok), roomId: roomId, raw: first || null });
     }
     return results;
+  }
+
+  /**
+   * 这个动作是不是「菜畦此刻正需要干的那件事」。
+   * @returns {boolean}
+   */
+  function isUrgentFarmAction(houseMap, action) {
+    if (!action || action.action !== 'use' || !action.interaction) return false;
+    const found = furnitureOf(houseMap, action.furnitureId);
+    if (!found || !found.item || !found.item.status) return false;
+    return found.item.status.urgentAction === action.interaction;
   }
 
   // ---------------------------------------------------------------- 单次巡视
@@ -1181,6 +1252,7 @@ ${(p && p.houseMapText) || ''}
     isSleepingState: isSleepingState,
     roomOfFurniture: roomOfFurniture,
     furnitureOf: furnitureOf,
+    isUrgentFarmAction: isUrgentFarmAction,
     describeAutonomyAction: describeAutonomyAction,
     broadcastAutonomyAction: broadcastAutonomyAction,
     isMainChatBusy: isMainChatBusy,

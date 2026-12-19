@@ -79,7 +79,11 @@
         }
       ],
       "interactiveLayer": "back",
-      "interactions": [],
+      "interactions": [
+        "water",
+        "fertilize",
+        "harvest"
+      ],
       "textureState": "idle",
       "openPanel": "vegplot",
       "hitRect": {

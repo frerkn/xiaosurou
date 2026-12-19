@@ -1,6 +1,6 @@
 // ============================================================
 // modules/garden-catalog.js
-// 花园小屋二期 · 品种库（单一真相源）  v0.1.0 · 2026-12-19
+// 花园小屋二期 · 品种库（单一真相源）  v0.2.0 · 2026-12-19
 // ============================================================
 //
 // 【为什么要有这个文件】
@@ -22,6 +22,13 @@
 //      → WATER_FACTOR 整个删掉了。
 //   ③ 时长整体 ×3 (用户: 「十几个小时就熟了, 那不是等于天天有菜收? 吃的完吗?」)
 //      生菜 30 / 胡萝卜 39 / 玉米 42 / 番茄 51 / 南瓜 66 小时。
+//
+// 【v0.2.0 (2026-12-19) S2b —— AI 男娃能照顾菜地】
+//   新增 plotStatus() —— 菜畦【现状】(纯函数)。
+//   之前 AI 只知道「菜畦可以浇水/施肥/收获」(那是家具的 interactions),
+//   不知道【现在该不该去】—— 提示词里没有状态, AI 就只能瞎挑或者干脆不挑。
+//   → plotStatus 把「长到哪了 / 要不要浇水 / 能不能收」算成一句话 + 一个动作名,
+//     宿主把它拼进提示词, AI 自己就能决定去不去干活、干什么。
 //
 // 【每个品种要做什么】
 //   ① 在下面加一条配置 ② 加它的贴图 ③ 完成。
@@ -481,6 +488,91 @@
     return times * FERT_BONUS;
   }
 
+  /**
+   * 菜畦现状 —— 【给 AI 看的】(决定他去不去干活、去干什么)。
+   *
+   * 【为什么必须有】(2026-12-19, S2b)
+   *   家具的 interactions 只能告诉 AI「菜畦【可以】浇水/施肥/收获」,
+   *   告诉不了他「【现在】该不该去」。少了这一层, AI 面对菜畦只有两个选择:
+   *   瞎挑一个 (大概率白跑一趟), 或者干脆不理它。
+   *   → 这里算出一句话 (message) + 一个该做的动作 (urgentAction), 宿主拼进提示词即可。
+   *
+   * 【纯函数】不读库不写库 —— 沙盒那边通过 parent.GardenCatalog 调同一个实现,
+   *   全项目只有这一份算法 (跟 plotWater / plotHarvestYield 一样)。
+   *
+   * 【优先级】熟了先收 > 该浇水 > 施肥
+   *   · 熟了不收 → 这一轮白种了 (浪费)
+   *   · 干了 → 时间【完全不走】, 菜根本不长 (最急)
+   *   · 施肥 → 只加产量, 不影响生长 → 最后再说
+   *
+   * @param {Array}  crops      这一块地的 6 个坑 (store.listCrops 的结果)
+   * @param {string} plotState  地块状态 (idle / tilled / sown)
+   * @param {number} now        当前时间戳
+   * @param {number} fertHave   库存里还剩几份肥料
+   * @returns {object} 现状快照 (见下面的字段)
+   */
+  function plotStatus(crops, plotState, now, fertHave) {
+    const list = Array.isArray(crops) ? crops : [];
+    const status = {
+      plotState: plotState || 'idle',
+      hasCrop: list.length > 0,
+      cropName: null,
+      stageName: null,
+      needsWater: false,
+      canHarvest: false,
+      canFertilize: false,
+      fertHave: Math.max(0, Number(fertHave) || 0),
+      fertUsed: 0,
+      urgentAction: null,     // 'harvest' / 'water' / 'fertilize' / null
+      message: '',            // 给 AI 看的一句话
+    };
+
+    // 地里没东西 —— 种什么归用户管, AI 不用去
+    if (!status.hasCrop) {
+      status.message = status.plotState === 'tilled'
+        ? '菜畦已经翻好土, 还没播种 (种什么归用户管)'
+        : '菜畦是空的, 什么都没种';
+      return status;
+    }
+
+    let def = null;
+    let allRipe = true;
+    let needWater = false;
+    let stageName = null;
+    let fertUsed = 0;
+    for (const row of list) {
+      const st = plotSlotState(row, now);
+      if (!st.ok) { allRipe = false; continue; }
+      def = st.def;
+      if (!st.mature) allRipe = false;
+      if (st.needsWater) needWater = true;
+      if (!stageName) stageName = st.stageName;
+      fertUsed = Math.max(fertUsed, st.fertCount || 0);
+    }
+
+    const name = def ? def.name : '菜';
+    status.cropName = name;
+    status.stageName = stageName;
+    status.needsWater = needWater;
+    status.canHarvest = allRipe;
+    status.fertUsed = fertUsed;
+    status.canFertilize = status.fertHave > 0 && fertUsed < FERT_MAX_PER_ROUND;
+
+    if (allRipe) {
+      status.urgentAction = 'harvest';
+      status.message = '菜畦里的' + name + '熟了, 可以收了';
+    } else if (needWater) {
+      status.urgentAction = 'water';
+      status.message = '菜畦里的' + name + '渴了 (时间停在原地没长), 该浇水';
+    } else if (status.canFertilize) {
+      status.urgentAction = 'fertilize';
+      status.message = '菜畦里的' + name + '正在长, 可以施一次肥 (这一轮每坑多收 1 个)';
+    } else {
+      status.message = '菜畦里的' + name + '正在长, 不用管';
+    }
+    return status;
+  }
+
   // ============================================================
   // 6. 对外 API
   // ============================================================
@@ -547,6 +639,7 @@
     plotAfterHarvest,
     plotFertilize,
     plotFertBonus,
+    plotStatus,
   };
 
   window.GardenCatalog = api;

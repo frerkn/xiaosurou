@@ -4575,7 +4575,32 @@
 //   ?v= bump: room-sandbox/index.html 里 room-vegplot.js 0.1.0->0.1.5;
 //     room-sandbox/room/main.js 里 furniture-manifest.json furniture21->furniture22。
 
-const CACHE_VERSION = 'v0.2.284.0';
+// v0.2.285.0 (2026-12-19): S2b —— AI 男娃会自己去照顾菜地了 (浇水 / 施肥 / 收获)
+//   【用户原话】「那些浇水, 翻土, 播种的操作 AI 男娃如何操作? 如何获得状态提醒?
+//     这些做了吗? 他会在巡视的时候选择自己去照顾菜地吗?」
+//   → 之前三个缺口, 这次全补上:
+//   ① AI 看不见菜畦: 家具清单只列【带 interactions】的家具, 而菜畦种子写的是 [] →
+//      他压根不知道这块地能干活。现在种子写上 water/fertilize/harvest
+//      (翻土/播种【故意不给】—— 种什么由玩家决定)。
+//   ② AI 拿不到状态: 提示词里只说「菜畦可以浇水」, 不说【现在该不该浇】→ 只能瞎挑。
+//      新增 garden-catalog.plotStatus() (纯函数), 算出「渴了/熟了/能施肥/不用管」
+//      + 一个 urgentAction; 沙盒 houseMap() 把它挂到家具上带上来
+//      (houseMap 因此变成 async, 调用方只有 embed-bridge 一处, 不受影响)。
+//   ③ use 直接报错: performInteraction 第一步查 INTERACTION_ACTIONS, 没有 water/fertilize/
+//      harvest 就 return false。现在补上这三个 action —— 【故意不配 ACTION_POSES】
+//      → actorSupportsInteraction 直接放行 → 不需要动作贴图, 人只是走到菜畦旁边站住
+//      (用户还没画「浇水」素材, 动作表现留到素材齐了再加)。
+//   · 到位之后【真的干活】: RoomScene.executeFurnitureAction 加 runFurnitureSideEffect 钩子
+//     → room-vegplot.js 的 onFurnitureAction() 落地 (浇水/施肥/收获都走它, 逻辑只有一份)。
+//   · 提示词里单独拎一段「现在屋里需要你动手的事」放最前面 + 一条优先级规则
+//     (菜地的事优先, 别挑别的)。
+//   · 农活急事可以穿「用户在屋里看着就不换房间」那条门禁 —— 不然他永远等不到你离开才浇水。
+//   ?v= bump: index.html garden-catalog 0.1.0->0.2.0, room-host 0.4.10->0.4.11,
+//     room-proactive 0.2.10->0.2.11; room-sandbox/index.html room-vegplot 0.1.5->0.2.0,
+//     main.js pose108->pose109; room-sandbox/room/main.js RoomServiceClient store10->store11,
+//     RoomScene pose99->pose100; garden/initial-state.json v=36->37 (加了 interactions)。
+
+const CACHE_VERSION = 'v0.2.285.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

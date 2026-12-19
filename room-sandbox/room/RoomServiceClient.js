@@ -77,7 +77,54 @@ const ACTIVITY_BY_ACTION = {
   watching_tv: "watch_tv",
   scrubbing: "scrub",
   cooking: "cook",
+  // 2026-12-19 (S2b): 菜畦农活 —— 走到菜畦旁边干完就结束 (不配动作贴图),
+  //   这里照样给个活动名, 否则角色卡上会显示英文 "watering"。
+  watering: "water",
+  fertilizing: "fertilize",
+  harvesting: "harvest",
 };
+
+/** 菜畦的家具 id (跟 garden/initial-state.json 对上) */
+const VEG_PLOT_ID = "garden-veg-plot-1";
+
+/**
+ * 读菜畦现状 (S2b) —— 给 AI 看的「该不该去干活」。
+ *
+ * 【为什么在这里读】houseMap() 要把状态带给宿主, 而菜畦模块 (room-vegplot.js)
+ *   只在花园这间房被装进场景时才挂上 entry。可 houseMap 是【全屋】清单 ——
+ *   用户在客厅时花园根本没加载, 那菜畦模块里什么都没挂。
+ *   → 所以这里自己读一次宿主 GardenDB + 品种库算 (跟沙盒是不是在花园无关)。
+ *
+ * ⚠️ 读不到就返回 null —— 宿主那边会显示「菜畦状态读不到」, 而不是假装「不用管」。
+ */
+async function readVegPlotStatus() {
+  try {
+    const w = (typeof window !== "undefined") ? window : globalThis;
+    let host = w;
+    try {
+      if (w.parent && w.parent !== w && w.parent.GardenStore) host = w.parent;
+    } catch (e) { /* 跨域就用自己的 */ }
+    const store = host.GardenStore;
+    const catalog = host.GardenCatalog;
+    if (!store || !catalog || typeof catalog.plotStatus !== "function") return null;
+    const [plot, crops, fertHave] = await Promise.all([
+      store.getPlot(VEG_PLOT_ID),
+      store.listCrops(VEG_PLOT_ID),
+      store.countOf("fert_general"),
+    ]);
+    const status = catalog.plotStatus(
+      crops || [],
+      plot ? plot.state : "idle",
+      Date.now(),
+      Number(fertHave) || 0,
+    );
+    status.plotId = VEG_PLOT_ID;
+    return status;
+  } catch (e) {
+    console.warn("[小屋] 菜畦现状读不到", e);
+    return null;
+  }
+}
 
 export class RoomServiceClient {
   constructor() {
@@ -652,12 +699,20 @@ export class RoomServiceClient {
    *   preload 阶段就把 home/bedroom/study/bathroom/garden 的 initial-state
    *   全部 load.json 进了 cache (键 `room-<roomId>-initial`), 所以这里
    *   只是读缓存, 不发网络请求。
+   *
+   * 【2026-12-19 (S2b) 菜畦带状态】
+   *   光说「菜畦可以浇水」没用 —— AI 得知道【现在】该不该去。
+   *   所以这里额外把菜畦的现状 (该浇水 / 能收 / 不用管) 挂上去。
+   *   状态从 room-vegplot.js 要 (它读的是宿主 GardenDB, 跟这间房是不是花园无关)。
+   *   ⚠️ 这让 houseMap() 变成 async —— 调用方只有 embed-bridge.js 一处,
+   *      它是 Promise.resolve(client.houseMap()), 异步没问题。
    */
-  houseMap() {
+  async houseMap() {
     const scene = this.scene();
     if (!scene) throw new Error("room_scene_not_ready");
     const bundleRooms = scene.roomBundle?.rooms ?? [];
     const rooms = [];
+    const vegStatus = await readVegPlotStatus();
     for (const bundleRoom of bundleRooms) {
       const roomId = bundleRoom.roomId;
       const initial = scene.cache?.json?.get(`room-${roomId}-initial`);
@@ -688,6 +743,8 @@ export class RoomServiceClient {
           label: typeof scene.furnitureLabel === "function" ? scene.furnitureLabel(item) : item.id,
           interactions: interactions.slice(),
           petInteractions,
+          // 菜畦是【有状态的】家具 —— 只有它带 status (别的家具 status = null)
+          status: item.id === VEG_PLOT_ID ? vegStatus : null,
         });
       }
       const doors = (initial.doors ?? []).map((door) => ({
