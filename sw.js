@@ -4417,7 +4417,24 @@
 //     RoomScene.js 里 initial-state.json v=30->v=31;
 //     room-sandbox/index.html 里 main.js pose100->pose101。
 
-const CACHE_VERSION = 'v0.2.268.0';
+// v0.2.269.0 (2026-12-19): 橱柜 / 吧台 / 吧凳 的摆位写进种子
+//   (用户: 「把橱柜、吧台、吧凳你刚摆的新位置也一起记进种子」)
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— 3 件家具 position /
+//     footprint / default_position / default_footprint 按用户建造模式里的摆位写回:
+//     · home-kitchen-cabinet-1 (405,1610) -> (421,1613)  fp(-2,74,54,27) -> (-1,74,54,27)
+//     · home-coffee-bar-1      (164,1495) -> (166,1440)  fp(0,50,21,44)  -> (0,47,21,44)
+//     · home-stool-1           (382,1293) -> (368,1356)  fp(15,52,17,29) -> (14,56,17,29)
+//     footprint 用 RoomScene.layoutFromDefinition 的同一套算法推, 并校验占地区间
+//     中心跟 position 对齐 (差半格以内)。
+//     ⚠️ 冰箱 home-fridge-1 这次一个字没动。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: main.js 里 RoomScene.js pose92->pose93;
+//     RoomScene.js 里 initial-state.json v=31->v=32;
+//     room-sandbox/index.html 里 main.js pose101->pose102。
+
+const CACHE_VERSION = 'v0.2.269.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
