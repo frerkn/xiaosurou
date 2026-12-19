@@ -968,30 +968,31 @@
     body.innerHTML = '';
     badge.classList.remove('vp-busy');
 
-    // ---- 未翻土 ----
-    if (plotState === PLOT_IDLE || !crops.length) {
+    // 【2026-12-20 修】以前这里的条件是 `plotState === PLOT_IDLE || !crops.length`,
+    //   可「刚翻完土」正好就是【没有作物】的状态 → 被当成「未翻土」,
+    //   面板永远停在「翻 土」, 下面那个「选种 + 播种」的分支永远走不到
+    //   (用户 2026-12-20 实测:「我要浇水翻土这些操作有没有按钮可以点?」→ 翻完土就卡住了)。
+    //   现在按【地块状态】分, 不按「有没有作物」分。
+    var noCrops = !crops.length;
+    if (noCrops && plotState !== PLOT_TILLED) {
       badge.textContent = '未翻土';
       body.innerHTML = '<div class="vp-empty"><b>这块地还没翻土</b>'
         + '翻好了土才能播种。<br>翻一次土能种一茬，收完再翻一次。</div>';
       fertBox.innerHTML = fertHtml(fertCount, 0);
       actionBtn.textContent = '翻 土';
+      actionBtn.disabled = false;
       actionBtn.onclick = function () { till().then(function () { renderPanel(); }); };
       return;
     }
-
-    var def = catalog.getItem(crops[0].itemKey);
-    var first = catalog.plotSlotState(crops[0], now);
-    var allRipe = true;
-    var needWater = false;
-    var states = [];
-    for (var i = 0; i < crops.length; i += 1) {
-      var st = catalog.plotSlotState(crops[i], now);
-      states.push(st);
-      if (!st.mature) allRipe = false;
-      if (st.needsWater) needWater = true;
+    if (noCrops) {
+      // 已翻土、还没播种 → 走下面「选种 + 播种」那段
+      plotState = PLOT_TILLED;
     }
 
     // ---- 已翻土 (还没种) ----
+    // ⚠️ 这段必须在【碰 crops[0] 之前】—— 刚翻完土时 crops 是空的,
+    //    先取 crops[0].itemKey 会直接抛异常, 面板就卡在「未翻土」不动了
+    //    (2026-12-20 用户实测: 翻完土就点不了播种)。
     if (plotState === PLOT_TILLED) {
       badge.textContent = '已翻土';
       var sec0 = document.createElement('div');
@@ -1027,11 +1028,24 @@
 
       fertBox.innerHTML = fertHtml(fertCount, 0);
       actionBtn.textContent = '播 种';
+      actionBtn.disabled = false;
       actionBtn.onclick = function () {
         actionBtn.disabled = true;
         sow(selectedItemKey).then(function () { renderPanel(); });
       };
       return;
+    }
+
+    var def = catalog.getItem(crops[0].itemKey);
+    var first = catalog.plotSlotState(crops[0], now);
+    var allRipe = true;
+    var needWater = false;
+    var states = [];
+    for (var i = 0; i < crops.length; i += 1) {
+      var st = catalog.plotSlotState(crops[i], now);
+      states.push(st);
+      if (!st.mature) allRipe = false;
+      if (st.needsWater) needWater = true;
     }
 
     // ---- 已播种 ----
@@ -1084,13 +1098,29 @@
 
     var bonus = catalog.plotFertBonus(crops[0]);
     fertBox.innerHTML = fertHtml(fertCount, bonus);
-    actionBtn.textContent = allRipe ? '收 获' : (needWater ? '浇 水' : '浇 水');
-    actionBtn.disabled = false;
-    actionBtn.onclick = function () {
+    // 【主按钮按状态给】(2026-12-20 修)
+    //   以前两个分支都写「浇 水」→ 菜正在长、地是湿的时候, 按钮还在那写着浇水,
+    //   点了却什么都不发生 (plotWater 对「已在跑」的段返回 null), 看着像坏了。
+    //   现在: 熟了→收获 / 干了→浇水 / 正在长→明确说「正在长」, 按钮禁用。
+    if (allRipe) {
+      actionBtn.textContent = '收 获';
+      actionBtn.disabled = false;
+      actionBtn.onclick = function () {
+        actionBtn.disabled = true;
+        harvest().then(function () { renderPanel(); });
+      };
+    } else if (needWater) {
+      actionBtn.textContent = '浇 水';
+      actionBtn.disabled = false;
+      actionBtn.onclick = function () {
+        actionBtn.disabled = true;
+        water().then(function () { renderPanel(); });
+      };
+    } else {
+      actionBtn.textContent = '正在长…';
       actionBtn.disabled = true;
-      var p = allRipe ? harvest() : water();
-      p.then(function () { renderPanel(); });
-    };
+      actionBtn.onclick = null;
+    }
 
     // 施肥按钮 (单独一行, 放在提示后面)
     var fertBtn = document.createElement('button');
@@ -1099,7 +1129,10 @@
     fertBtn.style.cssText = 'display:block;margin:0 auto 6px;background:linear-gradient(90deg,#9ed08a,#d9c05a);';
     var used = Number(crops[0].fertCount) || 0;
     var canFert = fertCount > 0 && used < catalog.FERT_MAX_PER_ROUND;
-    fertBtn.textContent = used >= catalog.FERT_MAX_PER_ROUND ? '这轮已经施过肥了' : '施 肥 (+' + catalog.FERT_BONUS + '/坑)';
+    // 三种情况说人话: 没肥料 / 这轮施过了 / 可以施
+    if (used >= catalog.FERT_MAX_PER_ROUND) fertBtn.textContent = '这轮已经施过肥了';
+    else if (fertCount <= 0) fertBtn.textContent = '没有肥料了';
+    else fertBtn.textContent = '施 肥 (+' + catalog.FERT_BONUS + '/坑)';
     fertBtn.disabled = !canFert;
     fertBtn.addEventListener('click', function () {
       fertBtn.disabled = true;

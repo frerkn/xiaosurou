@@ -4647,7 +4647,26 @@
 //   ?v= bump: main.js RoomServiceClient store11->store12; embed-bridge.js 0.5.4->0.5.5。
 //   验: _reports/probe_s2d_travel.mjs (18/0)。
 
-const CACHE_VERSION = 'v0.2.288.0';
+// v0.2.289.0 (2026-12-20): 用户自己种菜 —— 翻完土点不了「播种」(面板卡在未翻土)
+//   【用户原话】「他可以浇水了, 我呢? 我要浇水翻土这些操作有没有按钮可以点?」
+//   【根因 1 · 真 bug】drawPanel 第一个分支的条件写的是
+//     `if (plotState === PLOT_IDLE || !crops.length)` ——
+//     「刚翻完土」正好就是【没有作物】的状态 → 被判成「未翻土」→
+//     面板永远停在「翻 土」, 下面「选种 + 播种」那段永远走不到。
+//     而且那段代码在取 `crops[0].itemKey` 之后才判断 PLOT_TILLED →
+//     真走到那儿还会因为 crops[0] 是 undefined 直接抛异常, 面板卡在旧画面上不动。
+//   【修法】按【地块状态】分支, 不按「有没有作物」分支; 并且把
+//     「已翻土 → 选种 + 播种」整段提到【碰 crops[0] 之前】。
+//   【根因 2 · 假按钮】已播种状态下, 主按钮两个分支都写「浇 水」:
+//     `actionBtn.textContent = allRipe ? '收 获' : (needWater ? '浇 水' : '浇 水')`
+//     → 菜正在长、地是湿的时候按钮还写着浇水, 点了却什么都不发生 (看着像坏了)。
+//     现在: 熟了→收 获 / 干了→浇 水 / 正在长→「正在长…」并禁用。
+//   【根因 3】施肥按钮没区分「没有肥料」和「这轮施过了」, 两种都显示「施 肥」;
+//     现在分别显示「没有肥料了」/「这轮已经施过肥了」/「施 肥 (+1/坑)」。
+//   ?v= bump: room-sandbox/index.html 里 room-vegplot.js 0.2.0->0.2.1。
+//   验: _reports/probe_s2e_user_buttons.mjs (22/0, 每种状态点一次按钮验证真的生效)。
+
+const CACHE_VERSION = 'v0.2.289.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
