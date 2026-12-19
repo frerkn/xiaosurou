@@ -599,10 +599,10 @@
         "y": 454
       },
       "footprint": {
-        "x": 61,
-        "y": 18,
-        "width": 30,
-        "height": 10
+        "x": 62,
+        "y": 19,
+        "width": 27,
+        "height": 9
       },
       "asset": "wall-mural",
       "type": "furniture",
@@ -614,9 +614,9 @@
           "transform": {
             "x": 0.0,
             "y": 0.0,
-            "scale": 0.22,
-            "scaleX": 0.22,
-            "scaleY": 0.22
+            "scale": 0.2,
+            "scaleX": 0.2,
+            "scaleY": 0.2
           }
         }
       ],
@@ -631,10 +631,10 @@
         "y": 454
       },
       "default_footprint": {
-        "x": 61,
-        "y": 18,
-        "width": 30,
-        "height": 10
+        "x": 62,
+        "y": 19,
+        "width": 27,
+        "height": 9
       }
     }
   ],
