@@ -4627,7 +4627,27 @@
 //     garden/initial-state.json v=37->38 (加 interactionSlots)。
 //   ⚠️ water.png (1.9MB) 不进预缓存清单 —— 跟 bathe.png 一个待遇, 走 cache-first。
 
-const CACHE_VERSION = 'v0.2.286.0';
+// v0.2.287.0 (2026-12-20): 修「后台巡视跨不了房间」—— travelCompanion 撞名覆盖
+//   【用户原话】「要紧, 我是说看播报说去哪了, 要我进了房间他才开始走, 那就修嘛,
+//     修了是不是他后台巡视到哪, 我进去他就在哪?」
+//   【根因】RoomServiceClient.js 里 travelCompanion 定义了两遍:
+//     · 782 行那版: 真的切画面 (applyState + scene.switchRoom + applyState)
+//     · 1213 行那版: 只改角色记录, 画面不动 (当初给「用户正看着别的房间」用的)
+//     类里后定义的覆盖先定义的 → 实际只跑第二版 → 后台巡视跨房间永远只改记录。
+//     后果: 播报说「走到卧室」, 人还在客厅; 接着用卧室的床 → furniture_not_found,
+//     这一轮白干, 播报也不发 (动作失败就不播报) → 用户看到的就是「他老是待着不动」。
+//   【修法】两个各管各的, 不覆盖:
+//     · travelCompanion()        —— 会切画面。给【后台巡视】用
+//       (巡视一定在用户停聊 5 分钟之后才开始, 那时他本来就不在屋里 → 切画面不影响他)
+//     · travelCompanionInstant() —— 只改记录、绝不切画面。给【用户正看着别的房间】用
+//   · embed-bridge.js: kind:'travel'(巡视) → travelCompanion; kind:'companionTravel'
+//     (travelCompanionTo 里「他不在画面里」那条) → travelCompanionInstant
+//   ⚠️ 用户正在小屋里看着时, runAutonomyActions 依旧【一律不换房间】(用户 12-19 定的,
+//      这次没动) —— 只有后台巡视才换。
+//   ?v= bump: main.js RoomServiceClient store11->store12; embed-bridge.js 0.5.4->0.5.5。
+//   验: _reports/probe_s2d_travel.mjs (18/0)。
+
+const CACHE_VERSION = 'v0.2.287.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

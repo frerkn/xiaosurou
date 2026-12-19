@@ -145,7 +145,9 @@
         } else if (kind === 'stop') {
           promise = client.stopCompanion();
         } else if (kind === 'companionTravel') {
-          promise = client.travelCompanion(cmd.roomId);
+          // 2026-12-20: 走【只改记录、不切画面】那一版 (用户正看着别的房间时用,
+          //   不能把人家的视野切走)。要切画面的跨房间走 kind:'travel'。
+          promise = client.travelCompanionInstant(cmd.roomId);
         } else if (kind === 'enterDoor') {
           // 2026-12-14: roomId 现在是【目标房间】; doorId 可以为空 (沙盒那边自己反查)。
           promise = client.enterDoor(cmd.doorId || "", cmd.roomId || "", cmd.fromRoom || "");
@@ -202,6 +204,9 @@
         } else if (kind === 'houseMap') {
           promise = Promise.resolve(client.houseMap());
         } else if (kind === 'travel') {
+          // 后台巡视用的跨房间 —— 会真的切画面 (巡视一定是在用户停聊 5 分钟之后
+          //   才开始, 那时他本来就不在屋里, 切画面不影响他看)。
+          //   用户正在看着别的房间时, 调用方(room-proactive)会先判掉, 不会走到这里。
           promise = client.travelCompanion(cmd.roomId);
         } else if (kind === 'state') {
           promise = Promise.resolve(client.getState());

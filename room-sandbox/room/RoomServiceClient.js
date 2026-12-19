@@ -779,6 +779,19 @@ export class RoomServiceClient {
    *      (companion 在别处时 loadRoomData 会直接跳过不建它);
    *   ③ 最后再补一次快照 → 把新房间里实际站的位置记回本地。
    */
+  /**
+   * 让 companion 【真的走进】另一间房 —— 会切画面 (cleanupRoom + loadRoomData)。
+   *
+   * 【什么时候用】**后台巡视**。巡视一定是在用户停聊 5 分钟之后才开始的
+   *   (room-proactive 的 chatPauseMin 门禁), 那时用户本来就不在屋里 ——
+   *   所以切画面不影响任何人。
+   *   用户正在看着别的房间时, 调用方 (room-proactive.runAutonomyActions) 会先判掉,
+   *   根本不会走到这里。
+   *
+   * ⚠️ 2026-12-20 修: 这个函数以前跟下面那个「只改记录」的同名函数撞名,
+   *   被覆盖了 → 后台巡视跨房间永远只改记录、画面不切 → 他够不到别间房的家具,
+   *   每轮白干。现在「只改记录」那份改名 travelCompanionInstant, 两个各管各的。
+   */
   async travelCompanion(roomId) {
     const scene = this.scene();
     if (!scene) throw new Error("room_scene_not_ready");
@@ -1204,13 +1217,19 @@ export class RoomServiceClient {
    *   fromRoom —— 回报用的"从哪间房来", 不传就用场景当前房间。
    */
   /**
-   * 让 companion 【瞬移】到另一间房 —— 不走路动画, 只改权威状态。
+   * 让 companion 【瞬移】到另一间房 —— 不走路动画, **不切画面**, 只改权威状态。
    *
-   * 【什么时候用】沙盒一次只装一间房。companion 不在用户正在看的这间房时,
-   *   他根本不在画面里, 走不到门口 (用户也看不见动画) —— 这时直接改记录。
+   * 【什么时候用】用户正在屋里看着别的房间时。沙盒一次只装一间房, 他不在画面里,
+   *   走不到门口 (用户也看不见动画) —— 这时只改记录, 绝不动用户的视野。
    *   跟 travelPet (宠物) 一个路子。
+   *
+   * ⚠️ 2026-12-20 改名: 原来这个函数也叫 `travelCompanion`, 跟下面那个
+   *   【会切画面】的同名函数撞了 —— 类里后定义的会覆盖先定义的, 于是
+   *   「后台巡视跨房间」一直只改记录、画面不切 → 他够不到别间房的家具,
+   *   每轮白干, 播报也发不出来 (用户 2026-12-20:「看播报说去哪了, 要我进了房间
+   *   他才开始走」)。现在两个名字分开, 各管各的。
    */
-  async travelCompanion(roomId) {
+  async travelCompanionInstant(roomId) {
     const scene = this.scene();
     const target = String(roomId || "");
     const record = this.ensureCharacterRecord("companion");
