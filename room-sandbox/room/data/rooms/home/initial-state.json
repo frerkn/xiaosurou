@@ -590,6 +590,52 @@
         "width": 14,
         "height": 21
       }
+    },
+    {
+      "id": "home-wall-mural-1",
+      "layer": "wall",
+      "position": {
+        "x": 1210,
+        "y": 454
+      },
+      "footprint": {
+        "x": 61,
+        "y": 18,
+        "width": 30,
+        "height": 10
+      },
+      "asset": "wall-mural",
+      "type": "furniture",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-wall-mural-back",
+          "role": "wall",
+          "transform": {
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 0.22,
+            "scaleX": 0.22,
+            "scaleY": 0.22
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [],
+      "actionScale": 1.0,
+      "blocking": false,
+      "runtime_id": "home-wall-mural-1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 1210,
+        "y": 454
+      },
+      "default_footprint": {
+        "x": 61,
+        "y": 18,
+        "width": 30,
+        "height": 10
+      }
     }
   ],
   "doors": [

@@ -56,6 +56,7 @@
     "v2-veg-ripe-corn": "room/assets/room-v2/game/furniture/veg-plot/ripe-corn.png?v=plot2",
     "v2-veg-ripe-tomato": "room/assets/room-v2/game/furniture/veg-plot/ripe-tomato.png?v=plot2",
     "v2-veg-ripe-pumpkin": "room/assets/room-v2/game/furniture/veg-plot/ripe-pumpkin.png?v=plot2",
-    "v2-christmas-tree-back": "room/assets/room-v2/game/furniture/christmas-tree/back.png?v=tree1"
+    "v2-christmas-tree-back": "room/assets/room-v2/game/furniture/christmas-tree/back.png?v=tree1",
+    "v2-wall-mural-back": "room/assets/room-v2/game/furniture/wall-mural/back.png?v=mural1"
   }
 }
