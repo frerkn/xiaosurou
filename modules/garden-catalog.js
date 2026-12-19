@@ -1,6 +1,6 @@
 // ============================================================
 // modules/garden-catalog.js
-// 花园小屋二期 · 品种库（单一真相源）  v0.0.5 · 2026-12-19
+// 花园小屋二期 · 品种库（单一真相源）  v0.0.6 · 2026-12-19
 // ============================================================
 //
 // 【为什么要有这个文件】
@@ -20,7 +20,7 @@
 //        (QQ 农场就是 5 段, 每段都要单独等几小时)
 //     ② 时间从「2~12 小时」拉到 QQ 农场的量级:
 //        普通菜 10~22 小时, 花 17~61 小时。
-//        参照值: 白萝卜10 胡萝卜13 玉米14 番茄17 辣椒20 南瓜22
+//        参照值: 白萝卜10 胡萝卜13 玉米14 番茄17 南瓜22
 //                草莓24 苹果21 小雏菊17 粉玫瑰28 郁金香52 薰衣草61
 //     ③ 浇水从「剩余 ×0.7」改成「每阶段限浇一次, 每次该阶段剩余 ×0.9」
 //        (原设计太猛: 一浇就省掉三成时间, 10 小时的菜直接变 7 小时, 节奏全乱)
@@ -104,7 +104,6 @@
     { key: 'veg_carrot',     name: '胡萝卜', cat: 'veg',   growHours: 13, regrow: 1, yield: 1, desc: '一次性，凉拌/配菜' },
     { key: 'veg_corn',       name: '玉米',   cat: 'veg',   growHours: 14, regrow: 1, yield: 2, desc: '一次性但给两个' },
     { key: 'veg_tomato',     name: '番茄',   cat: 'veg',   growHours: 17, regrow: 3, yield: 2, desc: '菜谱主力食材，能连摘三回' },
-    { key: 'veg_chili',      name: '辣椒',   cat: 'veg',   growHours: 20, regrow: 2, yield: 2, desc: '做辣椒酱' },
     { key: 'veg_pumpkin',    name: '南瓜',   cat: 'veg',   growHours: 22, regrow: 1, yield: 1, desc: '压轴作物，22 小时' },
     { key: 'fruit_strawberry', name: '草莓', cat: 'fruit', growHours: 24, regrow: 2, yield: 2, desc: '一株能连着摘两回，每次两个' },
     // —— 花卉 12 种。月季 7 个品种按用户 2026-12-19 点名的名单定 ——
@@ -196,10 +195,6 @@
       ingredients: [{ itemKey: 'veg_corn', qty: 2 }, { itemKey: 'pantry_milk', qty: 1 },
                     { itemKey: 'pantry_salt', qty: 1 }],
       steps: '玉米粒加少量水煮烂打碎，倒牛奶再煮开，加盐调味。' },
-    { key: 'dish_chili_sauce', name: '辣椒酱',
-      ingredients: [{ itemKey: 'veg_chili', qty: 3 }, { itemKey: 'pantry_oil', qty: 1 },
-                    { itemKey: 'pantry_soy', qty: 1 }, { itemKey: 'pantry_sugar', qty: 1 }],
-      steps: '辣椒切碎，小火炒出红油，加酱油和糖熬稠。' },
     { key: 'dish_pumpkin_congee', name: '南瓜粥',
       ingredients: [{ itemKey: 'veg_pumpkin', qty: 1 }, { itemKey: 'pantry_rice', qty: 1 },
                     { itemKey: 'pantry_sugar', qty: 1 }],

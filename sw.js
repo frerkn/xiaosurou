@@ -4478,7 +4478,16 @@
 //   ⚠️ CACHE_VERSION 必须 bump: './index.html' 在预缓存清单里。
 //   ?v= bump: index.html 里 garden-catalog.js 0.0.4->0.0.5。
 
-const CACHE_VERSION = 'v0.2.272.0';
+// v0.2.273.0 (2026-12-19): 删掉辣椒 (用户: 「我感觉辣椒没啥用吧？干脆辣椒不要」)
+//   · modules/garden-catalog.js v0.0.5 -> v0.0.6 ——
+//     ❌ 删作物 veg_chili (辣椒 20h)
+//     ❌ 删菜谱 dish_chili_sauce (辣椒酱) —— 食材依赖 veg_chili, 留着就是幽灵菜谱
+//     蔬菜从 6 种 -> 5 种: 生菜10 胡萝卜13 玉米14 番茄17 南瓜22
+//     菜谱 13 -> 12 道
+//   ⚠️ CACHE_VERSION 必须 bump: './index.html' 在预缓存清单里。
+//   ?v= bump: index.html 里 garden-catalog.js 0.0.5->0.0.6。
+
+const CACHE_VERSION = 'v0.2.273.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
