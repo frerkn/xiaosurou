@@ -4540,7 +4540,7 @@
 //     room-sandbox/index.html main.js pose107->pose108;
 //     index.html garden-catalog 0.0.6->0.1.0, garden-store 0.0.1->0.2.0。
 
-// v0.2.283.0 (2026-12-19): S2a 菜地 —— 修三个真 bug + 三个视觉 bug + 把新模块加进预缓存
+// v0.2.284.0 (2026-12-19): S2a 菜地 —— 「已播种」底图换成「已翻土」(种子露出来了)
 //   【真 bug 1】施肥不查库存: addItem(key, -1) 扣不动时会把数量【钳在 0】(不会扣成负数),
 //     原来「先加成果效、再扣肥料」的顺序 = 库存 0 也能白拿 +1 产量。
 //     改成: 先查库存 -> 再看这轮能不能施 -> 先扣肥料 -> 最后写加成。
@@ -4566,9 +4566,16 @@
 //     浮标实际一直停在世界原点 (853, ~0), 飞到房间顶上去了。
 //     探针只断言了 visible=true 没断言位置, 所以没抓到 —— 截图才看出来。
 //     修法: 分两层 (holder 管位置 + inner 管浮动), tween 只动 inner。
-//   ?v= bump: room-sandbox/index.html 里 room-vegplot.js 0.1.0->0.1.4。
+//   · 【用户反馈】「用播种箱做底图, 幼苗都没能覆盖种子, 种子全部露出来了」。
+//     换「已翻土」底图 —— 定位不受影响: 6 个坑的坐标是从「已播种」那张图的种子里
+//     量出来再归一化的, 三张底图已对齐到同一个 1618x768 箱体;
+//     实测把坑画到「已翻土」图上, 红圈正好落在垄的波峰上 (见 _reports/veg_plot_compare.png)。
+//     顺带: veg-plot-config.json 的读取 URL 加 ?v=plot1 —— 不带 ?v= 走 cache-first,
+//     改了手机上第一次还是旧的 (sw.js '/room-sandbox/' 分支: 带 ?v= 才 network-first)。
+//   ?v= bump: room-sandbox/index.html 里 room-vegplot.js 0.1.0->0.1.5;
+//     room-sandbox/room/main.js 里 furniture-manifest.json furniture21->furniture22。
 
-const CACHE_VERSION = 'v0.2.283.0';
+const CACHE_VERSION = 'v0.2.284.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

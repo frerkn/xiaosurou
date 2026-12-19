@@ -33,7 +33,9 @@
 (function (global) {
   'use strict';
 
-  var CONFIG_URL = 'room/assets/room-v2/config/veg-plot-config.json';
+  // ⚠️ 必须带 ?v= : sw.js 对 '/room-sandbox/' 的规则是「带 ?v= 才 network-first」,
+  //    不带的话走 cache-first, 改了配置手机上第一次还是旧的。
+  var CONFIG_URL = 'room/assets/room-v2/config/veg-plot-config.json?v=plot1';
   var PLOT_ID = 'garden-veg-plot-1';
   // 肥料的 key (跟品种库 FERT[0].key 一致, 一经定下不能改)
   var FERT_KEY = 'fert_general';
