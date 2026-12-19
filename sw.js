@@ -4296,7 +4296,114 @@
 //     RoomScene.js 里 initial-state.json v=23→v=24;
 //     index.html 里 garden-catalog.js 0.0.1→0.0.2。
 
-const CACHE_VERSION = 'v0.2.261.0';
+// v0.2.262.0 (2026-12-19): 冰箱换「完全正面」新贴图 (用户: 「还是个斜放的,
+//   你能不能画个完全正面的小冰箱? 我怎么看着这冰箱比橱柜高多了呢?」)
+//   · room-sandbox/room/assets/room-v2/game/furniture/fridge/back.png —— 换图:
+//     旧图 495x1073 是 3/4 侧视 (画了右侧板 + 顶面), 显示高 432、顶边 y=1168,
+//     比厨房台面后沿 (y=1282) 还高 143px —— 这就是用户说的「比橱柜高多了」。
+//     新图 1815x3122 是纯正面平视立面 (奶白机身 + 粉门芯 + 金描边/金把手 + 两只小脚),
+//     按「顶边与台面齐平」配: 显示高 318 → scale 0.10186, 显示宽 185, 顶边 y=1282。
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— home-fridge-1:
+//     position (113,1600) -> (93,1600); scale 0.4026 -> 0.10186;
+//     hitRect {0,0,495,1073} -> {0,0,1815,3122};
+//     footprint (1,90,13,10) -> (0,92,10,8); solid 跟着改成 10 列 x 8 行。
+//   · room-sandbox/room/assets/room-v2/config/furniture-manifest.json ——
+//     冰箱贴图路径加 ?v=fridge2 (贴图本身走 cache-first, 不加 ?v= 手机上换不掉)。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: room-sandbox/room/main.js 里 RoomScene.js pose85->pose86;
+//     furniture-manifest.json furniture13->furniture14;
+//     RoomScene.js 里 initial-state.json v=24->v=25;
+//     room-sandbox/index.html 里 main.js pose94->pose95。
+
+// v0.2.263.0 (2026-12-19): 冰箱重画成【双门】款 (用户: 「你这看着不像冰箱啊,
+//   像张卡牌，能不能重新画张冰箱图啊，小是小还是要有两层嘛」)
+//   · 上一版问题: 单门 + 粉色门板 + 金色描边 + 扁平无体积感 -> 视觉上就是一张扑克牌。
+//   · room-sandbox/room/assets/room-v2/game/furniture/fridge/back.png —— 换图:
+//     纯正面平视, 双门 (上冷冻短门 ~30% / 下冷藏长门 ~70%, 中间有明显横向分缝),
+//     每扇门一个竖把手 (哑光浅灰金属), 机身哑光奶白 (不用粉门板/不描金边),
+//     靠左亮右暗的明暗 + 顶盖高光做出金属箱体体积感, 底部两只方脚。
+//     裁透明边后 2193x4835 -> 压到 726x1600 (显示 318px 的 5 倍), 1.0 MB。
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— home-fridge-1:
+//     scale 0.10186 -> 0.19875 (显示高仍是 318, 顶边 y=1282 跟台面齐平);
+//     hitRect {0,0,1815,3122} -> {0,0,726,1600};
+//     position (93,1600) -> (72,1600); footprint (0,92,10,8) -> (0,92,9,8);
+//     solid 跟着改成 9 列 x 8 行。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: main.js 里 RoomScene.js pose86->pose87; furniture-manifest furniture14->furniture15;
+//     RoomScene.js 里 initial-state.json v=25->v=26;
+//     room-sandbox/index.html 里 main.js pose95->pose96。
+
+// v0.2.264.0 (2026-12-19): 冰箱改回【粉金双门 + 矮胖】(用户: 「大家都是粉金色家具,
+//   我只是让你改双门，没让你画成白色，还是弄成粉金色，而且高了，整矮胖一点，
+//   和橱柜差不多高就行」)
+//   · 上一版 (v0.2.263.0) 把配色画成白色 + 比例 1:2.2 瘦高条, 两处都改错了 ——
+//     用户要的只是【加双门】, 配色一直是要保留粉金的。
+//   · room-sandbox/room/assets/room-v2/game/furniture/fridge/back.png —— 换图:
+//     奶白柜体 + 粉色门板 + 金色包边 + 金色竖把手 (跟厨房橱柜同一套粉金);
+//     双门 (上冷冻短门 ~30% / 下冷藏长门 ~70%, 中间有明显横向分缝);
+//     宽高比 0.664 (1:1.5) —— 比上一版 0.454 明显矮胖;
+//     裁透明边后 2471x3724 -> 压到 929x1400 (显示 318px 的 4.4 倍), 1.4 MB。
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— home-fridge-1:
+//     scale 0.19875 -> 0.22714 (显示高仍是 318, 顶边 y=1282 跟台面齐平);
+//     hitRect {0,0,726,1600} -> {0,0,929,1400};
+//     position (72,1600) -> (105,1600); footprint (0,92,9,8) -> (0,92,13,8);
+//     solid 跟着改成 13 列 x 8 行。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: main.js 里 RoomScene.js pose87->pose88; furniture-manifest furniture15->furniture16;
+//     RoomScene.js 里 initial-state.json v=26->v=27;
+//     room-sandbox/index.html 里 main.js pose96->pose97。
+
+// v0.2.265.0 (2026-12-19): 冰箱换成【用户自己画的】那一张
+//   (用户: 「哎呀我遭不住你那个冰箱了，我自己画了一个 …冰箱.png，
+//     你把这个缩小给我放屋里，记住跟橱柜一样高」)
+//   · 素材: room-mcp-kit/local-assets/房屋素材/冰箱.png (用户手绘, 1086x1448 已带透明底)
+//     -> 裁透明边 1054x1423 -> 压到 966x1300 (显示 306px 的 4.25 倍), 写进
+//     room-sandbox/room/assets/room-v2/game/furniture/fridge/back.png
+//   · 「跟橱柜一样高」的口径: 橱柜贴图 720x360 scale 1.2, 台面顶沿在贴图 y=105
+//     -> 世界 y = 1600-(360-105)*1.2 = 1294; 冰箱显示高 = 1600-1294 = 306
+//     -> scale = 306/1300 = 0.23538, 显示宽 966*0.23538 = 227
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— home-fridge-1:
+//     scale 0.22714 -> 0.23538; hitRect -> {0,0,966,1300};
+//     position -> (114,1600); footprint -> (0,92,14,8); solid 14 列 x 8 行。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: main.js 里 RoomScene.js pose88->pose89; furniture-manifest furniture16->furniture17;
+//     RoomScene.js 里 initial-state.json v=27->v=28;
+//     room-sandbox/index.html 里 main.js pose97->pose98。
+
+// v0.2.267.0 (2026-12-19): 记录用户摆好的 4 件家具位置 + 冰箱贴图裁掉透明边
+//   (用户: 「好，我又调了一下，以现在的摆放为准，另外冰箱的点击热点范围不要大了，
+//     不要超过冰箱贴图」)
+//   · room-sandbox/room/data/rooms/home/initial-state.json —— 4 件家具的 position /
+//     footprint / default_position / default_footprint 全部按用户建造模式里的摆位写回,
+//     footprint 用 RoomScene.layoutFromDefinition 的同一套算法推:
+//       footprint = 旧footprint + round((新position - 旧position) / 16)
+//     · home-fridge-1          (875,1589)  fp(49,91,11,8)
+//     · home-kitchen-cabinet-1 (405,1610)  fp(-2,74,54,27)
+//     · home-coffee-bar-1      (164,1495)  fp(0,50,21,44)
+//     · home-stool-1           (382,1293)  未动
+//   · room-sandbox/room/assets/room-v2/game/furniture/fridge/back.png —— 裁掉四周透明空白:
+//     上一版 bbox 用 alpha>0 求, 被极淡杂边拉满到 963x1300, 冰箱本体只占中间
+//     552x1017 (左右各 23% 全透明) -> 实际显示高只有 268, 比台面 (306) 还矮,
+//     这就是用户一直觉得「小」的真正原因。改用 alpha>40 的 bbox 裁成 552x1043,
+//     scale 0.26385 -> 0.32886, 显示高恢复 343 (比台面高 37), 显示宽 182。
+//   · 冰箱 hitRect 跟着改成 {0,0,552,1043} —— 裁切后整张贴图就是冰箱本体,
+//     点击热区不会再超出可见冰箱 (用户明确要求)。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' / './room-sandbox/room/main.js'
+//     / './room-sandbox/room/scenes/RoomScene.js'
+//     / './room-sandbox/room/data/rooms/home/initial-state.json' 都在预缓存清单里。
+//   ?v= bump: main.js 里 RoomScene.js pose90->pose91; furniture-manifest furniture18->furniture19;
+//     RoomScene.js 里 initial-state.json v=29->v=30;
+//     room-sandbox/index.html 里 main.js pose99->pose100。
+
+const CACHE_VERSION = 'v0.2.267.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
