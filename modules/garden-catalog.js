@@ -1,6 +1,6 @@
 // ============================================================
 // modules/garden-catalog.js
-// 花园小屋二期 · 品种库（单一真相源）  v0.0.2 · 2026-12-18
+// 花园小屋二期 · 品种库（单一真相源）  v0.0.3 · 2026-12-19
 // ============================================================
 //
 // 【为什么要有这个文件】
@@ -107,9 +107,15 @@
     { key: 'veg_chili',      name: '辣椒',   cat: 'veg',   growHours: 20, regrow: 2, yield: 2, desc: '做辣椒酱' },
     { key: 'veg_pumpkin',    name: '南瓜',   cat: 'veg',   growHours: 22, regrow: 1, yield: 1, desc: '压轴作物，22 小时' },
     { key: 'fruit_strawberry', name: '草莓', cat: 'fruit', growHours: 24, regrow: 2, yield: 2, desc: '一株能连着摘两回，每次两个' },
+    // —— 花卉 10 种。月季 5 个品种按真实 horticulture 特性定的时间/收次 ——
     { key: 'flower_daisy',   name: '雏菊',   cat: 'flower', growHours: 17, regrow: 1, yield: 1, desc: '插花最省事的花，一次性的' },
-    { key: 'flower_rose',    name: '玫瑰',   cat: 'flower', growHours: 28, regrow: 2, yield: 1, desc: '插花最贵的一支' },
+    { key: 'flower_rose',    name: '卡罗拉', cat: 'flower', growHours: 24, regrow: 2, yield: 2, desc: '正红丝绒，多头切花，一枝两朵' },
+    { key: 'flower_rose_pink', name: '粉龙', cat: 'flower', growHours: 30, regrow: 2, yield: 2, desc: '粉色龙沙宝石，白粉色重瓣，花墙顶流' },
+    { key: 'flower_rose_crimson', name: '红龙', cat: 'flower', growHours: 34, regrow: 3, yield: 2, desc: '红色龙沙宝石，多季重复开，花瓣 100+ 片' },
     { key: 'flower_sunflower', name: '向日葵', cat: 'flower', growHours: 37, regrow: 1, yield: 1, desc: '最大的一支' },
+    { key: 'flower_rose_blue', name: '蓝色风暴', cat: 'flower', growHours: 40, regrow: 3, yield: 2, desc: '青紫转粉紫，抗病最强的蓝系，勤花' },
+    { key: 'flower_hydrangea', name: '无尽夏', cat: 'flower', growHours: 42, regrow: 3, yield: 2, desc: '绣球，粉蓝随土壤酸碱变色' },
+    { key: 'flower_rose_elpaso', name: '艾帕索', cat: 'flower', growHours: 46, regrow: 3, yield: 2, desc: '橙黄渐变粉，波浪边大花微月，四季开花' },
     { key: 'flower_tulip',   name: '郁金香', cat: 'flower', growHours: 52, regrow: 3, yield: 1, desc: '能连开三季的大花' },
     { key: 'flower_lavender', name: '薰衣草', cat: 'flower', growHours: 61, regrow: 3, yield: 1, desc: '紫调，做香包，最慢' },
   ];
@@ -223,7 +229,12 @@
   const BOUQUETS = [
     { key: 'arr_daisy_bouquet',    name: '小雏菊束',   flowers: [{ itemKey: 'flower_daisy', qty: 3 }] },
     { key: 'arr_tulip_bouquet',    name: '郁金香束',   flowers: [{ itemKey: 'flower_tulip', qty: 3 }] },
-    { key: 'arr_rose_bouquet',     name: '玫瑰花束',   flowers: [{ itemKey: 'flower_rose', qty: 1 }, { itemKey: 'flower_daisy', qty: 2 }] },
+    { key: 'arr_rose_bouquet',     name: '卡罗拉花束', flowers: [{ itemKey: 'flower_rose', qty: 2 }, { itemKey: 'flower_daisy', qty: 2 }] },
+    { key: 'arr_rose_pink_bouquet', name: '粉龙花束',  flowers: [{ itemKey: 'flower_rose_pink', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
+    { key: 'arr_rose_crimson_bouquet', name: '红龙花束', flowers: [{ itemKey: 'flower_rose_crimson', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
+    { key: 'arr_rose_blue_bouquet', name: '蓝风暴束',  flowers: [{ itemKey: 'flower_rose_blue', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
+    { key: 'arr_rose_elpaso_bouquet', name: '艾帕索束', flowers: [{ itemKey: 'flower_rose_elpaso', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
+    { key: 'arr_hydrangea_bouquet', name: '无尽夏束',  flowers: [{ itemKey: 'flower_hydrangea', qty: 2 }, { itemKey: 'flower_rose_pink', qty: 1 }] },
     { key: 'arr_lavender_bouquet', name: '薰衣草束',   flowers: [{ itemKey: 'flower_lavender', qty: 3 }] },
     { key: 'arr_sunflower_bouquet', name: '向日葵束',   flowers: [{ itemKey: 'flower_sunflower', qty: 1 }, { itemKey: 'flower_daisy', qty: 2 }] },
     { key: 'arr_mixed_bouquet',    name: '混搭花束',   flowers: [], anyFlowers: 3 },

@@ -205,7 +205,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/room-backup.js?v=0.0.1" defer></script>
 
   <!-- 花园小屋二期 (2026-12-18): 独立库存库 GardenDB + 品种库 (S1 第一步)。
-       · garden-catalog.js  品种库【单一真相源】: 12 个作物 + 6 种鱼 + 10 种常备 + 13 道菜谱 + 6 种花束。
+       · garden-catalog.js  品种库【单一真相源】: 17 个作物 (12 菜果 + 10 花 - 5 旧) + 6 种鱼 + 10 种常备 + 13 道菜谱 + 11 种花束。
          库存/菜谱/插花/AI 提示词全引用同一批 itemKey, 沙盒要的子集由宿主下发 (不另存一份 JSON)。
          v0.0.2 (2026-12-18): 生长节奏按 QQ 农场重做 —— 5 阶段(发芽/小叶/大叶/开花/结果),
          时长量级 10~61 小时 (原来 2~12 小时太短), 浇水改成每阶段限浇一次 ×0.9, 重复轮 ×0.44。
@@ -213,7 +213,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
          ⚠️ 主库 GeminiChatDB 冻结在 v72 —— 二期数据一律进独立库, 跟 PetNestDB 一个套路。
        · garden-backup.js   二期数据进备份 (主库备份扫不到独立库, 得单独带; 还原语义 = 合并)。
        三个都不进 URLS_TO_CACHE (带 ?v= 走 network-first, 改了立刻生效)。 -->
-  <script src="modules/garden-catalog.js?v=0.0.2" defer></script>
+  <script src="modules/garden-catalog.js?v=0.0.3" defer></script>
   <script src="modules/garden-store.js?v=0.0.1" defer></script>
   <script src="modules/garden-backup.js?v=0.0.1" defer></script>
 

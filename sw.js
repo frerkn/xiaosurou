@@ -4434,7 +4434,23 @@
 //     RoomScene.js 里 initial-state.json v=31->v=32;
 //     room-sandbox/index.html 里 main.js pose101->pose102。
 
-const CACHE_VERSION = 'v0.2.269.0';
+// v0.2.270.0 (2026-12-19): 花卉品种扩充 —— 月季拆成 5 个真实品种 + 新增绣球
+//   (用户: 「粉龙和卡罗拉，自由精神不要，改成红色龙沙，蓝色阴雨换成蓝色风暴，艾帕索」)
+//   · modules/garden-catalog.js v0.0.2 -> v0.0.3 —— 花卉 5 种 -> 10 种:
+//     · flower_rose          卡罗拉      24h regrow2 yield2 正红丝绒, 多头切花
+//     · flower_rose_pink     粉龙        30h regrow2 yield2 粉色龙沙宝石, 花墙顶流
+//     · flower_rose_crimson  红龙        34h regrow3 yield2 红色龙沙宝石, 多季重复开
+//     · flower_rose_blue     蓝色风暴    40h regrow3 yield2 青紫转粉紫, 抗病最强
+//     · flower_rose_elpaso   艾帕索      46h regrow3 yield2 橙黄渐变粉, 波浪边大花微月
+//     · flower_hydrangea     无尽夏      42h regrow3 yield2 绣球, 粉蓝随酸碱变色 (新增类别)
+//     原「玫瑰」key 保留为 flower_rose (现在叫卡罗拉), 已有存档不会废。
+//     时间轴重排: 雏菊17 卡罗拉24 粉龙30 红龙34 向日葵37 蓝风暴40 无尽夏42 艾帕索46 郁金香52 薰衣草61
+//   · 花束 6 -> 11 个: 新增 粉龙/红龙/蓝风暴/艾帕索/无尽夏 五种花束,
+//     原「玫瑰花束」改名「卡罗拉花束」(配方 2 卡罗拉 + 2 雏菊)。
+//   ⚠️ CACHE_VERSION 必须 bump: './index.html' 在预缓存清单里 (catalog 走 network-first, 但 index 是 cache-first)。
+//   ?v= bump: index.html 里 garden-catalog.js 0.0.2->0.0.3。
+
+const CACHE_VERSION = 'v0.2.270.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
