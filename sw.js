@@ -4666,7 +4666,7 @@
 //   ?v= bump: room-sandbox/index.html 里 room-vegplot.js 0.2.0->0.2.1。
 //   验: _reports/probe_s2e_user_buttons.mjs (22/0, 每种状态点一次按钮验证真的生效)。
 
-const CACHE_VERSION = 'v0.2.289.0';
+const CACHE_VERSION = 'v0.2.291.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

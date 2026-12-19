@@ -60,12 +60,12 @@
         }
       ],
       "position": {
-        "x": 1204,
-        "y": 719
+        "x": 1260,
+        "y": 691
       },
       "footprint": {
-        "x": 58,
-        "y": 36,
+        "x": 62,
+        "y": 34,
         "width": 34,
         "height": 9
       },
@@ -111,12 +111,12 @@
       "runtime_id": "sofa",
       "semantic_role": "furniture",
       "default_position": {
-        "x": 1204,
-        "y": 719
+        "x": 1260,
+        "y": 691
       },
       "default_footprint": {
-        "x": 58,
-        "y": 36,
+        "x": 62,
+        "y": 34,
         "width": 34,
         "height": 9
       },
@@ -155,12 +155,12 @@
         }
       ],
       "position": {
-        "x": 1203,
-        "y": 888
+        "x": 1264,
+        "y": 892
       },
       "footprint": {
-        "x": 56,
-        "y": 33,
+        "x": 60,
+        "y": 34,
         "width": 39,
         "height": 22
       },
@@ -171,12 +171,12 @@
       "runtime_id": "rug",
       "semantic_role": "floor",
       "default_position": {
-        "x": 353,
-        "y": 1136
+        "x": 1264,
+        "y": 892
       },
       "default_footprint": {
-        "x": 3,
-        "y": 49,
+        "x": 60,
+        "y": 34,
         "width": 39,
         "height": 22
       }
@@ -197,11 +197,11 @@
         }
       ],
       "position": {
-        "x": 1208,
-        "y": 851
+        "x": 1261,
+        "y": 856
       },
       "footprint": {
-        "x": 61,
+        "x": 64,
         "y": 43,
         "width": 31,
         "height": 10
@@ -210,11 +210,11 @@
       "runtime_id": "coffee-table",
       "semantic_role": "furniture",
       "default_position": {
-        "x": 1208,
-        "y": 851
+        "x": 1261,
+        "y": 856
       },
       "default_footprint": {
-        "x": 61,
+        "x": 64,
         "y": 43,
         "width": 31,
         "height": 10
@@ -545,6 +545,51 @@
         "height": 8
       },
       "solid": "11111111111/11111111111/11111111111/11111111111/11111111111/11111111111/11111111111/11111111111"
+    },
+    {
+      "id": "home-christmas-tree-1",
+      "position": {
+        "x": 913,
+        "y": 653
+      },
+      "footprint": {
+        "x": 50,
+        "y": 20,
+        "width": 14,
+        "height": 21
+      },
+      "asset": "christmas-tree",
+      "type": "furniture",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-christmas-tree-back",
+          "role": "back",
+          "transform": {
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 0.22,
+            "scaleX": 0.22,
+            "scaleY": 0.22
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [],
+      "actionScale": 1.0,
+      "blocking": false,
+      "runtime_id": "home-christmas-tree-1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 913,
+        "y": 653
+      },
+      "default_footprint": {
+        "x": 52,
+        "y": 20,
+        "width": 14,
+        "height": 21
+      }
     }
   ],
   "doors": [

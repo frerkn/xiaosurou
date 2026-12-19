@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose101";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose102";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store12";
 
 const Phaser = globalThis.Phaser;
@@ -42,7 +42,7 @@ const RUNTIME_CONFIG_URLS = {
   // 2026-12-15: 书房新增用户自己画的「书桌」(点它跳图书馆沙盒) -> v=furniture12
   // 2026-12-19 S2a: 菜畦贴图整套换新 (3 张底图 + 10 张作物图, 路径都带 ?v=plot2) -> v=furniture21
   // 2026-12-19: 「已播种」底图改用「已翻土」那张 (种子会露出来) -> 去掉 v2-veg-plot-sown -> v=furniture22
-  furnitureManifest: "room/assets/room-v2/config/furniture-manifest.json?v=furniture22",
+  furnitureManifest: "room/assets/room-v2/config/furniture-manifest.json?v=furniture23",
   // 角色帧表缓存 ?v= 要跟 main.js 的 pose 号同步。改 character-pack.json (换动作贴图)
   // 时只 bump 这个号就够了, 不必再靠 Ctrl+Shift+R —— 否则改完看着"没反应"很难查。
   // 2026-10-13: 站姿/走路体型 ×0.85 (owner 360x570→306x485, companion 351x555→298x472) → v=pose17
