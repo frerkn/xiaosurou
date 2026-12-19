@@ -192,7 +192,7 @@
           "texture": "v2-coffee-table-back",
           "role": "back",
           "transform": {
-            "scale": 1.4
+            "scale": 0.369
           }
         }
       ],
