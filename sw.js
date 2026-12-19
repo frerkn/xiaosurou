@@ -4450,7 +4450,35 @@
 //   ⚠️ CACHE_VERSION 必须 bump: './index.html' 在预缓存清单里 (catalog 走 network-first, 但 index 是 cache-first)。
 //   ?v= bump: index.html 里 garden-catalog.js 0.0.2->0.0.3。
 
-const CACHE_VERSION = 'v0.2.270.0';
+// v0.2.271.0 (2026-12-19): 花卉品种定稿 —— 按用户点名的 6 个月季重做
+//   (用户: 「粉龙，卡罗拉，自由精神都不要，要黄金庆典，朱丽叶，真宙，蓝色风暴，果汁阳台，艾帕索」)
+//   · modules/garden-catalog.js v0.0.3 -> v0.0.4 —— 上一版加错了品种，这一版删掉重加:
+//     ❌ 删: flower_rose (卡罗拉) / flower_rose_pink (粉龙) / flower_rose_crimson (红龙)
+//     ✅ 最终 6 个月季:
+//       · flower_rose_gold    黄金庆典   22h regrow3 yield2 金黄大花, 没药+柠檬浓香, 耐寒
+//       · flower_rose_juliet  朱丽叶     27h regrow2 yield1 杏色杯状, 90+ 瓣, 婚礼手捧花首选
+//       · flower_rose_masora  真宙       31h regrow3 yield2 杏粉荔枝香, 耐热抗病
+//       · flower_rose_juicy   果汁阳台   38h regrow3 yield3 橙黄渐粉, 微月, 一盆开爆
+//       · flower_rose_blue    蓝色风暴   42h regrow3 yield2 青紫转粉紫, 蓝系最抗病
+//       · flower_rose_elpaso  艾帕索     50h regrow3 yield2 橙黄渐变粉, 波浪边大花微月
+//     ✅ 绣球: flower_hydrangea 无尽夏 46h regrow3 yield2 粉蓝随酸碱变色
+//     ✅ 保留: 雏菊 17 / 向日葵 35 / 郁金香 54 / 薰衣草 61
+//     时间轴 11 种花: 雏菊17 黄金庆典22 朱丽叶27 真宙31 向日葵35 果汁阳台38 蓝风暴42
+//       无尽夏46 艾帕索50 郁金香54 薰衣草61
+//   · 花束 11 -> 12 个: 删 卡罗拉/粉龙/红龙 三束, 加 黄金庆典/朱丽叶/真宙/果汁阳台 四束。
+//   ⚠️ CACHE_VERSION 必须 bump: './index.html' 在预缓存清单里。
+//   ?v= bump: index.html 里 garden-catalog.js 0.0.3->0.0.4。
+
+// v0.2.272.0 (2026-12-19): 红龙加回 (用户: 「红龙也要」)
+//   · modules/garden-catalog.js v0.0.4 -> v0.0.5 —— 最终 12 种花:
+//     · 月季 7 个: 黄金庆典21 / 朱丽叶25 / 真宙29 / 红龙32 / 果汁阳台38 / 蓝色风暴42 / 艾帕索50
+//     · 绣球: 无尽夏 46h
+//     · 其他: 雏菊17 / 向日葵35 / 郁金香54 / 薰衣草61
+//     花束 13 个 (加「红龙束」)。
+//   ⚠️ CACHE_VERSION 必须 bump: './index.html' 在预缓存清单里。
+//   ?v= bump: index.html 里 garden-catalog.js 0.0.4->0.0.5。
+
+const CACHE_VERSION = 'v0.2.272.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
