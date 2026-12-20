@@ -4665,8 +4665,27 @@
 //     现在分别显示「没有肥料了」/「这轮已经施过肥了」/「施 肥 (+1/坑)」。
 //   ?v= bump: room-sandbox/index.html 里 room-vegplot.js 0.2.0->0.2.1。
 //   验: _reports/probe_s2e_user_buttons.mjs (22/0, 每种状态点一次按钮验证真的生效)。
+//
+// v0.2.296.0 (2026-12-20) —— 后台巡视会喂宠物了
+//   【用户原话】「那个宠物安安经常饿得哇哇叫, AI 男娃后台巡视又没办法喂它 ——
+//     给后台巡视的 AI 加一个喂宠物的功能, 那个宠物饿了就可以喂一喂」。
+//   【改了什么】
+//     · modules/room-proactive.js 0.2.12 -> 0.2.13:
+//       巡视提示词加「你的宠物」段 (谁饿了/谁不饿/粮仓剩几粒) + 第 4 条规矩;
+//       解析层认 pet_action (JSON 和 Python 元组两种写法);
+//       执行层 pet_action → PetNest.handlePetAction (直接复用宠物屋的 care,
+//       饱腹上限 / 粮食 / 成长 / 事件流 / 宠物说话 全沿用, 不另写一套);
+//       播报「给「安安」喂了食」; 吃饱了/没粮了 不算成功, 不播报。
+//       ⚠️ 顺手修: 巡视上文里的 system 消息 (pet_say / room_autonomy) 原来原样
+//         透传给 API → 现在跟主聊天一样转成 user 行 (「[宠物 安安] …」),
+//         否则模型容易把宠物的话当成给自己下的指令, 部分 API 还会拒收。
+//     · index.html: room-proactive.js 的 ?v= 0.2.12 -> 0.2.13。
+//   【为什么 bump CACHE_VERSION】'./modules/room-proactive.js' 在预缓存清单里,
+//     不 bump 的话离线回落还是旧那份 (用户那次「猫饿死了」就是这么来的)。
+//   ?v= bump: index.html 里 modules/room-proactive.js 0.2.12->0.2.13。
+//   验: _reports/test_room_proactive.cjs (52/0) + _reports/probe_pet_feed.mjs (22/0)。
 
-const CACHE_VERSION = 'v0.2.295.0';
+const CACHE_VERSION = 'v0.2.296.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

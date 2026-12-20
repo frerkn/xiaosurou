@@ -1,6 +1,6 @@
 // ============================================================
 // modules/garden-catalog.js
-// 花园小屋二期 · 品种库（单一真相源）  v0.2.0 · 2026-12-19
+// 花园小屋二期 · 品种库（单一真相源）  v0.3.0 · 2026-12-20
 // ============================================================
 //
 // 【为什么要有这个文件】
@@ -23,6 +23,7 @@
 //   ③ 时长整体 ×3 (用户: 「十几个小时就熟了, 那不是等于天天有菜收? 吃的完吗?」)
 //      生菜 30 / 胡萝卜 39 / 玉米 42 / 番茄 51 / 南瓜 66 小时。
 //
+// 【v0.3.0 (2026-12-20) 六格各自种】产量按坑算 + 收获只收熟的 + 状态支持混合品种
 // 【v0.2.0 (2026-12-19) S2b —— AI 男娃能照顾菜地】
 //   新增 plotStatus() —— 菜畦【现状】(纯函数)。
 //   之前 AI 只知道「菜畦可以浇水/施肥/收获」(那是家具的 interactions),
@@ -439,14 +440,16 @@
   }
 
   /**
-   * 一次收获的总产量 (整块地 6 个坑一起收)。
-   * 每坑 = 品种基础 yield + 施肥加成。
+   * 单个坑的产量 (基础 yield + 施肥加成)。
+   *
+   * ⚠️ 2026-12-20 改成【按坑算】—— 以前整块地 6 个坑只能种同一种,
+   *    所以乘 PLOT_SLOTS 一起算; 现在每坑可以种不同的菜, 产量必须逐坑算。
    */
-  function plotHarvestYield(def, fertCount) {
+  function plotRowYield(row) {
+    const def = row && ITEMS[row.itemKey];
     if (!def) return 0;
-    const times = Math.min(Number(fertCount) || 0, FERT_MAX_PER_ROUND);
-    const per = (Number(def.yield) || 0) + times * FERT_BONUS;
-    return PLOT_SLOTS * per;
+    const times = Math.min(Number(row.fertCount) || 0, FERT_MAX_PER_ROUND);
+    return (Number(def.yield) || 0) + times * FERT_BONUS;
   }
 
   /**
@@ -498,7 +501,7 @@
    *   → 这里算出一句话 (message) + 一个该做的动作 (urgentAction), 宿主拼进提示词即可。
    *
    * 【纯函数】不读库不写库 —— 沙盒那边通过 parent.GardenCatalog 调同一个实现,
-   *   全项目只有这一份算法 (跟 plotWater / plotHarvestYield 一样)。
+   *   全项目只有这一份算法 (跟 plotWater / plotRowYield 一样)。
    *
    * 【优先级】熟了先收 > 该浇水 > 施肥
    *   · 熟了不收 → 这一轮白种了 (浪费)
@@ -523,6 +526,11 @@
       canFertilize: false,
       fertHave: Math.max(0, Number(fertHave) || 0),
       fertUsed: 0,
+      // 2026-12-20: 每坑可以种不同的菜 —— 多带几个统计字段给 UI/AI 用
+      ripeCount: 0,
+      dryCount: 0,
+      emptySlots: Math.max(0, PLOT_SLOTS - list.length),
+      cropNames: [],          // 地里现在有哪几样 (去重)
       urgentAction: null,     // 'harvest' / 'water' / 'fertilize' / null
       message: '',            // 给 AI 看的一句话
     };
@@ -535,35 +543,48 @@
       return status;
     }
 
-    let def = null;
-    let allRipe = true;
-    let needWater = false;
+    const names = [];
     let stageName = null;
     let fertUsed = 0;
+    let fertPending = 0;
+    let dryCount = 0;
+    let ripeCount = 0;
     for (const row of list) {
       const st = plotSlotState(row, now);
-      if (!st.ok) { allRipe = false; continue; }
-      def = st.def;
-      if (!st.mature) allRipe = false;
-      if (st.needsWater) needWater = true;
+      if (!st.ok) continue;
+      if (names.indexOf(st.def.name) < 0) names.push(st.def.name);
       if (!stageName) stageName = st.stageName;
+      if (st.needsWater) dryCount += 1;
+      if (st.mature) ripeCount += 1;
       fertUsed = Math.max(fertUsed, st.fertCount || 0);
+      // ⚠️ 混合种植: 有的坑施过了、有的还没施 —— 只要还有坑能施就算能施
+      if ((st.fertCount || 0) < FERT_MAX_PER_ROUND) fertPending += 1;
     }
 
-    const name = def ? def.name : '菜';
-    status.cropName = name;
+    // 一样 → 直接报名字; 多样 → 「3 样菜 (番茄/黄瓜/玉米)」
+    const name = names.length <= 1
+      ? (names[0] || '菜')
+      : (names.length + ' 样菜（' + names.join('/') + '）');
+    status.cropName = names.length <= 1 ? (names[0] || null) : name;
+    status.cropNames = names;
     status.stageName = stageName;
-    status.needsWater = needWater;
-    status.canHarvest = allRipe;
+    status.ripeCount = ripeCount;
+    status.dryCount = dryCount;
+    status.needsWater = dryCount > 0;
+    status.canHarvest = ripeCount > 0;      // 有熟的就能收 (不再要求全熟)
     status.fertUsed = fertUsed;
-    status.canFertilize = status.fertHave > 0 && fertUsed < FERT_MAX_PER_ROUND;
+    status.canFertilize = status.fertHave > 0 && fertPending > 0;
 
-    if (allRipe) {
+    if (ripeCount > 0) {
       status.urgentAction = 'harvest';
-      status.message = '菜畦里的' + name + '熟了, 可以收了';
-    } else if (needWater) {
+      status.message = ripeCount >= list.length
+        ? '菜畦里的' + name + '熟了, 可以收了'
+        : '菜畦里有 ' + ripeCount + '/' + list.length + ' 个坑熟了 (' + name + '), 可以收';
+    } else if (dryCount > 0) {
       status.urgentAction = 'water';
-      status.message = '菜畦里的' + name + '渴了 (时间停在原地没长), 该浇水';
+      status.message = dryCount >= list.length
+        ? '菜畦里的' + name + '渴了 (时间停在原地没长), 该浇水'
+        : '菜畦里有 ' + dryCount + ' 个坑渴了 (时间停在原地), 该浇水';
     } else if (status.canFertilize) {
       status.urgentAction = 'fertilize';
       status.message = '菜畦里的' + name + '正在长, 可以施一次肥 (这一轮每坑多收 1 个)';
@@ -635,7 +656,7 @@
     plotAdvance,
     plotWater,
     plotSow,
-    plotHarvestYield,
+    plotRowYield,
     plotAfterHarvest,
     plotFertilize,
     plotFertBonus,

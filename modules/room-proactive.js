@@ -119,6 +119,26 @@
     harvest: (f) => '把' + f + '的菜收了'
   };
 
+  // ---------------------------------------------------------------- 宠物照顾
+  //
+  // 【用户原话】(2026-12-20)
+  //   「现在如果我没去, 而 PWA 活着, 那个宠物安安经常饿得哇哇叫,
+  //     AI 男娃后台巡视又没办法喂它 —— 你看看能不能给后台巡视的 AI
+  //     加一个喂宠物的功能, 那个宠物饿了就可以喂一喂」
+  //
+  // 【为什么不在小屋里做】
+  //   宠物 (安安) 是宠物屋 PetNestDB 里的**虚拟宠物**, 不在沙盒的房间场景里
+  //   (屋里那只「渺渺」是另一套 —— 角色包里的猫)。所以喂食不走
+  //   room_action/use, 而是走宿主直连的 pet_action → PetNest.handlePetAction。
+  //
+  // 【为什么不重复造喂食逻辑】
+  //   pet-nest.js 的 care() 已经管了: 饱腹上限 / 粮食够不够 / 成长 / 事件流 /
+  //   宠物自己说话。这里只负责「把 AI 的话变成一次 care(feed)」, 不另写一套。
+  //
+  // 【阈值】跟 pet-nest.js 的 FULL_THRESHOLD 一致 (60):
+  //   饱腹 > 60 时喂 = 「已经吃饱了」, care() 直接判 full, 不扣粮。
+  const PET_FEED_THRESHOLD = 60;
+
   /** 角色活动状态 -> 中文 (RoomServiceClient.ACTIVITY_BY_ACTION 那套名字)。 */
   const ACTIVITY_LABELS = {
     idle: '闲着',
@@ -219,6 +239,117 @@
     const verb = INTERACTION_LABELS[action] || action;
     return label + '：' + (status.message || '需要干活')
       + ' —— 想管的话可以用 ' + action + '（' + verb + '）';
+  }
+
+  /**
+   * 宠物现状 —— 给 AI 看的「谁饿了 / 谁不饿 / 粮仓还剩多少」。
+   *
+   * 【为什么必须有】
+   *   以前巡视提示词里【完全没有宠物】—— 安安饿到哇哇叫, 男娃也看不见,
+   *   更没法喂。现在把饱腹摆到它眼前, 它才知道该不该去喂。
+   *
+   * ⚠️ 只写【现状 + 能不能喂】, 不写「你必须喂」——
+   *    跟菜地那条一样: 做不做它自己定 (用户 2026-12-19 定的规矩)。
+   *
+   * @param {{pets?:Array, grains?:number}|null} petInfo PetNest.getState() 的返回值
+   * @returns {string} 空串 = 没宠物 / 读不到 (那这一段就整个不出现)
+   */
+  function formatPetNestStatus(petInfo) {
+    const pets = (petInfo && Array.isArray(petInfo.pets)) ? petInfo.pets : [];
+    const lines = [];
+    for (const pet of pets) {
+      if (!pet || pet.status !== 'ready') continue;
+      const satiety = Number(pet.satiety);
+      if (!Number.isFinite(satiety)) continue;
+      const hungry = satiety <= PET_FEED_THRESHOLD;
+      let line = '- 「' + (pet.name || '宝宝') + '」：饱腹 ' + Math.round(satiety) + '/100';
+      if (hungry) {
+        line += ' —— 它饿了，可以喂';
+        const days = Number(pet.hungryDays);
+        if (Number.isFinite(days) && days > 0) {
+          line += '（已经饿了 ' + days.toFixed(1) + ' 天）';
+        }
+      } else {
+        line += ' —— 不饿，喂了也不会吃';
+      }
+      lines.push(line);
+    }
+    if (!lines.length) return '';
+
+    const out = ['【你的宠物】'].concat(lines);
+    if (Number.isFinite(Number(petInfo.grains))) {
+      out.push('- 粮仓还剩 ' + Math.round(Number(petInfo.grains)) + ' 粒（喂一顿要粮，粮仓空了喂不动）');
+    }
+    out.push('');
+    out.push('宠物饿的时候可以喂它：[{"type":"pet_action","action":"feed","pet":"宠物名"}]');
+    out.push('⚠️ 只有写着「它饿了」的才喂 —— 不饿的时候喂它不会吃，还白费粮食。');
+    return out.join('\n');
+  }
+
+  /** 从 PetNest 读一次宠物现状。读不到返回 null (绝不因为宠物出问题让巡视挂掉)。 */
+  async function fetchPetNestStatus() {
+    try {
+      if (!window.PetNest || typeof window.PetNest.getState !== 'function') return null;
+      const s = await window.PetNest.getState();
+      if (!s || !Array.isArray(s.pets) || !s.pets.length) return null;
+      return s;
+    } catch (e) {
+      console.warn('[花园小屋] 读宠物状态失败:', e && e.message);
+      return null;
+    }
+  }
+
+  /** 历史消息的时间戳 -> 「2026-12-20 15:26」(跟主聊天一个口径)。 */
+  function formatHistoryTs(ts) {
+    if (ts === undefined || ts === null || ts === '') return '';
+    const d = new Date(Number(ts));
+    if (Number.isNaN(d.getTime())) return '';
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+      + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  /**
+   * 把主聊天的历史转成能发给 API 的 messages。
+   *
+   * 【为什么必须转 —— 2026-12-20 用户问「宠物嚷饿不是写进上文了吗」】
+   *   实测: 巡视拿到的历史里【确实有】宠物那句话, 但原来是原样透传:
+   *     [system] 爸爸妈妈…我有点饿了…
+   *   两个问题:
+   *     ① 主聊天那边 (ai-response.js) 是把 system 转成 user 行的,
+   *        宠物的话写成「[宠物 安安] …」; 巡视这边不转 → 同一条消息两套形态,
+   *        模型还可能把 system 行当成【给自己下的指令】而不是「宠物在说话」。
+   *     ② 有些 API 不接受「对话中间夹 system」, 整轮可能直接失败。
+   *
+   *   现在跟主聊天对齐:
+   *     pet_say       → user: (时间) [宠物 安安] …
+   *     room_autonomy → user: (时间) 你走到卧室… (第一人称, 别说是系统干的)
+   *     其它 system   → user: 原文
+   *     isHidden      → 丢掉 (跟主聊天一致)
+   */
+  function historyToMessages(history) {
+    const out = [];
+    const list = Array.isArray(history) ? history : [];
+    for (const msg of list) {
+      if (!msg || msg.isHidden) continue;
+      const content = String(msg.content == null ? '' : msg.content);
+      if (!content) continue;
+      const ts = formatHistoryTs(msg.timestamp);
+      const pre = ts ? '(' + ts + ') ' : '';
+      if (msg.role === 'system') {
+        if (msg.type === 'room_autonomy') {
+          out.push({ role: 'user', content: pre + '你' + content });
+        } else if (msg.type === 'pet_say') {
+          const who = msg.petName || msg.senderName || '宠物';
+          out.push({ role: 'user', content: pre + '[宠物 ' + who + '] ' + content });
+        } else {
+          out.push({ role: 'user', content: content });
+        }
+        continue;
+      }
+      out.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: content });
+    }
+    return out;
   }
 
   /** 「我现在在哪 / 在干什么」—— AI 得知道自己现在的状态, 才知道该不该接着睡。 */
@@ -447,6 +578,11 @@
         if (!item || typeof item !== 'object') continue;
         if (item.type === 'text' || item.type === 'voice_message') {
           out.text += (out.text ? '\n' : '') + String(item.content || '');
+        } else if (item.type === 'pet_action') {
+          // 2026-12-20: 宠物喂食 —— 跟 room_action 是两套,
+          //   不能丢给 RoomActionDirective (它只认 move/use/say/enter/stop)。
+          const one = normalizePetAction(item);
+          if (one) out.actions.push(one);
         } else if (item.type === 'room_action' || item.action) {
           let one = null;
           if (directive && typeof directive.parseFragment === 'function') {
@@ -468,8 +604,44 @@
       }
     }
 
+    // 模型偶尔把 pet_action 写成 Python 元组塞进 text 里
+    //   「…我抱它起来玩会儿。(pet_action, action='play', pet='张玄楼（安安）')」
+    //   → 复用宠物屋那套括号扫描解析器 (modules/pet-action-directive.js),
+    //     顺手把指令文字从台词里剥掉, 不然会原样露给用户看。
+    if (out.text && window.PetActionDirective && typeof window.PetActionDirective.extract === 'function') {
+      try {
+        const pr = window.PetActionDirective.extract(out.text);
+        if (pr && Array.isArray(pr.actions) && pr.actions.length) {
+          for (const a of pr.actions) {
+            const one = normalizePetAction(a);
+            if (one) out.actions.push(one);
+          }
+          out.text = pr.text || '';
+        }
+      } catch (e) { /* 解析失败不影响这一轮 */ }
+    }
+
     out.text = String(out.text || '').trim();
     return out;
+  }
+
+  /**
+   * 把 AI 写的 pet_action 归一成内部动作。
+   *
+   * ⚠️ 巡逻这边【只允许 feed】(用户 2026-12-20 要的是「饿了可以喂一喂」)。
+   *    陪玩/摸摸在聊天里本来就有 pet_action, 不在这里扩范围。
+   *
+   * @returns {{action:'pet_action', petAction:'feed', pet:string}|null}
+   */
+  function normalizePetAction(item) {
+    if (!item || typeof item !== 'object') return null;
+    const act = String(item.action || item.petAction || '').trim().toLowerCase();
+    if (act !== 'feed') return null;
+    return {
+      action: 'pet_action',
+      petAction: act,
+      pet: String(item.pet || item.pet_name || item.petName || '').trim()
+    };
   }
 
   // ---------------------------------------------------------------- 后台活动 API
@@ -574,7 +746,10 @@
    *   ② 规矩: 每轮必须挑「一个房间 + 那间房里一件东西的交互」, 只能挑一个
    *   ③ 分支: 正在睡觉时, 「继续睡」是合法选项 (还是那张床的 sleep)
    *
-   * @param {{scene:string, visible:boolean, houseMapText:string, selfState:string, clock:string}} p
+   * 2026-12-20 加了第四条: 宠物饿了可以喂 (pet_action) —— 用户原话
+   *   「那个宠物饿了就可以喂一喂」。宠物状态由 petText 带进来。
+   *
+   * @param {{scene:string, visible:boolean, houseMapText:string, selfState:string, clock:string, petText?:string}} p
    * @returns {string}
    */
   function buildAutonomyPrompt(p) {
@@ -594,13 +769,18 @@ ${(p && p.clock) || ''}
 
 ${(p && p.houseMapText) || ''}
 
+${(p && p.petText) || ''}
+
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
-1. **必须挑一个房间 + 那间房里的一件东西和它的交互**, 只能挑一个。
-   只能从上面「这屋都有啥」那张表里挑 —— 别自己编家具名, 也别挑没列出来的东西。
+1. **必须挑一件事做, 只能挑一个**: 要么挑一个房间 + 那间房里一件东西的交互,
+   要么（宠物饿了的时候）去喂宠物。
+   屋里的东西只能从上面「这屋都有啥」那张表里挑 —— 别自己编家具名。
 2. 别站着发呆: 走过去、坐下、躺下、泡个澡, 像个真住在屋里的人那样过日子。
 3. 写一句你此刻的【心里话】—— 为什么想做这件事 / 你心里在想什么。
    最多一句, 要短, 像心里嘀咕一句; 别写成对用户说的话, 也别写汇报。
    不写也行 (那就只做动作)。
+4. **宠物饿了就去喂它** —— 上面「你的宠物」里写着「它饿了」的那只,
+   这一轮可以喂它。没写「饿了」的别喂 (喂了它不吃, 白费粮食)。
 
 【如果你正在睡觉】
 - 你现在躺在床上睡着的话, 这一轮可以选「继续睡」——
@@ -610,9 +790,13 @@ ${(p && p.houseMapText) || ''}
 只输出严格 JSON 数组, 格式跟平时回复一样:
 [{"type":"text","content":"你此刻心里的一句嘀咕"},{"type":"room_action","action":"use","furniture_id":"表里的家具id","interaction":"表里的交互名"}]
 
+喂宠物时用这个 (动作只发一个, 二选一):
+[{"type":"text","content":"我去看看它。"},{"type":"pet_action","action":"feed","pet":"宠物名"}]
+
 要求:
-- 动作只发一个, 用 use (用表里那件东西)。
+- 动作只发一个: 要么用 use 干屋里的活, 要么用 pet_action 喂宠物。
 - furniture_id 和 interaction 必须跟上面表里**原样一样** (英文原名, 不要翻译, 不要自己编)。
+- pet 填上面「你的宠物」里写的那个名字。
 - 不许空数组, 不许只说不做。`;
   }
 
@@ -660,17 +844,20 @@ ${(p && p.houseMapText) || ''}
     const ctx = await window.buildProactiveContext(chat, { queryText: '花园小屋自主生活' });
 
     const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
+    // 2026-12-20: 宠物现状 (谁饿了) —— 读不到就这一段不出现, 不影响巡视
+    const petInfo = await fetchPetNestStatus();
     const prompt = buildAutonomyPrompt({
       scene: scene,
       visible: visible,
       houseMapText: formatHouseMap(info && info.houseMap),
       selfState: formatSelfState(info && info.state, info && info.companion),
-      clock: formatClock()
+      clock: formatClock(),
+      petText: formatPetNestStatus(petInfo)
     });
 
     const messages = [
       { role: 'system', content: ctx.systemPrompt },
-      ...(ctx.history || []).map(m => ({ role: m.role, content: String(m.content) })),
+      ...historyToMessages(ctx.history),
       { role: 'user', content: prompt }
     ];
 
@@ -815,6 +1002,12 @@ ${(p && p.houseMapText) || ''}
     }
     if (action.action === 'stop') return '停下现在做的事';
     if (action.action === 'move') return '在屋里走了走';
+    // 2026-12-20: 宠物照顾 —— 「给安安喂了食」(不吹走到哪, 喂食本来就在宿主侧发生)
+    if (action.action === 'pet_action') {
+      const petName = String(action.pet || '').trim() || '宠物';
+      const verb = { feed: '喂了食', play: '陪它玩了一会儿', comfort: '摸了摸' }[action.petAction] || '照顾了它';
+      return '给「' + petName + '」' + verb;
+    }
     return '';
   }
 
@@ -958,14 +1151,26 @@ ${(p && p.houseMapText) || ''}
    *   这时候就只在当前这间屋里做, 别的房间下一轮再说。
    *   ⚠️ 2026-12-19 用户明确否掉了「农活急事可以穿这条门禁」的例外:
    *      「哪有用户看着看着房间被切的道理」—— 没有例外, 一律不切。
+   *
+   * 2026-12-20: 加了 pet_action (喂宠物) —— 它**不经过小屋**,
+   *   直接走宿主 PetNest.handlePetAction (宠物是虚拟宠物, 不在房间场景里)。
+   *   所以宠物动作放在「小屋能不能跑」那道判断【前面】, 小屋没起来也照样能喂。
+   *
+   * @param {object} chat 当前会话 (喂宠物要记「是谁喂的」)
    */
-  async function runAutonomyActions(actions, houseMap, currentRoomId) {
+  async function runAutonomyActions(actions, houseMap, currentRoomId, chat) {
     if (!Array.isArray(actions) || !actions.length) return [];
-    if (typeof window.gardenRoomRunActions !== 'function') return [];
 
     const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
     const results = [];
     for (const action of actions) {
+      // ---- 宠物照顾: 不碰小屋, 直接走 PetNest ----
+      if (action && action.action === 'pet_action') {
+        results.push(await runPetAction(action, chat));
+        continue;
+      }
+      if (typeof window.gardenRoomRunActions !== 'function') continue;
+
       let roomId = currentRoomId;
       if (action && action.action === 'use' && action.furnitureId) {
         const targetRoom = roomOfFurniture(houseMap, action.furnitureId);
@@ -991,6 +1196,46 @@ ${(p && p.houseMapText) || ''}
       results.push({ action: action, ok: !!(first && first.ok), roomId: roomId, raw: first || null });
     }
     return results;
+  }
+
+  /**
+   * 执行一次宠物喂食 (巡逻这边只会是 feed)。
+   *
+   * 复用宠物屋的 PetNest.handlePetAction —— 它已经管了:
+   *   按名字找宠物 (兼容「张玄楼（安安）」这种带括号的显示名) /
+   *   饱腹上限 (吃太饱 → status:'full', 不扣粮) / 粮食够不够 /
+   *   成长值 / 事件流 / 宠物自己说一句。
+   *
+   * ⚠️ 这里【不做】任何「强制喂」的逻辑 —— AI 说喂就喂一次,
+   *    喂不喂得进去由宠物屋按状态决定, 两边不打架。
+   *
+   * @returns {{action:object, ok:boolean, roomId:string, raw?:object, error?:string, reason?:string}}
+   */
+  async function runPetAction(action, chat) {
+    if (!window.PetNest || typeof window.PetNest.handlePetAction !== 'function') {
+      console.warn('[花园小屋] PetNest 不可用, 宠物动作没执行');
+      return { action: action, ok: false, roomId: '', error: 'pet_nest_unavailable' };
+    }
+    try {
+      const r = await window.PetNest.handlePetAction(
+        { action: action.petAction, pet: action.pet },
+        chat,
+      );
+      // ⚠️ handlePetAction 对「吃饱了 / 没粮了 / 还没破壳」也回 ok:true
+      //   (它只是「指令执行了」, 不是「喂进去了」)。
+      //   这三种不能算成功 —— 不然播报会说「给安安喂了食」, 其实一口没吃。
+      const status = r && r.status;
+      const done = r && r.ok && ['fed', 'played', 'comforted'].indexOf(status) >= 0;
+      if (!done) {
+        console.log('[花园小屋] 宠物没喂成:', status || 'unknown', (r && r.petName) || action.pet || '');
+        return { action: action, ok: false, roomId: '', raw: r || null, reason: status || 'failed' };
+      }
+      console.log('[花园小屋] 🐾 宠物动作:', action.petAction, r.petName || action.pet, status);
+      return { action: action, ok: true, roomId: '', raw: r };
+    } catch (e) {
+      console.warn('[花园小屋] 宠物动作异常:', e && e.message);
+      return { action: action, ok: false, roomId: '', error: String((e && e.message) || e) };
+    }
   }
 
   /**
@@ -1127,7 +1372,7 @@ ${(p && p.houseMapText) || ''}
 
       // 执行动作 (跨房间的先换房, 指令由宿主转给小屋)
       const currentRoomId = (state && state.scene && state.scene.id) || '';
-      const results = await runAutonomyActions(parsed.actions, houseMap, currentRoomId);
+      const results = await runAutonomyActions(parsed.actions, houseMap, currentRoomId, chat);
 
       // 播报: 「（沈清越）走到卧室, 躺到床上」——
       //   用户没进小屋也知道他在干什么 (用户 2026-12-10 要求)。
@@ -1238,6 +1483,12 @@ ${(p && p.houseMapText) || ''}
     formatSelfState: formatSelfState,
     formatClock: formatClock,
     formatPetState: formatPetState,
+    // 2026-12-20: 宠物照顾 (喂宠物)
+    formatPetNestStatus: formatPetNestStatus,
+    fetchPetNestStatus: fetchPetNestStatus,
+    historyToMessages: historyToMessages,
+    normalizePetAction: normalizePetAction,
+    runPetAction: runPetAction,
     buildAutonomyPrompt: buildAutonomyPrompt,
     shouldSkipNightTick: shouldSkipNightTick,
     isSleepingState: isSleepingState,

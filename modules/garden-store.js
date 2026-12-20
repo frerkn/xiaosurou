@@ -28,7 +28,7 @@
   'use strict';
 
   var DB_NAME = 'GardenDB';
-  var DB_VERSION = 2;
+  var DB_VERSION = 2;   // 2026-12-20: 新增 deleteCropSlots() —— 表结构没变, 不用升版本
 
   // 表结构: 一次声明齐 (改动走 version(N).stores({...全部...}), 不能只写增量)
   var TABLES = {
@@ -278,6 +278,32 @@
   }
 
   /**
+   * 删掉某块地上的【指定坑位】(2026-12-20: 每坑可以种不同的菜)。
+   *
+   * 【为什么需要】以前整块地只能种同一种, 收完一起清; 现在只收熟的那些坑,
+   *   收完的那几个坑要单独清掉, 没熟的坑必须留着继续长。
+   *
+   * @param {string} plotId
+   * @param {Array<number>} slotIndexes 要删的坑位号
+   * @returns {Promise<number>} 删了几行
+   */
+  async function deleteCropSlots(plotId, slotIndexes) {
+    if (!plotId) return 0;
+    var want = (Array.isArray(slotIndexes) ? slotIndexes : []).map(function (x) { return Number(x); });
+    if (!want.length) return 0;
+    var n = 0;
+    await withDb(async function (d) {
+      var rows = await d.crops.where('plotId').equals(plotId).toArray();
+      for (var i = 0; i < rows.length; i++) {
+        if (want.indexOf(Number(rows[i].slotIndex)) < 0) continue;
+        await d.crops.delete(rows[i].id);
+        n++;
+      }
+    });
+    return n;
+  }
+
+  /**
    * 读地块状态。
    * @returns {Promise<{plotId:string,state:string,updatedAt:number}|null>}
    *          没有记录 = 还没翻过土 (idle)。
@@ -462,6 +488,7 @@
     listCrops: listCrops,
     saveCrops: saveCrops,
     clearCrops: clearCrops,
+    deleteCropSlots: deleteCropSlots,
     getPlot: getPlot,
     setPlot: setPlot,
     getMeta: getMeta,
