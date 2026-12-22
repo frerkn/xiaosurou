@@ -141,7 +141,9 @@
         if (kind === 'move') {
           promise = client.moveCompanion(cmd.target || { kind: 'tile' });
         } else if (kind === 'use') {
-          promise = client.useCompanionFurniture(cmd.furnitureId, cmd.interaction);
+          promise = client.useCompanionFurniture(cmd.furnitureId, cmd.interaction, {
+            recipe: cmd.recipe, dish: cmd.dish, ingredients: cmd.ingredients, flowers: cmd.flowers
+          });
         } else if (kind === 'stop') {
           promise = client.stopCompanion();
         } else if (kind === 'companionTravel') {

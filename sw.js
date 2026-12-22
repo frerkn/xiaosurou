@@ -4685,7 +4685,306 @@
 //   ?v= bump: index.html 里 modules/room-proactive.js 0.2.12->0.2.13。
 //   验: _reports/test_room_proactive.cjs (52/0) + _reports/probe_pet_feed.mjs (22/0)。
 
-const CACHE_VERSION = 'v0.2.296.0';
+// v0.2.297.0 (2026-12-20) —— 菜地加「播种」阶段
+//   【用户原话】「我刚种上番茄, 图上就是发芽的嫩芽, 不应该先是播种照吗?
+//     然后过多长时间才发芽」+「我不是画了一个播种图的吗? 用这个啊」
+//   【改了什么】
+//     · modules/garden-catalog.js 0.3.0 -> 0.3.1:
+//       蔬菜 3 段 -> 4 段: 播种 / 发芽 / 长成 / 成熟。
+//       总时长不变 (番茄 51h = 5 + 10 + 19 + 17), 只是把「发芽」那一段拆成两段。
+//       重复轮从「发芽」接着长, 不回播种 (植株还在)。
+//     · room-vegplot 0.3.0 -> 0.3.1: 播种段不画苗 (种子在底图上);
+//       全部坑都还在播种段时, 底图用用户画的「已播种种植箱」, 一有坑发芽就切回垄。
+//     · 新增贴图 veg-plot/sown.png (用户画的原图裁到箱体后缩放到 1618x768)。
+//     · veg-plot-config.json / furniture-manifest.json 的 ?v= plot1/plot2 -> plot3。
+//   ?v= bump: index.html 里 garden-catalog.js 0.3.0->0.3.1、
+//            room-sandbox/index.html 里 room-vegplot.js 0.3.0->0.3.1。
+//   验: test_veg_logic 118/0 · test_garden_catalog 37/0 · probe_s2a 64/0。
+
+// v0.2.298.0 (2026-12-20) —— S3 做菜 (库存 / 菜谱 / 自由配菜)
+//   【用户原话】
+//     「作物收获以后能不能进冰箱库存, 进了库存以后 AI 能不能知道用冰箱里的
+//       物资做菜? 他会根据物资搭配菜谱吗? …菜用掉以后库存会减少吗?」
+//     「菜谱不要固定…让 AI 也可以自己决定菜谱, 反正用冰箱里的主料就行,
+//       别的配料默认有」
+//   【改了什么】
+//     · garden-catalog 0.4.0: recipeStatus() —— 至少一样自己种的 + 调料免费 + 数量够
+//     · garden-store  0.4.0: cook() 照菜谱做 / cookFree() 自由配菜 / cookable() / inventoryBrief()
+//     · 新增 room-cook.js: 库存+菜谱给 AI 看, 走到橱柜旁真做菜
+//     · RoomServiceClient: houseMap 顶层带 cook 状态; use 命令支持 recipe/dish/ingredients
+//     · room-host 0.4.12 / room-proactive 0.3.0: 提示词加【冰箱里的东西】段 + 两种报法
+//     · room-fridge 0.2.0: 菜谱行可点, 点一下就做
+//   ?v= bump: index.html 里四个模块版本、room-sandbox 里 main/RoomScene/RoomServiceClient/fridge/cook。
+//   验: _reports/test_cook.mjs + probe_s2f_cook.mjs。
+
+// v0.2.299.0 (2026-12-22) —— 花园四个花箱的摆位定稿 (用户在建造模式里亲手摆的)
+//   【用户原话】「四个花箱我摆好位置了, 你记下来就这么定了」
+//   【做了什么】用同源收集页 (_reports/collector.html?room=garden) 读出浏览器
+//     localStorage 里 room-mcp-kit:layout:garden:v1 的真实位置, 按 sprite 显示尺寸
+//     (横向 1200x600x0.2 = 240x120 / 竖向 600x900x0.42 = 252x378) 反推 16px 格占地,
+//     写回 garden/initial-state.json 的 position / footprint / default_position /
+//     default_footprint 四组字段 (其它字段一行没动):
+//       garden-flower-box-h1  420,760 -> 848,585    fp 19,40 -> 46,29  15x8
+//       garden-flower-box-h2 1050,760 -> 1082,588   fp 58,40 -> 60,29  15x8
+//       garden-flower-box-h3 1680,760 -> 1312,590   fp 98,40 -> 75,29  15x8
+//       garden-flower-box-v1  250,1150 -> 113,1083  fp  8,48 ->  0,44  16x24
+//     ⚠️ v1 反推出来 fp.x = -1 (贴图左边缘压在房间外墙上 13px), 已钳到 0 ——
+//        只动碰撞格, 贴图位置按用户摆的原样不动。
+//   【为什么 bump CACHE_VERSION】'./room-sandbox/room/data/rooms/garden/initial-state.json'
+//     在下面 URLS_TO_CACHE 预缓存清单里, 不 bump 会继续吐旧位置。
+//   ?v= bump: RoomScene.js 里 initial-state.json v=52 -> v=53。
+//   验: _reports/probe_flowerbox4.mjs (清 localStorage 冷启动, 四个花箱位置/占地图对)。
+
+// v0.2.300.0 (2026-12-22) —— 客厅茶几换用户新画的 (无花瓶版) + 花瓶独立成家具
+//   【用户原话】「图我画好了 客厅茶几.png 客厅茶几花瓶.png 你先把茶几和花瓶替换一下」
+//              +「两个都是家具贴图的话, 你把大小控制在和之前的一样, 位置我可以用建造模式摆」
+//   【做了什么】
+//     · 茶几贴图换新的: 裁到 alpha 内容 (1743x829) 再缩到 1443 宽 —— 和旧贴图【同宽】,
+//       所以 scale 0.369 下显示宽度还是 532px, 位置/占地一律不动 (新图没有花瓶, 自然比旧图矮:
+//       312 -> 253px, 这是画本身的差别, 不是缩放错)。
+//     · 花瓶单独一件家具 home-vase-1 (asset "vase", 贴图 v2-vase-back):
+//       裁掉淡淡的外发光 (alpha>16) 后缩到 600 宽, scale 0.2 -> 显示 120x144px。
+//       起点摆在被替换掉的那只旧花瓶的位置 (1126,675), 用户自己在建造模式里拖。
+//     · ⚠️ 花瓶 footprint 故意放在【茶几脚底】(y=53,h=1 → sortY=848) 而不是花瓶自己的
+//       视觉底边 (675): furnitureSortY() 用 footprint 底边算渲染深度, 放上面会被茶几挡住。
+//       blocking:false, 不挡路。
+//   【为什么 bump CACHE_VERSION】'./room-sandbox/room/data/rooms/home/initial-state.json'
+//     在下面预缓存清单里; manifest 与贴图走 ?v= (main.js furniture25->26, coffee2->coffee3)。
+//   ?v= bump: RoomScene.js initial-state.json v=53->54; main.js furniture-manifest furniture25->26;
+//            furniture-manifest.json coffee-table ?v=coffee2->coffee3 + 新增 v2-vase-back。
+//   验: _reports/probe_vase_table.mjs (茶几 532 宽 / 花瓶 120x144 / 花瓶在茶几之前渲染)。
+
+// v0.2.301.0 (2026-12-22) —— 花瓶缩小一点 (用户实测「花瓶大了」)
+//   花瓶 scale 0.2 -> 0.16: 显示 120x144 -> 96x115 (缩到原来的 80%)。
+//   贴图本身不动 (还是 600x721), 只改 seed 里的 transform.scale。
+//   ?v= bump: RoomScene.js initial-state.json v=54->55。
+//   验: _reports/probe_vase_table.mjs。
+
+// v0.2.302.0 (2026-12-22) —— 花瓶再缩小一点点 (用户实测「好像还有一点大」)
+//   花瓶 scale 0.16 -> 0.14: 显示 96x115 -> 84x101。贴图不动。
+//   ?v= bump: RoomScene.js initial-state.json v=55->56。
+
+// v0.2.303.0 (2026-12-22) —— S5 插花系统 (花瓶 / 花材库存 / 现画花束 / 送花卡片)
+//   【用户原话】
+//     「花应该收进那个准备插花的花瓶？点那个花瓶看可用于插花的花」
+//     「勾选有库存的品种，再点插花」
+//     「每次由生图接口现生成一束花，包装好了的那种，直接抠图或者生成透明背景图，
+//       插到花瓶里」
+//     「AI 插了花，还可以弹出一个卡片弹窗给用户，上面写某某（AI名）送你一束
+//       他自己插的花」
+//   【改了什么】
+//     · modules/garden-catalog.js 0.4.1 -> 0.4.2: 花卉 13 -> 20 种
+//       (新增 洋桔梗 / 毛茛 / 非洲菊 / 飞燕草 / 小苍兰 / 银叶菊 / 尤加利叶,
+//        贴图 bloom-lisianthus / ranunculus / gerbera / delphinium / freesia /
+//        dusty_miller / eucalyptus, 280x280 底边对齐, 跟老规则一致)
+//     · modules/garden-store.js 0.4.0 -> 0.5.0: saveArrangement / latestArrangement /
+//       listArrangements —— arrangements 表早就在, 这次正式启用 (blob 直接进库)
+//     · modules/pet-image.js 0.0.9 -> 0.1.0: 新增 generateSingle() —— 单张透明底生图,
+//       postprocess 加 opts.single 跳过六格切分 (走同一条 OpenAI 兼容通道)
+//     · 新增 room-sandbox/room/room-vase.js: 花瓶面板 (勾选花材 -> 插花),
+//       样式照冰箱; 插完把 blob 交给 RoomScene 换贴图; AI 插的弹送花卡片
+//     · RoomScene.js: setVaseBouquetImage() / clearVaseBouquet()
+//       —— 花束是运行时纹理, 不能进 furniture-manifest (否则整间房建不起来)
+//     · RoomServiceClient: houseMap 带 vase (能插的花 + 现在插着什么);
+//       useCompanionFurniture 认 interaction:'arrange'
+//     · room-host 0.4.12->0.4.13 / room-proactive 0.3.0->0.3.1: 提示词加【花瓶】段
+//     · room-action-directive 0.1.1->0.1.2: 认 flowers 字段
+//     · room-fridge 0.2.0->0.2.1: 花卉栏从冰箱移除 (花在花瓶里)
+//     · 种子 home: home-vase-1 加 bouquet 层 (1x1 透明占位 v2-vase-empty) + openPanel:'vase'
+//   【为什么 bump CACHE_VERSION】pet-image.js / room-sandbox/index.html / room-fridge.js /
+//     home/initial-state.json 都在下面预缓存清单里, 不 bump 会继续吐旧版。
+//   ?v= bump: index.html garden-catalog 0.4.1->0.4.2、garden-store 0.4.0->0.5.0、
+//            pet-image 0.0.9->0.1.0、room-host 0.4.12->0.4.13、
+//            room-action-directive 0.1.1->0.1.2、room-proactive 0.3.0->0.3.1;
+//            room-sandbox/index.html embed-bridge 0.5.5->0.5.6、room-fridge 0.2.0->0.2.1、
+//            main.js pose115->pose116、新增 room-vase.js?v=0.1.0、
+//            ../modules/{garden-catalog,garden-store,pet-image}.js (沙盒独立跑用);
+//            RoomScene initial-state.json v=56。
+//   验: _reports/probe_vase_flow.mjs。
+
+// v0.2.304.0 (2026-12-22) —— 花箱补三件事 (AI 能施肥 / 播报不叫「菜畦」/ 有自己的面板)
+//   【用户原话】「花有没有浇水施肥体系」→ 有, 跟菜共用一套;
+//     但查到三处不顺, 用户拍板「三个都修吧, 一劳永逸」:
+//   ① AI 只能浇水不能施肥: room-flowerplot.runFarmAction 里写死 fertilize:false,
+//      且 describeStatus 传 fertHave=0 → 现在传真实肥料数, 按状态放行。
+//   ② AI 播报把花箱说成「菜畦」: garden-catalog.plotStatus 加第 5 个参数 plotLabel,
+//      默认还是「菜畦」(菜畦那边一个字没改), 花箱传「花箱」。
+//   ③ 花箱没有面板 (renderPanel 是空函数) —— 点花箱弹的 room:open-panel 没人接,
+//      等于浇水/施肥/收获只能靠 AI。现在 room-flowerplot.js 里做了完整面板:
+//      翻土 / 选花 / 点空坑栽 / 浇水 / 施肥 / 收获, 两个坑各自显示品种+阶段+剩余时间。
+//   ?v= bump: room-sandbox/index.html room-flowerplot.js 0.2.0->0.2.1、
+//            garden-catalog.js 0.4.2->0.4.3 (两处 index.html 都改);
+//            RoomScene 没动, 但 garden-catalog 走网络缓存 → 靠 ?v=。
+//   ⚠️ CACHE_VERSION 必须 bump: room-flowerplot.js 在下面预缓存清单里。
+//   验: _reports/probe_flowerbox_panel.mjs。
+
+// v0.2.305.0 (2026-12-22) —— 堆肥小屋进花园 (先只摆家具, 堆肥逻辑下一步)
+//   【用户原话】「我画了一个堆肥小屋，你把它放花园里，我去建造模式摆地方」
+//   素材: local-assets/花园素材/堆肥小屋.png (文件名里带零宽空格) 1312x1199。
+//   处理: 裁到 alpha 内容 (1274x1180) → 缩到 900 宽 → seed 里 scale 0.2 → 显示 180x167。
+//   家具: garden-compost-hut-1, 起点 (420,1150) fp 21,61 11x10, blocking:true。
+//   ⚠️ 现在只有「摆件」—— 没有 openPanel / 交互, 点它不会弹面板。堆肥面板 + 厨余产出
+//      要等数值定稿再做 (讨论中的方案: 做菜 +1 厨余 / 3 厨余 12 小时 → 1 肥)。
+//   ?v= bump: main.js furniture-manifest furniture26->27; RoomScene initial-state v=56->57。
+//   验: _reports/probe_compost_hut.mjs。
+
+// v0.2.306.0 (2026-12-22) —— 堆肥小屋放大一点点 (用户实测「感觉稍微有点小」)
+//   scale 0.2 -> 0.22: 显示 180x167 -> 198x183; 占地 fp 21,61 11x10 -> 20,60 12x11。
+//   ?v= bump: RoomScene initial-state v=57->58。
+
+// v0.2.307.0 (2026-12-22) —— 堆肥小屋位置定稿 (用户在建造模式里摆的)
+//   用户摆到 (1513,579) fp 88,25 12x11 —— 记进种子, 不再用我给的起点。
+//   ?v= bump: RoomScene initial-state v=58->59。
+
+// v0.2.308.0 (2026-12-22) —— S6 堆肥 (厨余 / 投料 / 取肥) + 施肥改成按坑扣
+//   【用户原话】
+//     「想要肥还是得干点活……堆肥，正好用做饭剩下的厨余来堆」
+//     「自动累积 + 手动投料」「面板还是做成冰箱那种风格」
+//     「就按一道菜 1 份」+「改成按坑扣，1 份肥施 1 个坑」
+//     「初始肥留着」+「到时候我哪知道哪个坑施过肥？」
+//   【做了什么】
+//     · 厨余: 每做一道菜 +1 (cook / cookFree 里自动加 —— AI 做的和用户做的都走这两个函数,
+//       不用区分谁做的)。堆肥箱上限 9 份。
+//     · 堆肥: 3 份厨余 → 投料 → 12 小时 → 取 1 份通用肥。投料/取肥都要手动点。
+//       新增 GardenDB.compost 表 (DB_VERSION 2 -> 3, 不升版本表不会建)。
+//     · 新增 room-sandbox/room/room-compost.js: 堆肥小屋面板 (冰箱风格),
+//       显示厨余份数/进度/按钮; 家具 garden-compost-hut-1 加 openPanel:'compost'。
+//     · ⚠️ 施肥改成【按坑扣】: 以前写死 addItem(-1) → 施 6 个坑只扣 1 份;
+//       现在施几个坑扣几份, 肥料不够就只施几个 (菜畦 room-vegplot + 花箱 room-flowerplot)。
+//     · 「哪个坑施过肥」: 菜畦 + 花箱的坑格加 🌱 角标和「已施肥 +N」, 一眼能看出来。
+//     · 提示词: room-host 0.4.13->0.4.14 / room-proactive 0.3.1->0.3.2 加【堆肥小屋】段,
+//       RoomServiceClient.houseMap 顶层带 compost。
+//   【为什么 bump CACHE_VERSION】garden-store.js 的 Dexie 升到 v3 (新表)、
+//     room-vegplot/room-flowerplot/room-compost/room-sandbox/index.html 都在预缓存清单里。
+//   ?v= bump: index.html garden-catalog 0.4.3->0.5.0、garden-store 0.5.0->0.6.0、
+//            room-host 0.4.13->0.4.14、room-proactive 0.3.1->0.3.2;
+//            room-sandbox/index.html garden-catalog 0.5.0、garden-store 0.6.0、
+//            room-flowerplot 0.2.1->0.2.2、room-vegplot 0.3.1->0.3.2、
+//            room-vase 0.1.0->0.1.1、main.js pose116->pose117、
+//            新增 room-compost.js?v=0.1.0;
+//            RoomScene initial-state.json v=59->60。
+//   验: _reports/probe_compost_flow.mjs。
+
+// v0.2.309.0 (2026-12-22) —— S7 花园秋千 (拆素材 / 摆动 / 复用沙发坐姿)
+//   【用户原话】
+//     「请为 330 家园系统的花园场景接入一架可交互、可摆动的双人木质秋千」
+//     「固定木架在底层，始终静止」「悬挂组件围绕链条顶部的悬挂轴摆动」
+//     「直接复用现有沙发坐姿素材」「人物坐下后应当跟随秋千的摆动一起运动」
+//   【素材拆分】(原图 1536x1024, 两个部件【左右分开画】, 不是叠在一起)
+//     · swing_frame.png —— 木架, 源区域 (0,9)-(948,1024) = 948x1015
+//     · swing_seat.png  —— 悬挂组件 (两条链条 + 座椅 + 坐垫靠枕), 源区域 (932,0)-(1530,1000) = 598x1000
+//     · 悬挂轴心 = 两条链条顶端中点 (原图 1222,122) → 裁切后图内 (290,122)
+//       → origin (0.48495, 0.122)
+//     · 偏移记录在 swing-parts.json (代码注释里也写了)
+//   【摆动】
+//     · 悬挂组件 origin 设在链条顶部 → setRotation 天然绕轴心转, 木架不动。
+//     · sin 曲线, 周期 3.6s, 空闲 4.5° / 有人 10°, 幅度用 380ms 平滑过渡
+//       (坐下/离开不会突跳)。
+//     · 坐着的人: 用 actionPlacementFor 算出「未旋转落点」, 再绕同一轴心转同样角度,
+//       贴图 rotation 也设成同一个角度 → 人和座椅相对位置不变。
+//   【复用现有坐姿素材】(没画任何新人物图)
+//     · 单人: 现有 character-pack 的 sit 姿势 (owner actions/sit.png / companion shen-sit.png)
+//     · 双人: 现有 duo/sofa-sit.png (action-pack 新增 furniture:"swing" 那条, 复用同一张图)
+//   【状态】idle / occupied_ai / occupied_user / occupied_both / swinging / stopping
+//     (stopping = 人走后幅度缓动衰减回 idle, 由 ampCurrent 的平滑过渡实现)
+//   【⚠️ 改了 RoomScene 两处通用代码】(都带缺省, 别的家具不受影响)
+//     ① 家具图层支持 layer.origin (缺省 0.5,1) —— 悬挂组件需要 origin 在链条顶部。
+//     ② 家具图层创建时也读 layer.origin。
+//     ⚠️ 踩过的坑: Phaser 的 sprite.x/y 就是 origin 点的世界坐标, 第一版多减了一次
+//        (ox-0.5)*dw → 链条顶偏了 4px, 已修。
+//   ?v= bump: main.js furniture-manifest furniture27->28、action-pack pose33->pose34;
+//            RoomScene initial-state.json v=60->61; 沙盒新增 room-swing.js?v=0.1.0。
+//   验: _reports/probe_swing.mjs (21/21) + _reports/probe_sofa_regress.mjs (6/6, 沙发没被改坏)。
+
+// v0.2.310.0 (2026-12-22) —— 秋千链条顶端挪进横梁 (用户实测「晃的时候链头和横梁脱节」)
+//   【用户原话】「链条如果左右摇晃的话，上端和横梁是脱节的」+「我有一个办法，
+//     链条顶端往上挪一点，让它就算晃也在横梁上」
+//   链条顶原来正好卡在【横梁下沿】(world y 885 = 梁底 887)，一转到 10° 链头横向滑 22px
+//   就滑出梁外了。现在往上挪 17px 到 world y 868 —— 梁的范围是 823..887，链头落在梁【里面】，
+//   晃 22px 也还在梁上。
+//   同步: 坐姿锚点 y -86 -> -103 (座椅整体上移 17px)，双人贴图 y -118 -> -135。
+//   ?v= bump: RoomScene initial-state v=61->62; main.js action-pack pose34->pose35。
+//   验: _reports/probe_swing.mjs (23/23，新增 chain_top_inside_beam / chain_stay_on_beam_when_swinging)。
+
+// v0.2.311.0 (2026-12-22) —— 花园重新摆位 + 堆肥屋放大 + 菜畦缩小
+//   【用户原话】「我重新调整了一下花箱，堆肥屋和秋千的位置，你记一下」
+//              +「堆肥屋可以再放大一点，我把它放树下了」
+//              +「现在那个菜箱子显得太大了，改小一点」
+//   新位置 (建造模式实测):
+//     h1 1136,576  h2 1428,581  h3 1715,585  v1 113,1083 (没动)
+//     堆肥屋 102,546 (放树下了)   秋千 829,613
+//   尺寸: 堆肥屋 scale 0.22 -> 0.26 (198x183 -> 234x217);
+//         菜畦 scale 0.52719 -> 0.448 (853x405 -> 725x344, 缩 15%)。
+//   占地全部按新位置重算并钳进地图。
+//   ?v= bump: RoomScene initial-state.json v=62->63。
+//   验: _reports/probe_garden_layout.mjs。
+
+// v0.2.312.0 (2026-12-22) —— 修「女娃坐完秋千下来, 人一直斜着站」
+//   【用户原话】「发现一个 bug，女娃坐完秋千下来，人就往左斜起站了」
+//   【根因】坐下时 RoomSwing 给人物贴图设了 rotation (跟着秋千摆),
+//     离开时 restoreActorFootAnchor / clearActorActionVisual 都没把它转回来 → 一直保持斜的。
+//   【修法】① restoreActorFootAnchor 里 setRotation(0)
+//          ② clearActorActionVisual 里 setRotation(0) (兜住别的离开路径)
+//          ③ RoomSwing 每帧兜底: 上帧还坐着、这帧下来的 → 转正
+//   ?v= bump: RoomScene initial-state.json v=63->64。
+//   验: _reports/probe_swing.mjs (29/29, 新增 owner_upright_after_leave / companion_upright_after_leave)。
+
+// v0.2.313.0 (2026-12-22) —— 秋千架子横向拉长, 让拉环和链条顶端对上
+//   【用户原话】「秋千右边吊环和架子上的拉环没对上，我感觉需要把架子横向拉长一丢丢」
+//   【实测】架子拉环中心 x=286/621 (跨度 335), 链条顶端 x=89/491 (跨度 402) → 差 67px。
+//     架子横向拉 1.2 倍: scaleX 0.443 -> 0.532 (显示宽 420 -> 504), scaleY 不动 (不拉伸高度)。
+//     再右移 5.5px 让拉环中心对齐链条中心 (架子 origin 在图心 474, 拉环中心在 453.5)。
+//   结果: 拉环 740/918.2, 链条 740/918 —— 完全重合。
+//   占地宽度 26 -> 32 格。
+//   ?v= bump: RoomScene initial-state.json v=64->65。
+//   验: _reports/probe_swing.mjs (30/30, 新增 rings_align_with_chains)。
+
+// v0.2.314.0 (2026-12-22) —— 坐秋千的人物放大一点 (用户实测「把坐秋千上的女娃稍微调大一点」)
+//   秋千坐姿槽位 scale 1.05 -> 1.15 (+9.5%)。两个座一起改, 否则单人/双人大小会不一致。
+//   ?v= bump: RoomScene initial-state.json v=65->66。
+//   验: _reports/probe_swing.mjs。
+
+// v0.2.315.0 (2026-12-22) —— 修「两人一起坐秋千时, 双人图 360 度乱转」
+//   【用户原话】「我的天，我让女娃坐上秋千以后，那张双人图在那360度旋转」
+//   【根因】applyRidersRotation 里旋转双人图时, 拿的是【当前 x/y】当基准:
+//     e.actionSprite.setPosition(pivot + rotate(current - pivot))
+//     当前值每帧已经被转过了 → 一帧一帧累加 → 图绕着秋千越转越远 (实测 x 从 612 一路跳到 1063)。
+//   【修法】新增 duoBasePosition(): 每帧从「家具位置 + 动作包 transform + 摆位微调」
+//     【重算未旋转的基准位置】(跟 RoomScene.placeDuoAtFurnitureAction 同一套算法), 再拿它去转。
+//     实测: 双人图稳定在 x 786..872 / y 477 附近, 旋转角最大 10°, 不再累加。
+//   ?v= bump: room-swing.js 0.1.2->0.1.3。
+//   验: _reports/probe_swing.mjs (31/31, 新增 duo_does_not_orbit: 连续采样 12 次旋转角必须 < 14°)。
+
+// v0.2.316.0 (2026-12-22) —— 秋千双人图缩小 (用户实测「老大一张双人图，还坐在半空中」)
+//   实测: 双人图 1660x948 @ scale 0.40 -> 显示 664x379, 而秋千座椅只有 265 宽 (2.5 倍)。
+//   改 scale 0.19 -> 显示 315x180 (座椅的 1.19 倍, 两人肩并肩略超出, 腿垂在外面)。
+//   底边仍锚在座椅面 (world y 465) 附近: 双人图底边 474, 屁股线约 461 —— 正好坐在座板上。
+//   ?v= bump: main.js action-pack pose35->pose36 (action-pack.json 在预缓存清单里, 必须 bump CACHE_VERSION)。
+//   验: _reports/measure_duo.mjs (宽高比 1.19, 底边与座椅面差 9px)。
+
+// v0.2.317.0 (2026-12-22) —— 秋千双人图再调: 往下挪 + 放大一点
+//   用户实测「这下又小了，而且两人屁股落在椅背上了，往下挪」
+//   scale 0.17 -> 0.19 (显示 282x161 -> 315x180);
+//   transform.y -102 -> -70 (底边 507 -> 539, 往下 36px, 让屁股从椅背落到座板上)。
+//   ?v= bump: main.js action-pack pose37->pose38 (action-pack.json 在预缓存清单里)。
+//   验: _reports/measure_duo.mjs (宽 1.19 倍, 底边 539)。
+
+// v0.2.318.0 (2026-12-22) —— 秋千双人图: 屁股落到白色垫子上
+//   用户实测「屁股还高的多，落到白色垫子上」。
+//   实测: 白色垫子 world y 477..546 (中心 511); 双人图最宽处(屁股线)在图内 y=640/948 -> 距底 58.5px。
+//   要屁股落在垫子中心 511 -> 底边 569 -> transform.y = 569-613 = -44 (上一版 -70 太高)。
+//   scale 0.19 不动 (315x180)。
+//   ?v= bump: main.js action-pack pose39->pose40。
+//   验: _reports/measure_duo.mjs (底边 564, 屁股 505, 落在垫子 477..546 内)。
+
+// v0.2.319.0 (2026-12-22) —— 秋千双人图定稿 (用户在调参页亲手拖出来的值)
+//   用户实测「y=12 scale=0.270这个才是对的」→ transform { x: 0, y: 12, scale: 0.27 }。
+//   显示 1660x948 x 0.27 = 448x256 (座椅 265 宽的 1.69 倍, 两个人肩并肩略超出, 腿垂在外面)。
+//   底边 world y = 613 + 12 = 625, 屁股线约 625-58 = 567 —— 落在座板下沿, 腿自然垂在秋千前面。
+//   ?v= bump: main.js action-pack pose40->pose41。
+//   验: _reports/probe_swing.mjs。
+
+const CACHE_VERSION = 'v0.2.319.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -4880,6 +5179,12 @@ const URLS_TO_CACHE = [
   './room-sandbox/room/room-wardrobe.js',
   // 2026-12-18: 冰箱面板 (库存清单 + 现在能做的菜)
   './room-sandbox/room/room-fridge.js',
+  // 2026-12-22 S5: 花瓶 / 插花 (点茶几上的花瓶弹面板, 勾选花材现画一束插进去)
+  './room-sandbox/room/room-vase.js',
+  // 2026-12-22 S7: 花园秋千 (木架静止 / 悬挂组件绕链条顶部摆 / 坐着的人跟着摆)
+  './room-sandbox/room/room-swing.js',
+  // 2026-12-22 S6: 堆肥小屋 (做菜攒厨余, 投料发酵换肥)
+  './room-sandbox/room/room-compost.js',
   // 2026-12-19 S2a: 菜畦面板 (翻土/播种/浇水/施肥/收获) + 地块配置
   './room-sandbox/room/room-vegplot.js',
   './room-sandbox/room/assets/room-v2/config/veg-plot-config.json',

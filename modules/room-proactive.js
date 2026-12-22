@@ -299,8 +299,73 @@
     }
   }
 
-  /** 历史消息的时间戳 -> 「2026-12-20 15:26」(跟主聊天一个口径)。 */
-  function formatHistoryTs(ts) {
+  /**
+   * 冰箱库存 + 能做的菜 → 给 AI 看的一段 (2026-12-20 S3 做菜)
+   *
+   * 【用户原话】「进了库存以后 AI 能不能知道用冰箱里的物资做菜?
+   *   他会根据物资搭配菜谱吗? …菜谱不要固定」
+   */
+  function formatCookStatus(cook) {
+    if (!cook || !Array.isArray(cook.items) || !cook.items.length) {
+      return '【冰箱】\n- 冰箱现在是空的 —— 去花园种点菜, 熟了收下来就能做菜了。';
+    }
+    const lines = ['【冰箱里的东西】(做菜的原料从这里出)'];
+    cook.items.forEach(function (it) {
+      lines.push('- ' + (it.name || it.key) + '（' + it.key + '）× ' + (Number(it.qty) || 0));
+    });
+    const okList = Array.isArray(cook.cookable) ? cook.cookable : [];
+    if (okList.length) {
+      lines.push('');
+      lines.push('照着菜谱能做的：' + okList.map(function (d) { return d.name; }).join('、'));
+    }
+    lines.push('');
+    lines.push('做菜（厨房橱柜 home-kitchen-cabinet-1 的 cook）：');
+    lines.push('· 照菜谱：{"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","recipe":"菜谱key"}');
+    lines.push('· 自己配：「菜谱不用固定」—— {"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","dish":"番茄炒蛋","ingredients":["veg_tomato","pantry_egg"]}');
+    lines.push('⚠️ 自己配菜时 ingredients 里至少写一样冰箱里真有的当主料；没写的配料默认家里有。');
+    return lines.join('\n');
+  }
+
+  /**
+   * 花瓶 + 现在能插的花 → 给 AI 看的一段 (2026-12-22 S5 插花)
+   *   【用户原话】「AI 和我决定做插花的时候……插到花瓶里」
+   *   +「AI 插了花，还可以弹出一个卡片弹窗给用户」
+   */
+  function formatVaseStatus(vase) {
+    if (!vase || !Array.isArray(vase.flowers)) return '';
+    const lines = ['【花瓶】(客厅茶几上 home-vase-1)'];
+    if (!vase.flowers.length) {
+      lines.push('- 现在没有能插的花 —— 去花园的花箱里种几盆, 开了收了才有花材。');
+      return lines.join('\n');
+    }
+    lines.push('- 现在能拿来插花的花（每种算 1 朵）：');
+    vase.flowers.forEach(function (f) {
+      lines.push('- ' + (f.name || f.itemKey) + '（' + f.itemKey + '）× ' + (Number(f.qty) || 0));
+    });
+    if (vase.current && vase.current.name) {
+      lines.push('- 花瓶里现在插着：' + vase.current.name + (vase.current.by === 'ai' ? '（你插的）' : '（用户插的）'));
+    }
+    lines.push('');
+    lines.push('插花（interaction 用 arrange，插完会弹卡片送给用户）：');
+    lines.push('{"type":"room_action","action":"use","furniture_id":"home-vase-1","interaction":"arrange","flowers":["flower_rose_gold","flower_gypsophila"]}');
+    lines.push('⚠️ flowers 只能写上面列出来的品种；花束是现画的一束, 花瓶里始终只有一束。');
+    lines.push('⚠️ 用户在屋里时别频繁插 —— 每次都会弹卡片。');
+    return lines.join('\n');
+  }
+
+  /** 堆肥箱 → 给 AI 看的一段 (2026-12-22 S6 堆肥) */
+  function formatCompostStatus(cp) {
+    if (!cp) return '';
+    const lines = ['【堆肥小屋】(花园里 garden-compost-hut-1)'];
+    lines.push('- 攒了 ' + (Number(cp.scrap) || 0) + ' 份厨余（上限 ' + (cp.cap || 9) + ' 份，每做一道菜 +1）');
+    if (cp.startedAt && cp.ready) lines.push('- 发酵好了，提醒用户去【取肥】（1 份通用肥 = 施 1 个坑）。');
+    else if (cp.startedAt) lines.push('- 正在发酵，还要 ' + Math.ceil(Number(cp.remainHours) || 0) + ' 小时。');
+    else if ((Number(cp.scrap) || 0) >= (cp.scrapPerFert || 3)) lines.push('- 厨余够投一次料了（' + (cp.scrapPerFert || 3) + ' 份）。');
+    else lines.push('- 还差 ' + ((cp.scrapPerFert || 3) - (Number(cp.scrap) || 0)) + ' 份厨余才够投料。');
+    return lines.join('\n');
+  }
+
+  /** 历史消息的时间戳 -> 「2026-12-20 15:26」(跟主聊天一个口径)。 */  function formatHistoryTs(ts) {
     if (ts === undefined || ts === null || ts === '') return '';
     const d = new Date(Number(ts));
     if (Number.isNaN(d.getTime())) return '';
@@ -749,7 +814,7 @@
    * 2026-12-20 加了第四条: 宠物饿了可以喂 (pet_action) —— 用户原话
    *   「那个宠物饿了就可以喂一喂」。宠物状态由 petText 带进来。
    *
-   * @param {{scene:string, visible:boolean, houseMapText:string, selfState:string, clock:string, petText?:string}} p
+   * @param {{scene:string, visible:boolean, houseMapText:string, selfState:string, clock:string, petText?:string, cookText?:string}} p
    * @returns {string}
    */
   function buildAutonomyPrompt(p) {
@@ -770,6 +835,12 @@ ${(p && p.clock) || ''}
 ${(p && p.houseMapText) || ''}
 
 ${(p && p.petText) || ''}
+
+${(p && p.cookText) || ''}
+
+${(p && p.vaseText) || ''}
+
+${(p && p.compostText) || ''}
 
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
 1. **必须挑一件事做, 只能挑一个**: 要么挑一个房间 + 那间房里一件东西的交互,
@@ -852,7 +923,10 @@ ${(p && p.petText) || ''}
       houseMapText: formatHouseMap(info && info.houseMap),
       selfState: formatSelfState(info && info.state, info && info.companion),
       clock: formatClock(),
-      petText: formatPetNestStatus(petInfo)
+      petText: formatPetNestStatus(petInfo),
+      cookText: formatCookStatus(window.gardenRoomCookStatus ? window.gardenRoomCookStatus() : null),
+      vaseText: formatVaseStatus(window.gardenRoomVaseStatus ? window.gardenRoomVaseStatus() : null),
+      compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null)
     });
 
     const messages = [
@@ -1495,6 +1569,11 @@ ${(p && p.petText) || ''}
     roomOfFurniture: roomOfFurniture,
     furnitureOf: furnitureOf,
     isUrgentFarmAction: isUrgentFarmAction,
+    // 2026-12-20 S3: 库存 / 做菜
+    formatCookStatus: formatCookStatus,
+    // 2026-12-22 S5: 花瓶 / 插花
+    formatVaseStatus: formatVaseStatus,
+    formatCompostStatus: formatCompostStatus,
     describeAutonomyAction: describeAutonomyAction,
     broadcastAutonomyAction: broadcastAutonomyAction,
     isMainChatBusy: isMainChatBusy,

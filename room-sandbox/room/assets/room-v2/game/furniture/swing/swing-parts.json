@@ -1,0 +1,54 @@
+{
+  "source": "花园素材/花园秋千.png",
+  "sourceSize": [
+    1536,
+    1024
+  ],
+  "frame": {
+    "file": "swing_frame.png",
+    "crop": [
+      0,
+      9,
+      948,
+      1024
+    ],
+    "size": [
+      948,
+      1015
+    ],
+    "offsetInSource": [
+      0,
+      9
+    ]
+  },
+  "seat": {
+    "file": "swing_seat.png",
+    "crop": [
+      932,
+      0,
+      1530,
+      1000
+    ],
+    "size": [
+      598,
+      1000
+    ],
+    "offsetInSource": [
+      932,
+      0
+    ],
+    "pivotInCrop": [
+      290.0,
+      122
+    ],
+    "origin": [
+      0.48495,
+      0.122
+    ],
+    "chainTopY": 122,
+    "chainCentersX": [
+      1021.0,
+      1423.0
+    ]
+  }
+}

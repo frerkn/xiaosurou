@@ -52,9 +52,10 @@
   "bottoms": {
     "idle": "v2-veg-plot-idle",
     "tilled": "v2-veg-plot-tilled",
-    "sown": "v2-veg-plot-tilled"
+    "sown": "v2-veg-plot-tilled",
+    "seeding": "v2-veg-plot-sown"
   },
-  "note": "已播种 跟 已翻土 用同一张底图 (垄)。用户画的『已播种』那张把 6 颗种子烤死在贴图里, 而作物贴图是往上长的 (根在坑位), 发芽/中苗的根都是细茎, 根本盖不住那 40px 的种子 -> 种子全露在外面。坑位坐标是从那张图的种子量出来再归一化的, 三张底图已对齐到同一个 1618x768 箱体, 换底图不影响幼苗定位。",
+  "note": "已播种 跟 已翻土 用同一张底图 (垄)。用户画的『已播种』那张把 6 颗种子烤死在贴图里, 而作物贴图是往上长的 (根在坑位), 发芽/中苗的根都是细茎, 根本盖不住那 40px 的种子 -> 种子全露在外面。坑位坐标是从那张图的种子量出来再归一化的, 三张底图已对齐到同一个 1618x768 箱体, 换底图不影响幼苗定位。 2026-12-20: 加 seeding 底图 (用户画的「已播种种植箱」裁切缩放到 1618x768) —— 播种后先显示种子, 发芽后才切回 tilled。",
   "sprites": {
     "v2-veg-sprout": "sprout.png",
     "v2-veg-grow-lettuce": "grow-lettuce.png",
@@ -65,7 +66,8 @@
     "v2-veg-ripe-carrot": "ripe-carrot.png",
     "v2-veg-ripe-corn": "ripe-corn.png",
     "v2-veg-ripe-tomato": "ripe-tomato.png",
-    "v2-veg-ripe-pumpkin": "ripe-pumpkin.png"
+    "v2-veg-ripe-pumpkin": "ripe-pumpkin.png",
+    "v2-veg-plot-sown": "sown.png"
   },
   "cropArt": {
     "veg_lettuce": {

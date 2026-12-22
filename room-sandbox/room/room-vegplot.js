@@ -44,7 +44,7 @@
 
   // ⚠️ 必须带 ?v= : sw.js 对 '/room-sandbox/' 的规则是「带 ?v= 才 network-first」,
   //    不带的话走 cache-first, 改了配置手机上第一次还是旧的。
-  var CONFIG_URL = 'room/assets/room-v2/config/veg-plot-config.json?v=plot1';
+  var CONFIG_URL = 'room/assets/room-v2/config/veg-plot-config.json?v=plot3';
   var PLOT_ID = 'garden-veg-plot-1';
   // 肥料的 key (跟品种库 FERT[0].key 一致, 一经定下不能改)
   var FERT_KEY = 'fert_general';
@@ -288,6 +288,8 @@
 
   /** 这个阶段该用哪张贴图 */
   function textureForCrop(row, stageKey) {
+    // 2026-12-20: 「播种」段不画苗 —— 画面上只有种子 (底图), 发芽后才出嫩芽
+    if (stageKey === 'seed') return null;
     if (stageKey === 'sprout') return SPRITE_KEY_PREFIX + config.sproutKey;
     var art = config.cropArt ? config.cropArt[row.itemKey] : null;
     if (!art) return null;
@@ -413,8 +415,25 @@
   /** 把「地块状态 + 6 个坑」画出来 */
   function applyView(plotState, crops) {
     if (!entry) return;
+    var catalog = hostCatalog();
+
+    // 先扫一遍坑: 算出「是不是所有坑都还停在播种段」
+    //   2026-12-20: 播种段用用户画的「已播种种植箱」底图 (土上画着种子);
+    //   只要有一个坑发芽了, 就切回垄 (不然种子会跟嫩芽叠在一起)。
+    var bySlot = {};
+    for (var i = 0; i < crops.length; i += 1) {
+      bySlot[crops[i].slotIndex] = crops[i];
+    }
+    var hasCrop = crops.length > 0;
+    var allSeeding = hasCrop;
+    for (var ci = 0; ci < crops.length; ci += 1) {
+      var cst = catalog ? catalog.plotSlotState(crops[ci], Date.now()) : null;
+      if (!cst || cst.stageKey !== 'seed') { allSeeding = false; break; }
+    }
+
     // ① 底图
     var bottomAlias = config.bottoms[plotState] || config.bottoms.idle;
+    if (allSeeding && config.bottoms.seeding) bottomAlias = config.bottoms.seeding;
     var bottomKey = SPRITE_KEY_PREFIX + bottomAlias;
     var layerId = (entry.state.layers && entry.state.layers[0] && entry.state.layers[0].id) || 'back';
     var bottomSprite = entry.layerSprites ? entry.layerSprites.get(layerId) : null;
@@ -423,14 +442,8 @@
     }
 
     // ② 作物层
-    var catalog = hostCatalog();
-    var bySlot = {};
-    for (var i = 0; i < crops.length; i += 1) {
-      bySlot[crops[i].slotIndex] = crops[i];
-    }
     var needWater = false;
     var allRipe = true;
-    var hasCrop = false;
     for (var s = 0; s < config.slots; s += 1) {
       var sprite = cropSprites[s];
       if (!sprite) continue;
@@ -439,10 +452,11 @@
         sprite.setVisible(false);
         continue;
       }
-      hasCrop = true;
       var st = catalog.plotSlotState(row, Date.now());
       var tex = textureForCrop(row, st.stageKey);
-      if (tex && scene.textures.exists(tex) && sprite.texture.key !== tex) {
+      // 播种段没有作物贴图 → 这个坑先不画苗 (种子在底图上)
+      if (!tex) { sprite.setVisible(false); continue; }
+      if (scene.textures.exists(tex) && sprite.texture.key !== tex) {
         sprite.setTexture(tex);
       }
       var pos = holeWorldPos(config.holes[s]);
@@ -577,18 +591,25 @@
           return null;
         }
         return store.listCrops(PLOT_ID).then(function (crops) {
-          var changed = [];
+          // 2026-12-22: 改成【按坑扣】—— 1 份肥 = 1 个坑。
+          //   以前写死 addItem(-1) → 施 6 个坑只扣 1 份, 太赚。
+          //   现在肥料不够时【施几个坑扣几份】, 不硬凑。
+          var targets = [];
           for (var i = 0; i < (crops || []).length; i += 1) {
+            if (targets.length >= have) break;
             var next = catalog.plotFertilize(crops[i]);
-            if (next) changed.push(next);
+            if (next) targets.push(next);
           }
-          if (!changed.length) {
+          if (!targets.length) {
             notice('这一轮已经施过肥了');
             return null;
           }
           // 先扣肥料, 扣成功再写加成
-          return store.addItem(FERT_KEY, -1).then(function () {
-            return store.saveCrops(changed).then(function () { applied = true; });
+          return store.addItem(FERT_KEY, -targets.length).then(function () {
+            return store.saveCrops(targets).then(function () {
+              applied = true;
+              notice('施了 ' + targets.length + ' 个坑 (用了 ' + targets.length + ' 份肥)');
+            });
           });
         });
       })
@@ -599,7 +620,6 @@
       .then(function (ok) {
         busy = false;
         if (ok === false) return false;
-        notice('施肥完成，这一轮每个坑多收 1 个');
         return true;
       })
       .catch(function (err) {
@@ -843,6 +863,10 @@
     '#room-vegplot .vp-slot-time{margin-top:2px;font-size:10.5px;color:#93a88e;}',
     '#room-vegplot .vp-slot.vp-slot-dry .vp-slot-time{color:#5d95b0;}',
     '#room-vegplot .vp-slot.vp-slot-ripe .vp-slot-time{color:#b5822c;}',
+    // 2026-12-22: 哪个坑施过肥 —— 坑格右上角一个小叶子
+    '#room-vegplot .vp-slot.vp-slot-fert{position:relative;}',
+    '#room-vegplot .vp-slot.vp-slot-fert::after{content:"🌱";position:absolute;top:2px;right:4px;font-size:10px;line-height:1;filter:drop-shadow(0 1px 0 rgba(255,255,255,.9));}',
+    '#room-vegplot .vp-slot .vp-slot-fert-tag{font-size:9.5px;color:#6fa04a;font-weight:800;margin-top:1px;}',
     '#room-vegplot .vp-bar{position:relative;height:10px;border-radius:999px;background:rgba(150,180,130,.28);overflow:hidden;margin:9px 4px 0;}',
     '#room-vegplot .vp-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,#8fd08a,#d9c05a);}',
     '#room-vegplot .vp-tip{margin:0 4px 10px;font-size:11px;color:#8fae88;line-height:1.65;}',
@@ -1075,11 +1099,14 @@
       var cls = 'vp-slot';
       if (st2.mature) cls += ' vp-slot-ripe';
       else if (st2.needsWater) cls += ' vp-slot-dry';
+      // 2026-12-22: 施过肥的坑单独标出来 (以前完全看不出来)
+      if ((st2.fertCount || 0) > 0) cls += ' vp-slot-fert';
       cell.className = cls;
       var stageText = st2.mature ? '成熟' : st2.stageName;
       var timeText = st2.mature ? '可以收' : (st2.needsWater ? '需浇水' : '还有 ' + fmtHours(st2.remainHours));
       cell.innerHTML = '<div class="vp-slot-name">' + escapeHtml(st2.def ? st2.def.name : '作物') + '</div>'
         + '<div class="vp-slot-stage">' + stageText + '</div>'
+        + ((st2.fertCount || 0) > 0 ? '<div class="vp-slot-fert-tag">已施肥 +' + (st2.fertCount || 0) + '</div>' : '')
         + '<div class="vp-slot-time">' + timeText + '</div>';
       grid.appendChild(cell);
     }

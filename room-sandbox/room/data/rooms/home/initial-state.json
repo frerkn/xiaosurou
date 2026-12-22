@@ -222,6 +222,58 @@
       "solid": "1111111111111111111111111111111/1111111111111111111111111111111/1111111111111111111111111111111/1111111111111111111111111111111/1111111111111111111111111111110/1111111111111111111111111111110/1111111111111111111111111111110/1111111111111111111111111111110/1111111111111111111111111111100/1101111111111111111111111101100"
     },
     {
+      "id": "home-vase-1",
+      "type": "furniture",
+      "asset": "vase",
+      "label": "花瓶",
+      "interactiveLayer": "back",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-vase-back",
+          "role": "back",
+          "transform": {
+            "scale": 0.14
+          }
+        },
+        {
+          "id": "bouquet",
+          "texture": "v2-vase-empty",
+          "role": "front",
+          "transform": {
+            "x": 0,
+            "y": -88,
+            "scale": 0.2
+          }
+        }
+      ],
+      "position": {
+        "x": 1126,
+        "y": 675
+      },
+      "footprint": {
+        "x": 69,
+        "y": 53,
+        "width": 3,
+        "height": 1
+      },
+      "interactions": [],
+      "openPanel": "vase",
+      "runtime_id": "home-vase-1",
+      "semantic_role": "furniture",
+      "blocking": false,
+      "default_position": {
+        "x": 1126,
+        "y": 675
+      },
+      "default_footprint": {
+        "x": 69,
+        "y": 53,
+        "width": 3,
+        "height": 1
+      }
+    },
+    {
       "id": "home-kitchen-cabinet-1",
       "position": {
         "x": 421,

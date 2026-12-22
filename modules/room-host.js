@@ -150,6 +150,87 @@
   }
 
   /**
+   * 冰箱库存 + 现在能做的菜 → 给 AI 看的一段 (2026-12-20 S3 做菜)
+   *
+   * 【用户原话】「进了库存以后 AI 能不能知道用冰箱里的物资做菜?」
+   *   → 以前提示词里【完全没有库存】, AI 不可能知道该做什么菜。
+   */
+  function formatCookStatus(cook) {
+    if (!cook || !Array.isArray(cook.items) || !cook.items.length) {
+      return '- 冰箱现在是空的 —— 去花园种点菜, 熟了收下来就进冰箱了。';
+    }
+    var lines = ['# 冰箱里的东西（做菜的原料从这里出）'];
+    cook.items.forEach(function (it) {
+      lines.push('- ' + (it.name || it.key) + '（' + it.key + '）× ' + (Number(it.qty) || 0));
+    });
+    var okList = Array.isArray(cook.cookable) ? cook.cookable : [];
+    if (okList.length) {
+      lines.push('');
+      lines.push('照着菜谱现在能做的：' + okList.map(function (d) { return d.name; }).join('、'));
+    }
+    lines.push('');
+    lines.push('做菜（橱柜 home-kitchen-cabinet-1 的 cook）有两种报法：');
+    lines.push('· 照菜谱：{"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","recipe":"菜谱key"}');
+    lines.push('· 自己配菜：「菜谱不用固定，你看着冰箱里有什么就做什么」——');
+    lines.push('  {"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","dish":"番茄炒蛋","ingredients":["veg_tomato","pantry_egg"]}');
+    lines.push('⚠️ 自己配菜时 ingredients 里至少写一样冰箱里真有的当主料；没写的配料（油盐酱醋糖蛋姜葱奶米）默认家里有，不用写。');
+    lines.push('⚠️ 做完会扣掉写的那些料，冰箱数量会减少。');
+    return lines.join('\n');
+  }
+
+  /**
+   * 花瓶 + 现在能插的花 → 给 AI 看的一段 (2026-12-22 S5 插花)
+   *
+   * 【用户原话】「花应该收进那个准备插花的花瓶？点那个花瓶看可用于插花的花」
+   *            +「AI 和我决定做插花的时候，由生图接口现生成一束花」
+   *   → AI 得知道客厅茶几上有个花瓶、现在有哪些花能插，才会主动去插。
+   */
+  function formatVaseStatus(vase) {
+    if (!vase || !Array.isArray(vase.flowers)) return '';
+    var lines = ['# 花瓶（客厅茶几上，home-vase-1）'];
+    if (!vase.flowers.length) {
+      lines.push('- 现在没有能插的花 —— 去花园的花箱里种几盆，开了收了才有花材。');
+      return lines.join('\n');
+    }
+    lines.push('- 能拿来插花的花（每种 1 朵）：');
+    vase.flowers.forEach(function (f) {
+      lines.push('  · ' + (f.name || f.itemKey) + '（' + f.itemKey + '）× ' + (Number(f.qty) || 0));
+    });
+    if (vase.current && vase.current.name) {
+      lines.push('- 花瓶里现在插着：' + vase.current.name
+        + (vase.current.by === 'ai' ? '（' + 'AI 插的' + '）' : '（你插的）'));
+    }
+    lines.push('');
+    lines.push('插花（AI 主动插，插完会弹一张卡片送给用户）：');
+    lines.push('{"type":"room_action","action":"use","furniture_id":"home-vase-1","interaction":"arrange","flowers":["flower_rose_gold","flower_gypsophila"]}');
+    lines.push('⚠️ flowers 只能写上面列出来的、且数量够的品种；每种算 1 朵，插完会扣库存。');
+    lines.push('⚠️ 花束是现画的一束，花瓶里始终只有一束（新的换掉旧的），不是越插越多。');
+    lines.push('⚠️ 没被要求时别为了「应景」乱插 —— 用户在场时插完会弹卡片，太频繁会烦。');
+    return lines.join('\n');
+  }
+
+  /**
+   * 堆肥箱 → 给 AI 看的一段 (2026-12-22 S6)
+   *   AI 得知道「有几份厨余、能不能取肥」，不然它做了一堆菜也不知道能换肥。
+   */
+  function formatCompostStatus(cp) {
+    if (!cp) return '';
+    var lines = ['# 堆肥小屋（花园里，garden-compost-hut-1）'];
+    lines.push('- 攒了 ' + (Number(cp.scrap) || 0) + ' 份厨余（上限 ' + (cp.cap || 9) + ' 份，每做一道菜 +1）');
+    if (cp.startedAt && cp.ready) {
+      lines.push('- 有一轮发酵好了 —— 提醒用户去点【取肥】，能拿 1 份通用肥。');
+    } else if (cp.startedAt) {
+      lines.push('- 正在发酵，还要 ' + Math.ceil(Number(cp.remainHours) || 0) + ' 小时。');
+    } else if ((Number(cp.scrap) || 0) >= (cp.scrapPerFert || 3)) {
+      lines.push('- 厨余够投一次料了（' + (cp.scrapPerFert || 3) + ' 份），可以提醒用户去投。');
+    } else {
+      lines.push('- 还没攒够，再差 ' + ((cp.scrapPerFert || 3) - (Number(cp.scrap) || 0)) + ' 份厨余。');
+    }
+    lines.push('- 肥料是【按坑扣】：施 1 个坑用 1 份肥，这一轮那个坑多收 1 个。');
+    return lines.join('\n');
+  }
+
+  /**
    * 家具 id -> {label, roomId}。
    *
    * 用来把 characters[].active_furniture_id 翻成「粉色欧式大床」这种中文 ——
@@ -199,6 +280,10 @@
   /** 全屋地图缓存 (每间房 + 能交互的家具) —— 自主生活提示词要靠它。 */
   var cachedHouseMap = null;
   var cachedHouseMapAt = 0;
+  /** 2026-12-20 S3: 冰箱库存 + 能做的菜 (houseMap 顶层带回来的) */
+  var cachedCookStatus = null;
+  var cachedVaseStatus = null;
+  var cachedCompostStatus = null;
 
   // ---------------------------------------------------------------- 宿主静默
 
@@ -816,6 +901,28 @@
       lines.push(farmHint);
     }
 
+    // ---- ③.6 冰箱库存 + 能做的菜 (2026-12-20 S3 做菜) ----
+    //   AI 得知道冰箱里有什么, 才会说「我做个番茄炒蛋」。
+    var cookHint = formatCookStatus(cachedCookStatus);
+    if (cookHint) {
+      lines.push('');
+      lines.push(cookHint);
+    }
+
+    // ---- ③.7 花瓶 + 能插的花 (2026-12-22 S5 插花) ----
+    var vaseHint = formatVaseStatus(cachedVaseStatus);
+    if (vaseHint) {
+      lines.push('');
+      lines.push(vaseHint);
+    }
+
+    // ---- ③.8 堆肥箱 (2026-12-22 S6 堆肥) ----
+    var compostHint = formatCompostStatus(cachedCompostStatus);
+    if (compostHint) {
+      lines.push('');
+      lines.push(compostHint);
+    }
+
     // ---- ④ 当前房间的门 ----
     if (describe.doors && describe.doors.length) {
       lines.push('- 能走的门：');
@@ -954,8 +1061,16 @@
       var houseMap = null;
       if (open) {
         try {
-          var hm = await requestCommand({ kind: 'houseMap' }, 8000);
-          if (hm && hm.ok && hm.state && Array.isArray(hm.state.rooms)) houseMap = hm.state.rooms;
+          var hm = await requestCommand({ kind: 'houseMap' }, 20000);
+          if (hm && hm.ok && hm.state && Array.isArray(hm.state.rooms)) {
+            houseMap = hm.state.rooms;
+            // 2026-12-20 S3: 库存/能做的菜 (沙盒 houseMap 顶层带的)
+            cachedCookStatus = hm.state.cook || null;
+            // 2026-12-22 S5: 花瓶 + 能插的花
+            cachedVaseStatus = hm.state.vase || null;
+            // 2026-12-22 S6: 堆肥箱
+            cachedCompostStatus = hm.state.compost || null;
+          }
         } catch (e) { /* ignore */ }
       }
       cachedContext = buildSceneContext(describe, state, identity, open, houseMap, visible);
@@ -1721,7 +1836,15 @@
     if (!action) return null;
     switch (action.action) {
       case 'move': return { kind: 'move', target: action.target };
-      case 'use': return { kind: 'use', furnitureId: action.furnitureId, interaction: action.interaction || undefined };
+      case 'use': return {
+        kind: 'use',
+        furnitureId: action.furnitureId,
+        interaction: action.interaction || undefined,
+        // 2026-12-20 S3 做菜: 做哪道 / 用什么料
+        recipe: action.recipe || undefined,
+        dish: action.dish || undefined,
+        ingredients: action.ingredients || undefined
+      };
       case 'say': return { kind: 'say', text: action.text };
       case 'enter': return { kind: 'enterDoor', doorId: action.doorId || '', roomId: action.roomId || '' };
       case 'stop': return { kind: 'stop' };
@@ -2020,12 +2143,33 @@
     var fresh = cachedHouseMap && (Date.now() - cachedHouseMapAt) < 5 * 60 * 1000;
     if (!force && fresh) return cachedHouseMap;
     if (!frame || !ready) return cachedHouseMap;
-    var r = await requestCommand({ kind: 'houseMap' }, 8000);
+    var r = await requestCommand({ kind: 'houseMap' }, 20000);
     if (r && r.ok && r.state && Array.isArray(r.state.rooms)) {
       cachedHouseMap = r.state.rooms;
       cachedHouseMapAt = Date.now();
+      // 2026-12-20 S3: 库存/能做的菜 (沙盒 houseMap 顶层带的)
+      cachedCookStatus = r.state.cook || null;
+      // 2026-12-22 S5: 花瓶 + 能插的花
+      cachedVaseStatus = r.state.vase || null;
+      // 2026-12-22 S6: 堆肥箱
+      cachedCompostStatus = r.state.compost || null;
     }
     return cachedHouseMap;
+  };
+
+  /** 冰箱库存 + 现在能做的菜 (2026-12-20 S3 做菜) */
+  global.gardenRoomCookStatus = function () {
+    return cachedCookStatus;
+  };
+
+  /** 花瓶 + 现在能插的花 (2026-12-22 S5 插花) */
+  global.gardenRoomVaseStatus = function () {
+    return cachedVaseStatus;
+  };
+
+  /** 堆肥箱 (2026-12-22 S6 堆肥) */
+  global.gardenRoomCompostStatus = function () {
+    return cachedCompostStatus;
   };
 
   /**

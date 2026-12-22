@@ -454,7 +454,8 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-19 (S2b): 菜畦加 interactions (water/fertilize/harvest) —— AI 男娃能去干活了 → v=37 破缓存
       // 2026-12-20: 橱柜/吧台的 footprint 改成「贴图本体」(原来以 position 为中心, 一半垂在贴图下方,
       //             整块越出 100 格地图 -> 建造模式每次松手都被判「放不下」弹回) → v=46 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=46`);
+      // 2026-12-21 S4: 花园加 3 个花箱 (2 横 1 竖, 各自独立), 横向缩到竖向的量级 → v=50 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=66`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -821,6 +822,10 @@ export class RoomScene extends Phaser.Scene {
     //   (模块自己内部节流, 这里每帧调一次很便宜)
     try {
       if (globalThis.RoomVegPlot?.tick) globalThis.RoomVegPlot.tick(this, delta);
+      // 2026-12-21 S4: 花箱 (三个独立箱子, 各 2 个坑)
+      if (globalThis.RoomFlowerPlot?.tick) globalThis.RoomFlowerPlot.tick(this, delta);
+      // 2026-12-22 S7: 秋千 (木架静止 / 悬挂组件绕链条顶部摆 / 坐着的人跟着摆)
+      if (globalThis.RoomSwing?.tick) globalThis.RoomSwing.tick(this, delta);
     } catch (e) { /* ignore */ }
   }
 
@@ -896,6 +901,9 @@ export class RoomScene extends Phaser.Scene {
     //   不在 entry.layerSprites 里 → 必须让 room-vegplot.js 自己收。
     try {
       if (globalThis.RoomVegPlot?.onRoomCleanup) globalThis.RoomVegPlot.onRoomCleanup(this);
+      if (globalThis.RoomFlowerPlot?.onRoomCleanup) globalThis.RoomFlowerPlot.onRoomCleanup(this);
+      // 2026-12-22 S7: 秋千
+      if (globalThis.RoomSwing?.onRoomCleanup) globalThis.RoomSwing.onRoomCleanup(this);
     } catch (e) { /* ignore */ }
     // 1. 销毁 actors (含 collider, sprite, label, actionBadge)
     for (const actor of this.actors.values()) {
@@ -1167,6 +1175,9 @@ export class RoomScene extends Phaser.Scene {
     //   (菜畦的状态存在宿主 GardenDB 里, 不在房间种子里 → 得运行时去读)
     try {
       if (globalThis.RoomVegPlot?.onRoomReady) globalThis.RoomVegPlot.onRoomReady(this);
+      if (globalThis.RoomFlowerPlot?.onRoomReady) globalThis.RoomFlowerPlot.onRoomReady(this);
+      // 2026-12-22 S7: 秋千 (记录场景引用 + 重置摆动相位)
+      if (globalThis.RoomSwing?.onRoomReady) globalThis.RoomSwing.onRoomReady(this);
     } catch (e) { console.warn('[菜畦] 挂接失败', e); }
     // 摆位手柄必须在家具建完之后才有意义: room:ready 比 loadRoomData 先触发,
     // 所以「刷新后恢复摆位模式」那条路径进来时 this.furniture 还是空的,
@@ -2233,7 +2244,10 @@ export class RoomScene extends Phaser.Scene {
       }
       layerSprites.set(
         layer.id,
-        this.add.image(state.position.x, state.position.y, textureKey).setOrigin(0.5, 1),
+        this.add.image(state.position.x, state.position.y, textureKey).setOrigin(
+          layer.origin?.x ?? 0.5,
+          layer.origin?.y ?? 1,
+        ),
       );
     }
     if (missingLayers.length) {
@@ -2346,6 +2360,10 @@ export class RoomScene extends Phaser.Scene {
       // scaleX=-1 + scaleY=1。
       scaleX: transform.scaleX === undefined ? scale : (Number(transform.scaleX) || 1),
       scaleY: transform.scaleY === undefined ? scale : (Number(transform.scaleY) || 1),
+      // 2026-12-21: 允许家具图层带角度 (单位【度】, 正=顺时针, 负=逆时针)。
+      //   用户原话:「横向的花箱不是完全正面视角的, 第二个和第一个摆不顺,
+      //   能把右边那个稍微逆时针旋转十来度吗」
+      rotation: Number(transform.rotation) || 0,
     };
   }
 
@@ -2356,10 +2374,20 @@ export class RoomScene extends Phaser.Scene {
   positionFurnitureLayers(entry, position) {
     for (const layer of entry.state.layers) {
       const transform = this.furnitureLayerTransform(layer);
-      entry.layerSprites.get(layer.id)
-        ?.setPosition(position.x + transform.x, position.y + transform.y)
+      const sprite = entry.layerSprites.get(layer.id);
+      if (!sprite) continue;
+      // 2026-12-22 秋千: 允许图层自己带 origin (悬挂组件的轴心在链条顶部, 不是底边中点)。
+      //   缺省仍是 (0.5, 1), 别的家具一个都不受影响。
+      //   ⚠️ Phaser 的 sprite.x/y 就是【origin 点】的世界坐标, 不用再反推偏移
+      //      (第一版多减了一次, 结果链条顶偏了 4px)。
+      const ox = layer.origin?.x ?? 0.5;
+      const oy = layer.origin?.y ?? 1;
+      sprite.setOrigin(ox, oy);
+      sprite
+        .setPosition(position.x + transform.x, position.y + transform.y)
         // 分轴设置: scaleX=-1 / scaleY=1 才是左右镜像 (见 furnitureLayerTransform 注释)
-        .setScale(transform.scaleX, transform.scaleY);
+        .setScale(transform.scaleX, transform.scaleY)
+        .setRotation(Phaser.Math.DegToRad(transform.rotation));
     }
   }
 
@@ -3580,7 +3608,7 @@ export class RoomScene extends Phaser.Scene {
     return true;
   }
 
-  performInteraction({ furnitureId, interaction, actorId = "owner", slotId = null }) {
+  performInteraction({ furnitureId, interaction, actorId = "owner", slotId = null, recipe = null, dish = null, ingredients = null }) {
     const entry = this.furniture.get(furnitureId);
     const actor = this.actors.get(actorId);
     const action = INTERACTION_ACTIONS[interaction];
@@ -3608,7 +3636,7 @@ export class RoomScene extends Phaser.Scene {
     }
 
     this.reserveFurnitureSlot(actor, furnitureId, slot);
-    actor.pendingInteraction = { furnitureId, interaction, slot };
+    actor.pendingInteraction = { furnitureId, interaction, slot, recipe, dish, ingredients };
     const moving = this.moveCharacter(actorId, approach.target, {
       showTarget: actorId === "owner",
       forInteraction: true,
@@ -3724,7 +3752,7 @@ export class RoomScene extends Phaser.Scene {
     this.publishCameraState();
   }
 
-  executeFurnitureAction(actor, { furnitureId, interaction, slot }, options = {}) {
+  executeFurnitureAction(actor, { furnitureId, interaction, slot, recipe, dish, ingredients }, options = {}) {
     const entry = this.furniture.get(furnitureId);
     const action = INTERACTION_ACTIONS[interaction];
     if (!entry || !action) return;
@@ -3781,7 +3809,7 @@ export class RoomScene extends Phaser.Scene {
     this.syncActorDecorations(actor);
     // 2026-12-19 (S2b): 农活类交互 —— 人已经走到菜畦旁边了, 该【真的干活】了。
     //   干活的是 room-vegplot.js (它才有库和算法的访问权), 这里只递个话。
-    this.runFurnitureSideEffect(actor, entry, interaction);
+    this.runFurnitureSideEffect(actor, entry, interaction, { recipe, dish, ingredients });
     if (options.publish !== false) this.publishState();
     const style = this.characterPack.roles[actor.state.id];
     const actorName = actor.state.displayName || style?.displayName || actor.state.id;
@@ -3801,18 +3829,45 @@ export class RoomScene extends Phaser.Scene {
    *   (RoomScene 只管画面和走位, 不知道菜长到哪、肥料还剩几份)。
    *   没注册 side effect 的家具 → 什么都不发生 (跟以前一样)。
    */
-  runFurnitureSideEffect(actor, entry, interaction) {
+  runFurnitureSideEffect(actor, entry, interaction, extra) {
+    const detail = {
+      interaction,
+      furnitureId: entry.state.id,
+      actor,
+      scene: this,
+    };
+    if (extra) {
+      // 2026-12-20 S3: 做菜要带「做哪道 / 用什么料」
+      if (extra.recipe) detail.recipe = extra.recipe;
+      if (extra.dish) detail.dish = extra.dish;
+      if (extra.ingredients) detail.ingredients = extra.ingredients;
+    }
+    // ① 菜畦 (S2b): 浇水 / 施肥 / 收获
     const veg = globalThis.RoomVegPlot;
-    if (!veg || typeof veg.onFurnitureAction !== "function") return;
-    try {
-      veg.onFurnitureAction({
-        interaction,
-        furnitureId: entry.state.id,
-        actor,
-        scene: this,
-      });
-    } catch (error) {
-      console.warn("[RoomScene] 家具副作用执行失败", error);
+    if (veg && typeof veg.onFurnitureAction === "function") {
+      try {
+        veg.onFurnitureAction(detail);
+      } catch (error) {
+        console.warn("[RoomScene] 菜畦副作用执行失败", error);
+      }
+    }
+    // ② 花箱 (S4): 翻土 / 浇水 / 施肥 / 收获
+    const flower = globalThis.RoomFlowerPlot;
+    if (flower && typeof flower.onFurnitureAction === "function") {
+      try {
+        flower.onFurnitureAction(detail);
+      } catch (error) {
+        console.warn("[RoomScene] 花箱副作用执行失败", error);
+      }
+    }
+    // ③ 橱柜 (S3): 做菜 —— 冰箱库存 / 菜谱 / 自由配菜都在 room-cook.js
+    const cook = globalThis.RoomCook;
+    if (cook && typeof cook.onFurnitureAction === "function") {
+      try {
+        cook.onFurnitureAction(detail);
+      } catch (error) {
+        console.warn("[RoomScene] 做菜副作用执行失败", error);
+      }
     }
   }
 
@@ -3859,6 +3914,9 @@ export class RoomScene extends Phaser.Scene {
     if (actor.state.action === "idle" || actor.state.action === "walking") return;
     this.releaseActorSlot(actor);
     delete actor.actionDepth;
+    // 2026-12-22 秋千: 坐着的时候贴图被转了个角度 (跟着秋千摆),
+    //   离开时必须转回 0 —— 否则人会一直保持斜着站的姿势 (用户实测到的 bug)。
+    actor.sprite.setRotation(0);
     const foot = this.tileCenter(actor.state.position);
     this.setActorPosition(actor, foot.x, foot.y);
     // 2026-12-15: 离开家具 → 把世界边界碰撞装回去 (做动作期间是关掉的)。
@@ -3888,6 +3946,8 @@ export class RoomScene extends Phaser.Scene {
   clearActorActionVisual(actor) {
     actor.actionSprite?.destroy();
     actor.actionSprite = null;
+    // 2026-12-22 秋千: 任何一条离开路径都要把贴图转正 (见 restoreActorFootAnchor 注释)
+    actor.sprite.setRotation(0);
     actor.sprite.setVisible(true);
     if (actor.baseDisplay) {
       const L = this.layoutForActor(actor); actor.sprite.setDisplaySize(actor.baseDisplay.width * L.scale, actor.baseDisplay.height * L.scale);
@@ -4616,6 +4676,45 @@ export class RoomScene extends Phaser.Scene {
         sprite.setDepth(sortY - 2 + index * 0.01);
       }
     }
+  }
+
+  /**
+   * 花瓶里的花束（2026-12-22 插花系统）
+   * 花束是【生图接口现生成】的，磁盘上没有文件 → 不能进 furniture-manifest，
+   * 只能运行时用 createCanvas 造一张纹理，换到 vase 的 bouquet 层上。
+   * 种子里那一层先用 1x1 透明占位贴图 (v2-vase-empty)，位置/缩放/深度都由图层 transform 管，
+   * 所以拖动花瓶时花束会跟着走。
+   */
+  setVaseBouquetImage(image, options) {
+    const entry = this.furniture.get("home-vase-1");
+    if (!entry) return false;
+    const sprite = entry.layerSprites.get("bouquet");
+    if (!sprite) return false;
+    const w = image?.naturalWidth || image?.width || 0;
+    const h = image?.naturalHeight || image?.height || 0;
+    if (!w || !h) return false;
+    const key = (options && options.key) || "runtime-vase-bouquet";
+    if (this.textures.exists(key)) this.textures.remove(key);
+    const canvas = this.textures.createCanvas(key, w, h);
+    if (!canvas) return false;
+    const ctx = canvas.context ?? canvas.getContext();
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(image, 0, 0);
+    canvas.refresh();
+    sprite.setTexture(key);
+    sprite.setVisible(true);
+    return true;
+  }
+
+  /** 花瓶清空（暂时不用，留着给「倒掉重来」用） */
+  clearVaseBouquet() {
+    const entry = this.furniture.get("home-vase-1");
+    const sprite = entry?.layerSprites?.get("bouquet");
+    if (!sprite) return false;
+    if (this.textures.exists("furniture-v2-vase-empty")) {
+      sprite.setTexture("furniture-v2-vase-empty");
+    }
+    return true;
   }
 
   furnitureSortY(entry) {

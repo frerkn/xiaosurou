@@ -841,8 +841,9 @@
     let cutRatio = 0;
     if (opts.cutout !== false) {
       // 图集比例不对（不是 3:2）→ 切不成六格，退回整张抠
+      // 2026-12-22 插花: opts.single = 明确「这就是单张图」, 就算比例凑巧是 3:2 也不许切六格
       const ratio = sw / sh;
-      const isAtlas = Math.abs(ratio - (1536 / 1024)) < 0.12;
+      const isAtlas = !opts.single && Math.abs(ratio - (1536 / 1024)) < 0.12;
       if (isAtlas) {
         const res = processAtlasCells(imageData, sw, sh, {
           cutout: !alreadyTransparent,
@@ -1216,6 +1217,29 @@
     return processed;
   }
 
+  /**
+   * 单张生图（2026-12-22 插花用）
+   * 跟宠物六格图集不同：只要【一张】、居中、透明底的花束。
+   *   · 走同一条 OpenAI 兼容通道（baseUrl / apiKey / model 跟宠物共用）
+   *   · size 默认 1024x1024 方形；中转站不认就换 1024x1792 / 1536x1024 再试
+   *   · opts.single = true → 不做六格切分，整张只抠背景
+   *   · opts.width / height 控制存库尺寸（默认 600x600，给房间贴图够用）
+   */
+  async function generateSingle(prompt, options) {
+    const o = options || {};
+    const { blob } = await callGenerations(prompt, {
+      size: o.size || '1024x1024',
+      quality: o.quality || 'medium',
+    });
+    return postprocess(blob, {
+      single: true,
+      cutout: o.cutout !== false,
+      width: o.width || 600,
+      height: o.height || 600,
+      tolerance: o.tolerance,
+    });
+  }
+
   /** 给 AI 看的小截图：单只、方形、透明底 */
   async function snapshotBlob(assetId) {
     const row = await getAsset(assetId);
@@ -1271,6 +1295,7 @@
     CFG,
     probe,
     generateAtlas,
+    generateSingle,
     evolveAtlas,
     // ⚠️【2026-10-30】用户上传的「初始物种形象」→ 方形 PNG（可直接当参考图）
     prepareSpeciesImage,

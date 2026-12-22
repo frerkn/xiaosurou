@@ -1,0 +1,43 @@
+{
+  "plotId": "garden-flower-box",
+  "targetSizeH": [
+    1200,
+    600
+  ],
+  "targetSizeV": [
+    600,
+    900
+  ],
+  "slotsPerBox": 2,
+  "holesH": [
+    {
+      "u": 0.2852,
+      "v": 0.3214
+    },
+    {
+      "u": 0.7192,
+      "v": 0.3218
+    }
+  ],
+  "holesV": [
+    {
+      "u": 0.4858,
+      "v": 0.2387
+    },
+    {
+      "u": 0.4933,
+      "v": 0.6215
+    }
+  ],
+  "bottoms": {
+    "h": {
+      "idle": "v2-flower-box-h-idle",
+      "tilled": "v2-flower-box-h-tilled"
+    },
+    "v": {
+      "idle": "v2-flower-box-v-idle",
+      "tilled": "v2-flower-box-v-tilled"
+    }
+  },
+  "note": "2026-12-21 用户定: 花箱两格一个, 横放两个 + 竖放一个, 各自独立家具。横向 1200x600 / 竖向 600x900, 坑位从原图土面连通块中心换算。花苗三段 (幼苗/小叶/大叶) 全品种通用, 开花各画各的。"
+}

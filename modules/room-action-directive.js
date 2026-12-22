@@ -230,6 +230,10 @@
     let target = null;
     let x = null;
     let y = null;
+    let recipe = '';
+    let dishName = '';
+    let ingredients = null;
+    let flowers = null;
 
     if (obj) {
       action = cleanValue(obj.action || '');
@@ -241,6 +245,16 @@
       target = (obj.target && typeof obj.target === 'object') ? obj.target : null;
       if (Number.isFinite(Number(obj.x))) x = Number(obj.x);
       if (Number.isFinite(Number(obj.y))) y = Number(obj.y);
+      recipe = cleanValue(obj.recipe || obj.recipe_key || obj.recipeKey || '');
+      dishName = cleanValue(obj.dish || obj.dish_name || obj.dishName || '');
+      if (Array.isArray(obj.ingredients)) ingredients = obj.ingredients.slice();
+      else if (obj.ingredients && typeof obj.ingredients === 'object') ingredients = obj.ingredients;
+      // 2026-12-22 插花: {"action":"use","furniture_id":"home-vase-1","interaction":"arrange",
+      //   "flowers":["flower_rose_gold","flower_gypsophila"]}
+      if (Array.isArray(obj.flowers)) flowers = obj.flowers.map(String);
+      else if (typeof obj.flowers === 'string' && obj.flowers.trim()) {
+        flowers = obj.flowers.split(/[,，、\s]+/).filter(Boolean);
+      }
     }
 
     // 形态 ②: Python 元组 / key=value 散着写 → 正则抠
@@ -253,6 +267,21 @@
     if (!target) target = pickJsonObject(fragment, 'target');
     if (x == null) x = pickNumber(fragment, ['x']);
     if (y == null) y = pickNumber(fragment, ['y']);
+    if (!recipe) recipe = pickField(fragment, ['recipe', 'recipe_key', 'recipeKey']);
+    if (!dishName) dishName = pickField(fragment, ['dish', 'dish_name', 'dishName']);
+    if (!ingredients) {
+      // ingredients 可能是数组 ['veg_tomato','pantry_egg'] 或对象 {veg_tomato:1}
+      var ingMatch = fragment.match(/["']?ingredients["']?\s*[:=]\s*(\[[^\]]*\]|\{[^{}]*\})/i);
+      if (ingMatch) {
+        try { ingredients = JSON.parse(ingMatch[1]); } catch (e) { ingredients = null; }
+      }
+    }
+    if (!flowers) {
+      var flMatch = fragment.match(/["']?flowers["']?\s*[:=]\s*(\[[^\]]*\])/i);
+      if (flMatch) {
+        try { flowers = JSON.parse(flMatch[1]).map(String); } catch (e) { flowers = null; }
+      }
+    }
 
     // action 归一
     var rawAction = String(action || '').trim();
@@ -294,7 +323,15 @@
 
     if (action === 'use') {
       if (!furnitureId) return null;
-      return { action: 'use', furnitureId: furnitureId, interaction: interaction || '' };
+      // 2026-12-20 S3 做菜: 允许带「做哪道 / 用什么料」
+      //   {"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1",
+      //    "interaction":"cook","dish":"番茄炒蛋","ingredients":["veg_tomato","pantry_egg"]}
+      var out = { action: 'use', furnitureId: furnitureId, interaction: interaction || '' };
+      if (recipe) out.recipe = recipe;
+      if (dishName) out.dish = dishName;
+      if (ingredients) out.ingredients = ingredients;
+      if (flowers) out.flowers = flowers;
+      return out;
     }
 
     if (action === 'say') {

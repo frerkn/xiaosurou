@@ -30,9 +30,11 @@
 
   // 类别顺序 + 各自的小图标
   // 2026-12-19 S2a: 加了「肥料」(cat: 'fert')
-  var CAT_ORDER = ['veg', 'fruit', 'flower', 'fish', 'dish', 'arr', 'fert'];
+  // ⚠️ 2026-12-22 S5: 花卉从冰箱里拿掉了 —— 花是【插花材料】, 归客厅茶几上的花瓶管
+  //    (room-vase.js)。库存表里还是同一份 (cat:'flower'), 只是不在冰箱这一栏显示。
+  var CAT_ORDER = ['veg', 'fruit', 'fish', 'dish', 'arr', 'fert'];
   var CAT_TITLE = {
-    veg: '蔬菜', fruit: '水果', flower: '花卉',
+    veg: '蔬菜', fruit: '水果',
     fish: '鱼', dish: '成品菜', arr: '插花', fert: '肥料',
   };
 
@@ -184,7 +186,7 @@
     foot.className = 'fr-foot';
     var hint = document.createElement('div');
     hint.className = 'fr-hint';
-    hint.textContent = '花园里收上来的菜、摘的花、钓的鱼都在这儿';
+    hint.textContent = '花园里收上来的菜、钓的鱼都在这儿（花放在客厅茶几的花瓶里）';
     var refresh = document.createElement('button');
     refresh.type = 'button';
     refresh.className = 'fr-foot-ok';
@@ -319,7 +321,7 @@
       body.appendChild(sec);
     });
 
-    // ---- 现在能做的菜 (只显示, 做饭是下一步) ----
+    // ---- 现在能做的菜 (2026-12-20 S3: 点一下就真做) ----
     var cat = hostCatalog();
     var recipes = (cat && Array.isArray(cat.RECIPES)) ? cat.RECIPES : [];
     if (recipes.length) {
@@ -335,30 +337,76 @@
 
       var tip = document.createElement('p');
       tip.className = 'fr-tip';
-      tip.textContent = '菜谱对上了就显示 ✓, 缺料会写缺什么 (做饭要等厨房橱柜那一步)。';
+      tip.textContent = '点一下就能做 —— 用掉库存里的菜，做出一份菜。调料（油盐酱醋）默认家里有，不扣。';
       sec2.appendChild(tip);
 
       var rows2 = document.createElement('div');
       rows2.className = 'fr-list';
       recipes.forEach(function (recipe) {
         var st = dishStatus(recipe, items);
-        var row = document.createElement('div');
-        row.className = 'fr-dish';
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'fr-dish' + (st.ok ? ' fr-dish-can' : ' fr-dish-cant');
+        row.setAttribute('data-dish', recipe.key);
         var mark = document.createElement('span');
         mark.className = st.ok ? 'fr-dish-ok' : 'fr-dish-no';
         mark.textContent = st.ok ? '✓' : '缺';
         var name = document.createElement('span');
         name.className = 'fr-dish-name';
         name.textContent = st.ok
-          ? (recipe.name || recipe.key)
+          ? (recipe.name || recipe.key) + '　做一份'
           : (recipe.name || recipe.key) + '（缺 ' + st.missing.join('、') + '）';
         row.appendChild(mark);
         row.appendChild(name);
+        if (st.ok) {
+          row.addEventListener('click', function () {
+            row.disabled = true;
+            cookDish(recipe.key).then(function () {
+              row.disabled = false;
+              render(lastItems || []);
+            });
+          });
+        } else {
+          row.disabled = true;
+        }
         rows2.appendChild(row);
       });
       sec2.appendChild(rows2);
       body.appendChild(sec2);
     }
+  }
+
+  /** 做一份菜 → 扣料 + 产出 + 刷新面板 */
+  function cookDish(recipeKey) {
+    var store = hostStore();
+    if (!store || typeof store.cook !== 'function') {
+      return Promise.resolve(false);
+    }
+    return Promise.resolve(store.cook(recipeKey)).then(function (r) {
+      if (r && r.ok) {
+        showToast('做好了：' + ((r.name) || r.dish));
+      } else if (r && r.missing && r.missing.length) {
+        showToast('缺 ' + r.missing.join('、') + '，做不了');
+      } else if (r && r.reason === 'no_planted') {
+        showToast('这道菜得用上自己种的菜');
+      } else {
+        showToast('没做成');
+      }
+      return !!(r && r.ok);
+    }).catch(function (err) {
+      showToast('没做成：' + ((err && err.message) || err));
+      return false;
+    });
+  }
+
+  var toastTimer = null;
+  function showToast(text) {
+    ensureDom();
+    if (!els.toast) return;
+    els.toast.textContent = text;
+    els.toast.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { els.toast.hidden = true; }, 2200);
   }
 
   // ---------------------------------------------------------------- 数据

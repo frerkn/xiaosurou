@@ -52,10 +52,10 @@
         "y": 1581
       },
       "footprint": {
-        "x": 27,
-        "y": 86,
-        "width": 53,
-        "height": 25
+        "x": 31,
+        "y": 77,
+        "width": 45,
+        "height": 22
       },
       "asset": "veg-plot",
       "type": "furniture",
@@ -72,9 +72,9 @@
           "transform": {
             "x": 0.0,
             "y": 0.0,
-            "scale": 0.52719,
-            "scaleX": 0.52719,
-            "scaleY": 0.52719
+            "scale": 0.448,
+            "scaleX": 0.448,
+            "scaleY": 0.448
           }
         }
       ],
@@ -118,12 +118,387 @@
         "y": 1581
       },
       "default_footprint": {
-        "x": 27,
-        "y": 86,
-        "width": 53,
-        "height": 25
+        "x": 31,
+        "y": 77,
+        "width": 45,
+        "height": 22
       },
       "solid": "11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111/11111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "id": "garden-flower-box-h1",
+      "position": {
+        "x": 1136,
+        "y": 576
+      },
+      "footprint": {
+        "x": 64,
+        "y": 28,
+        "width": 15,
+        "height": 8
+      },
+      "asset": "flower-box-h",
+      "type": "furniture",
+      "label": "花箱·横一",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-flower-box-h-idle",
+          "textures": {
+            "idle": "v2-flower-box-h-idle",
+            "tilled": "v2-flower-box-h-tilled"
+          },
+          "role": "back",
+          "transform": {
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 0.2,
+            "scaleX": 0.2,
+            "scaleY": 0.2
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [
+        "till",
+        "water",
+        "fertilize",
+        "harvest"
+      ],
+      "textureState": "idle",
+      "openPanel": "flowerplot",
+      "actionScale": 1.0,
+      "blocking": false,
+      "runtime_id": "garden-flower-box-h1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 1136,
+        "y": 576
+      },
+      "default_footprint": {
+        "x": 64,
+        "y": 28,
+        "width": 15,
+        "height": 8
+      }
+    },
+    {
+      "id": "garden-flower-box-h2",
+      "position": {
+        "x": 1428,
+        "y": 581
+      },
+      "footprint": {
+        "x": 82,
+        "y": 29,
+        "width": 15,
+        "height": 8
+      },
+      "asset": "flower-box-h",
+      "type": "furniture",
+      "label": "花箱·横二",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-flower-box-h-idle",
+          "textures": {
+            "idle": "v2-flower-box-h-idle",
+            "tilled": "v2-flower-box-h-tilled"
+          },
+          "role": "back",
+          "transform": {
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 0.2,
+            "scaleX": 0.2,
+            "scaleY": 0.2
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [
+        "till",
+        "water",
+        "fertilize",
+        "harvest"
+      ],
+      "textureState": "idle",
+      "openPanel": "flowerplot",
+      "actionScale": 1.0,
+      "blocking": false,
+      "runtime_id": "garden-flower-box-h2",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 1428,
+        "y": 581
+      },
+      "default_footprint": {
+        "x": 82,
+        "y": 29,
+        "width": 15,
+        "height": 8
+      }
+    },
+    {
+      "id": "garden-flower-box-v1",
+      "position": {
+        "x": 113,
+        "y": 1083
+      },
+      "footprint": {
+        "x": 0,
+        "y": 44,
+        "width": 16,
+        "height": 24
+      },
+      "asset": "flower-box-v",
+      "type": "furniture",
+      "label": "花箱·竖",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-flower-box-v-idle",
+          "textures": {
+            "idle": "v2-flower-box-v-idle",
+            "tilled": "v2-flower-box-v-tilled"
+          },
+          "role": "back",
+          "transform": {
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 0.42,
+            "scaleX": 0.42,
+            "scaleY": 0.42
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [
+        "till",
+        "water",
+        "fertilize",
+        "harvest"
+      ],
+      "textureState": "idle",
+      "openPanel": "flowerplot",
+      "actionScale": 1.0,
+      "blocking": false,
+      "runtime_id": "garden-flower-box-v1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 113,
+        "y": 1083
+      },
+      "default_footprint": {
+        "x": 0,
+        "y": 44,
+        "width": 16,
+        "height": 24
+      }
+    },
+    {
+      "id": "garden-flower-box-h3",
+      "position": {
+        "x": 1715,
+        "y": 585
+      },
+      "footprint": {
+        "x": 100,
+        "y": 29,
+        "width": 15,
+        "height": 8
+      },
+      "asset": "flower-box-h",
+      "type": "furniture",
+      "label": "花箱·横三",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-flower-box-h-idle",
+          "textures": {
+            "idle": "v2-flower-box-h-idle",
+            "tilled": "v2-flower-box-h-tilled"
+          },
+          "role": "back",
+          "transform": {
+            "x": 0.0,
+            "y": 0.0,
+            "scale": 0.2,
+            "scaleX": 0.2,
+            "scaleY": 0.2
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [
+        "till",
+        "water",
+        "fertilize",
+        "harvest"
+      ],
+      "textureState": "idle",
+      "openPanel": "flowerplot",
+      "actionScale": 1.0,
+      "blocking": false,
+      "runtime_id": "garden-flower-box-h3",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 1715,
+        "y": 585
+      },
+      "default_footprint": {
+        "x": 100,
+        "y": 29,
+        "width": 15,
+        "height": 8
+      }
+    },
+    {
+      "id": "garden-compost-hut-1",
+      "position": {
+        "x": 102,
+        "y": 546
+      },
+      "footprint": {
+        "x": 0,
+        "y": 21,
+        "width": 15,
+        "height": 14
+      },
+      "asset": "compost-hut",
+      "type": "furniture",
+      "label": "堆肥小屋",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-compost-hut-back",
+          "role": "back",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 0.26,
+            "scaleX": 0.26,
+            "scaleY": 0.26
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [],
+      "textureState": "idle",
+      "openPanel": "compost",
+      "actionScale": 1,
+      "blocking": true,
+      "runtime_id": "garden-compost-hut-1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 102,
+        "y": 546
+      },
+      "default_footprint": {
+        "x": 0,
+        "y": 21,
+        "width": 15,
+        "height": 14
+      }
+    },
+    {
+      "id": "garden-swing-1",
+      "position": {
+        "x": 829,
+        "y": 613
+      },
+      "footprint": {
+        "x": 37,
+        "y": 35,
+        "width": 32,
+        "height": 3
+      },
+      "asset": "swing",
+      "type": "furniture",
+      "label": "秋千",
+      "layers": [
+        {
+          "id": "frame",
+          "texture": "v2-swing-frame",
+          "role": "back",
+          "transform": {
+            "x": 5.5,
+            "y": 0,
+            "scale": 0.443,
+            "scaleX": 0.532,
+            "scaleY": 0.443
+          }
+        },
+        {
+          "id": "seat",
+          "texture": "v2-swing-seat",
+          "role": "back",
+          "origin": {
+            "x": 0.48495,
+            "y": 0.122
+          },
+          "transform": {
+            "x": 0,
+            "y": -382,
+            "scale": 0.443,
+            "scaleX": 0.443,
+            "scaleY": 0.443
+          }
+        }
+      ],
+      "interactiveLayer": "frame",
+      "interactions": [
+        "sit"
+      ],
+      "textureState": "idle",
+      "actionScale": 1,
+      "interactionSlots": {
+        "sit": [
+          {
+            "id": "seatLeft",
+            "anchor": {
+              "x": -72,
+              "y": -103
+            },
+            "facing": "down",
+            "actorIds": [
+              "owner"
+            ],
+            "scale": 1.15
+          },
+          {
+            "id": "seatRight",
+            "anchor": {
+              "x": 72,
+              "y": -103
+            },
+            "facing": "down",
+            "actorIds": [
+              "companion"
+            ],
+            "scale": 1.15
+          }
+        ]
+      },
+      "actionAnchors": {
+        "sit": {
+          "x": -72,
+          "y": -103
+        }
+      },
+      "blocking": true,
+      "runtime_id": "garden-swing-1",
+      "semantic_role": "furniture",
+      "default_position": {
+        "x": 829,
+        "y": 613
+      },
+      "default_footprint": {
+        "x": 37,
+        "y": 35,
+        "width": 32,
+        "height": 3
+      }
     }
   ],
   "doors": [

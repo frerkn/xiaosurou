@@ -28,7 +28,7 @@
   'use strict';
 
   var DB_NAME = 'GardenDB';
-  var DB_VERSION = 2;   // 2026-12-20: 新增 deleteCropSlots() —— 表结构没变, 不用升版本
+  var DB_VERSION = 3;   // 2026-12-22: 新增 compost 表 (堆肥箱) —— 必须升版本才会建表
 
   // 表结构: 一次声明齐 (改动走 version(N).stores({...全部...}), 不能只写增量)
   var TABLES = {
@@ -50,7 +50,9 @@
     // 钓鱼记录
     fishLog: '++id, itemKey, caughtAt, by',
     // 插花成品
-    arrangements: '++id, key, createdAt'
+    arrangements: '++id, key, createdAt',
+    // 堆肥箱 (2026-12-22): 一条记录, 记住攒了几份厨余 / 哪次投料在发酵
+    compost: '&id, updatedAt'
   };
 
   var CAT_ORDER = ['veg', 'fruit', 'flower', 'fish', 'dish', 'arr'];
@@ -124,8 +126,9 @@
     var def = c ? c.getItem(row.itemKey) : null;
     return {
       itemKey: row.itemKey,
-      name: def ? def.name : row.itemKey,
-      cat: def ? def.cat : 'other',
+      // 2026-12-20 S3: AI 自由做的菜没有固定物品定义, 名字存在行上
+      name: (row.name && String(row.name)) || (def ? def.name : row.itemKey),
+      cat: def ? def.cat : (row.name ? 'dish' : 'other'),
       desc: def ? (def.desc || '') : '',
       qty: Number(row.qty) || 0,
       updatedAt: row.updatedAt || 0
@@ -155,7 +158,13 @@
   }
 
   /** 加数量 (收获/钓鱼用)。qty 可以是负数 (扣), 但不会扣成负数 */
-  async function addItem(itemKey, qty) {
+  /**
+   * 加库存。
+   * @param {string} itemKey
+   * @param {number} qty 正数加 / 负数减
+   * @param {string} [name] 自定义名字 (AI 自由做的菜用 —— 它没有固定物品定义)
+   */
+  async function addItem(itemKey, qty, name) {
     if (!itemKey) return 0;
     var delta = Number(qty) || 0;
     if (!delta) return countOf(itemKey);
@@ -164,8 +173,153 @@
       var next = Math.max(0, (row ? (Number(row.qty) || 0) : 0) + delta);
       var rec = { itemKey: itemKey, qty: next, updatedAt: Date.now() };
       if (row) rec.id = row.id;
+      if (name) rec.name = String(name);
       await d.inventory.put(rec);
       return next;
+    });
+  }
+
+  /**
+   * 做菜 (S3, 2026-12-20 用户定)
+   *
+   *   ① 菜谱里至少一样是自己种的 (veg_* / fruit_*) 且在库存里
+   *   ② pantry_* 默认是买的 → 不扣、不算缺
+   *   ③ 其它料要有库存, 数量要够
+   *   ④ 成功 → 扣料 + 菜 +1
+   *
+   * ⚠️ 顺序: 先算能不能做 → 先扣料 → 扣成功才产出。
+   *   反了会「料扣了菜没出」或者「菜出了料没扣」。
+   *
+   * @returns {Promise<{ok:boolean, reason?:string, missing?:string[], dish?:string, name?:string}>}
+   */
+  async function cook(recipeKey) {
+    var c = catalog();
+    if (!c) return { ok: false, reason: 'catalog_unavailable' };
+    var recipes = Array.isArray(c.RECIPES) ? c.RECIPES : [];
+    var recipe = recipes.filter(function (r) { return r.key === recipeKey; })[0];
+    if (!recipe) return { ok: false, reason: 'recipe_not_found' };
+
+    var items = await listInventory();
+    var st = c.recipeStatus(recipe, items);
+    if (!st.ok) {
+      return {
+        ok: false,
+        reason: st.reason || 'missing',
+        missing: st.missing,
+        planted: st.planted
+      };
+    }
+
+    var consumed = await consume(st.consume);
+    if (!consumed.ok) {
+      return { ok: false, reason: 'missing', missing: consumed.missing };
+    }
+    await addItem(recipe.key, 1);
+    // 2026-12-22: 一道菜一份厨余 (AI 做的 / 用户做的都走这里, 不用区分)
+    await addScrap((c && c.SCRAP_PER_DISH) || 1);
+    return { ok: true, dish: recipe.key, name: recipe.name };
+  }
+
+  /** 现在能做的菜 (给 UI / AI 看) */
+  async function cookable() {
+    var c = catalog();
+    if (!c) return [];
+    var items = await listInventory();
+    return (c.RECIPES || []).map(function (r) {
+      var st = c.recipeStatus(r, items);
+      return {
+        key: r.key, name: r.name, ok: st.ok,
+        missing: st.missing, planted: st.planted,
+        reason: st.reason || ''
+      };
+    });
+  }
+
+  /**
+   * 【自由做菜】AI 自己报菜名和用料 (2026-12-20 用户定)
+   *
+   * 用户原话:「菜谱不要固定…让 AI 也可以自己决定菜谱,
+   *   反正用冰箱里的主料就行, 别的配料默认有」
+   *
+   * 规则:
+   *   ① ingredients 里【至少一样】是库存里真有的 (主料)
+   *   ② 只扣报上来的这些料; 没报的一律当「家里有」(pantry / 别的配料)
+   *   ③ 产出 = 一份同名菜 (itemKey 用 dish_custom_<时间戳>, 名字存在行上)
+   *
+   * @param {string} name        菜名 (AI 起的)
+   * @param {Array|object} ingredients  [{itemKey, qty}] 或 {itemKey: qty} 或 ['veg_tomato']
+   * @returns {Promise<{ok:boolean, reason?:string, dish?:string, name?:string, used?:Array}>}
+   */
+  async function cookFree(name, ingredients) {
+    var c = catalog();
+    if (!c) return { ok: false, reason: 'catalog_unavailable' };
+    var dishName = String(name || '').trim().slice(0, 24);
+    if (!dishName) return { ok: false, reason: 'no_name' };
+
+    // 归一成 [{itemKey, qty}]
+    var list = [];
+    if (Array.isArray(ingredients)) {
+      ingredients.forEach(function (x) {
+        if (!x) return;
+        if (typeof x === 'string') list.push({ itemKey: x, qty: 1 });
+        else if (x.itemKey) list.push({ itemKey: String(x.itemKey), qty: Math.max(1, Number(x.qty) || 1) });
+      });
+    } else if (ingredients && typeof ingredients === 'object') {
+      Object.keys(ingredients).forEach(function (k) {
+        var q = Math.max(1, Number(ingredients[k]) || 1);
+        list.push({ itemKey: k, qty: q });
+      });
+    }
+    if (!list.length) return { ok: false, reason: 'no_ingredients' };
+
+    // 合并同名料
+    var need = {};
+    list.forEach(function (x) { need[x.itemKey] = (need[x.itemKey] || 0) + x.qty; });
+
+    var items = await listInventory();
+    var have = {};
+    items.forEach(function (it) { have[it.itemKey] = Number(it.qty) || 0; });
+
+    // 只保留库存里真有的 (没报的 / 报了该有但没有的 → 当「家里有」, 不扣)
+    // ⚠️ 但【报了且有库存的料, 数量不够就不做】—— 不能报 99 个番茄、只剩 4 个
+    //    还照样做出来 (那是凭空产菜)。
+    var usable = [];
+    var usedNames = [];
+    var shortKeys = [];
+    Object.keys(need).forEach(function (k) {
+      if (isPantryKeyLocal(k)) return;              // 调料不扣
+      if ((have[k] || 0) <= 0) return;              // 库存没有 → 当买的, 不扣
+      if ((have[k] || 0) < need[k]) { shortKeys.push(k); return; }
+      usable.push({ itemKey: k, qty: need[k] });
+      usedNames.push((items.filter(function (it) { return it.itemKey === k; })[0] || {}).name || k);
+    });
+    if (shortKeys.length) {
+      return { ok: false, reason: 'short', missing: shortKeys };
+    }
+    if (!usable.length) {
+      return { ok: false, reason: 'no_stock', missing: Object.keys(need) };
+    }
+
+    var consumed = await consume(usable);
+    if (!consumed.ok) return { ok: false, reason: 'missing', missing: consumed.missing };
+
+    var dishKey = 'dish_custom_' + Date.now().toString(36);
+    await addItem(dishKey, 1, dishName);
+    // 2026-12-22: 自由做菜也算一道菜 → 一份厨余
+    await addScrap((c && c.SCRAP_PER_DISH) || 1);
+    return { ok: true, dish: dishKey, name: dishName, used: usedNames };
+  }
+
+  /** 本地判断 pantry (catalog 可能没加载) */
+  function isPantryKeyLocal(key) {
+    return String(key || '').indexOf('pantry_') === 0;
+  }
+
+  /** 库存快照 (给 AI 看的精简版) */
+  async function inventoryBrief() {
+    var items = await listInventory();
+    return items.map(function (it) {
+      return { key: it.itemKey, name: it.name, cat: it.cat, qty: it.qty };
     });
   }
 
@@ -227,6 +381,137 @@
       }
       return { ok: true, qty: keys.length };
     });
+  }
+
+  // ---------------------------------------------------------------- 插花成品 (2026-12-22)
+
+  /**
+   * 存一束插花成品。blob 直接进库（跟宠物贴图一样，不转 base64）。
+   * arrangements 表老早就建好了，只是一直没人写 —— 这次正式启用。
+   * @param {{key?:string, flowers?:Array, by?:string, blob?:Blob, name?:string}} record
+   */
+  async function saveArrangement(record) {
+    var rec = record || {};
+    return withDb(async function (d) {
+      var row = {
+        key: String(rec.key || ''),
+        name: String(rec.name || ''),
+        flowers: Array.isArray(rec.flowers) ? rec.flowers : [],
+        by: String(rec.by || ''),
+        createdAt: Date.now(),
+        blob: rec.blob || null,
+        mime: (rec.blob && rec.blob.type) || '',
+      };
+      var id = await d.arrangements.add(row);
+      return Object.assign({ id: id }, row);
+    });
+  }
+
+  /** 最近一束（没有就 null） */
+  async function latestArrangement() {
+    return withDb(async function (d) {
+      var rows = await d.arrangements.orderBy('id').reverse().limit(1).toArray();
+      return rows[0] || null;
+    });
+  }
+
+  /** 所有插花成品（新的在前） */
+  async function listArrangements() {
+    return withDb(async function (d) {
+      var rows = await d.arrangements.orderBy('id').reverse().toArray();
+      return rows;
+    });
+  }
+
+  // ---------------------------------------------------------------- 堆肥 (2026-12-22)
+
+  /**
+   * 堆肥箱现状。
+   *   { id, scrap: 攒了几份厨余, startedAt: 投料时刻(空=没在发酵), ready: 能不能取了,
+   *     remainHours: 还要几小时, updatedAt }
+   */
+  async function getCompost() {
+    var c = catalog();
+    var cfg = {
+      scrapPerFert: (c && c.SCRAP_PER_FERT) || 3,
+      hours: (c && c.COMPOST_HOURS) || 12,
+      cap: (c && c.COMPOST_SCRAP_CAP) || 9
+    };
+    var row = await withDb(function (d) { return d.compost.get('bin'); });
+    var rec = row || { id: 'bin', scrap: 0, startedAt: null, updatedAt: 0 };
+    var now = Date.now();
+    var startedAt = rec.startedAt || null;
+    var readyAt = startedAt ? startedAt + cfg.hours * 3600000 : 0;
+    return {
+      id: 'bin',
+      scrap: Number(rec.scrap) || 0,
+      startedAt: startedAt,
+      readyAt: readyAt,
+      ready: !!(startedAt && now >= readyAt),
+      remainHours: startedAt ? Math.max(0, (readyAt - now) / 3600000) : 0,
+      cap: cfg.cap,
+      scrapPerFert: cfg.scrapPerFert,
+      hours: cfg.hours,
+      updatedAt: rec.updatedAt || 0
+    };
+  }
+
+  /** 加厨余 (做菜时调)。满了就丢掉, 不报错。 */
+  async function addScrap(n) {
+    var qty = Math.max(0, Number(n) || 0);
+    if (!qty) return getCompost();
+    var c = catalog();
+    var cap = (c && c.COMPOST_SCRAP_CAP) || 9;
+    await withDb(async function (d) {
+      var row = await d.compost.get('bin');
+      var rec = row || { id: 'bin', scrap: 0, startedAt: null };
+      rec.scrap = Math.min(cap, (Number(rec.scrap) || 0) + qty);
+      rec.updatedAt = Date.now();
+      await d.compost.put(rec);
+    });
+    return getCompost();
+  }
+
+  /**
+   * 投料 —— 攒够 SCRAP_PER_FERT 份才能投, 投了就扣掉、开始计时。
+   * @returns {Promise<{ok:boolean, reason?:string, state?:object}>}
+   */
+  async function startCompost() {
+    var c = catalog();
+    var need = (c && c.SCRAP_PER_FERT) || 3;
+    var st = await getCompost();
+    if (st.startedAt) return { ok: false, reason: 'already_fermenting', state: st };
+    if (st.scrap < need) return { ok: false, reason: 'not_enough', need: need, state: st };
+    await withDb(async function (d) {
+      var row = await d.compost.get('bin');
+      var rec = row || { id: 'bin', scrap: 0, startedAt: null };
+      rec.scrap = (Number(rec.scrap) || 0) - need;
+      rec.startedAt = Date.now();
+      rec.updatedAt = rec.startedAt;
+      await d.compost.put(rec);
+    });
+    return { ok: true, state: await getCompost() };
+  }
+
+  /**
+   * 取肥 —— 发酵好了才能取, 取一次得 1 份通用肥。
+   * @returns {Promise<{ok:boolean, reason?:string, state?:object}>}
+   */
+  async function collectCompost() {
+    var c = catalog();
+    var fertKey = (c && c.FERT && c.FERT[0] && c.FERT[0].key) || 'fert_general';
+    var st = await getCompost();
+    if (!st.startedAt) return { ok: false, reason: 'not_started', state: st };
+    if (!st.ready) return { ok: false, reason: 'not_ready', state: st };
+    await withDb(async function (d) {
+      var row = await d.compost.get('bin');
+      var rec = row || { id: 'bin', scrap: 0, startedAt: null };
+      rec.startedAt = null;
+      rec.updatedAt = Date.now();
+      await d.compost.put(rec);
+    });
+    await addItem(fertKey, 1);
+    return { ok: true, state: await getCompost() };
   }
 
   // ---------------------------------------------------------------- 作物 / 地块 / meta
@@ -485,6 +770,19 @@
     setQty: setQty,
     removeItem: removeItem,
     consume: consume,
+    saveArrangement: saveArrangement,
+    latestArrangement: latestArrangement,
+    listArrangements: listArrangements,
+    // 2026-12-22 堆肥
+    getCompost: getCompost,
+    addScrap: addScrap,
+    startCompost: startCompost,
+    collectCompost: collectCompost,
+    // 2026-12-20 S3 做菜
+    cook: cook,
+    cookFree: cookFree,
+    cookable: cookable,
+    inventoryBrief: inventoryBrief,
     listCrops: listCrops,
     saveCrops: saveCrops,
     clearCrops: clearCrops,

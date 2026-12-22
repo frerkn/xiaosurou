@@ -86,6 +86,11 @@ const ACTIVITY_BY_ACTION = {
 
 /** 菜畦的家具 id (跟 garden/initial-state.json 对上) */
 const VEG_PLOT_ID = "garden-veg-plot-1";
+/** 2026-12-21 S4: 三个花箱 (2 横 1 竖), 各自独立 */
+// 3 横 + 1 竖 (2026-12-22 用户要三个横的)
+const FLOWER_BOX_IDS = ["garden-flower-box-h1", "garden-flower-box-h2", "garden-flower-box-h3", "garden-flower-box-v1"];
+// 2026-12-22 S5: 客厅茶几上的花瓶 (种子里 openPanel:"vase")
+const VASE_ID = "home-vase-1";
 
 /**
  * 读菜畦现状 (S2b) —— 给 AI 看的「该不该去干活」。
@@ -122,6 +127,133 @@ async function readVegPlotStatus() {
     return status;
   } catch (e) {
     console.warn("[小屋] 菜畦现状读不到", e);
+    return null;
+  }
+}
+
+/**
+ * 冰箱库存 + 现在能做的菜 (2026-12-20 S3 做菜)
+ *
+ * 【为什么必须带上】以前 AI 的提示词里【完全没有库存】——
+ *   它不知道冰箱里有番茄, 就永远不会说「我做个番茄炒蛋」。
+ *   现在库存 / 能做的菜 / 怎么报菜名 全挂到 houseMap 上带给宿主。
+ */
+async function readCookStatus() {
+  try {
+    const w = (typeof window !== "undefined") ? window : globalThis;
+    let host = w;
+    try {
+      if (w.parent && w.parent !== w && w.parent.GardenStore) host = w.parent;
+    } catch (e) { /* 跨域就用自己的 */ }
+    const store = host.GardenStore;
+    if (!store || typeof store.inventoryBrief !== "function") return null;
+    const [items, dishes] = await Promise.all([
+      store.inventoryBrief(),
+      (typeof store.cookable === "function") ? store.cookable() : Promise.resolve([]),
+    ]);
+    return {
+      items: items || [],
+      cookable: (dishes || []).filter((d) => d.ok),
+      total: (items || []).length,
+    };
+  } catch (e) {
+    console.warn("[小屋] 库存读不到", e);
+    return null;
+  }
+}
+
+/**
+ * 花箱现状 (2026-12-21 S4) —— 三个箱子各自的「该浇水 / 能收 / 不用管」。
+ *   每个箱子单独一份 status, AI 才知道该去哪个箱子。
+ */
+async function readFlowerBoxStatus() {
+  const w = (typeof window !== "undefined") ? window : globalThis;
+  let host = w;
+  try {
+    if (w.parent && w.parent !== w && w.parent.GardenStore) host = w.parent;
+  } catch (e) { /* ignore */ }
+  const store = host.GardenStore;
+  const catalog = host.GardenCatalog;
+  if (!store || !catalog || typeof catalog.plotStatus !== "function") return null;
+  // ⚠️ 三个箱子【并行】读 —— 串行会让 houseMap 超过宿主的 8s 超时,
+  //    表现是整张 houseMap 拿不到 (菜畦也跟着看不见)。
+  const pairs = await Promise.all(FLOWER_BOX_IDS.map(async (id) => {
+    const [plot, crops] = await Promise.all([store.getPlot(id), store.listCrops(id)]);
+    return [id, plot, crops || []];
+  }));
+  const out = {};
+  pairs.forEach(([id, plot, crops]) => {
+    const st = catalog.plotStatus(crops, plot ? plot.state : "idle", Date.now(), 0);
+    st.plotId = id;
+    out[id] = st;
+  });
+  return out;
+}
+
+/**
+ * 花瓶现状 (2026-12-22 S5 插花)
+ *   AI 要知道「客厅茶几上有个花瓶」「现在能拿哪些花去插」，
+ *   不然它永远不会主动插花。
+ */
+async function readVaseStatus() {
+  try {
+    const w = (typeof window !== "undefined") ? window : globalThis;
+    let host = w;
+    try {
+      if (w.parent && w.parent !== w && w.parent.GardenStore) host = w.parent;
+    } catch (e) { /* 跨域就用自己的 */ }
+    const store = host.GardenStore;
+    if (!store || typeof store.inventoryBrief !== "function") return null;
+    const items = (await store.inventoryBrief()) || [];
+    // ⚠️ inventoryBrief() 返回的是 {key, name, cat, qty}（不是 itemKey）—— 两个都兼容
+    const flowers = items
+      .filter((it) => it.cat === "flower" && (Number(it.qty) || 0) > 0)
+      .map((it) => ({ itemKey: it.itemKey || it.key, name: it.name, qty: Number(it.qty) || 0 }));
+    let current = null;
+    if (typeof store.latestArrangement === "function") {
+      const arr = await store.latestArrangement();
+      if (arr) {
+        current = {
+          name: arr.name || "",
+          by: arr.by || "",
+          createdAt: arr.createdAt || 0,
+          flowers: (arr.flowers || []).map((f) => f.itemKey || f.key),
+        };
+      }
+    }
+    return { id: VASE_ID, flowers, current };
+  } catch (e) {
+    console.warn("[小屋] 花瓶读不到", e);
+    return null;
+  }
+}
+
+/**
+ * 堆肥箱现状 (2026-12-22 S6)
+ *   AI 要知道「有几份厨余 / 能不能投料 / 能不能取肥」，
+ *   不然它做了一堆菜也不知道能换肥。
+ */
+async function readCompostStatus() {
+  try {
+    const w = (typeof window !== "undefined") ? window : globalThis;
+    let host = w;
+    try {
+      if (w.parent && w.parent !== w && w.parent.GardenStore) host = w.parent;
+    } catch (e) { /* 跨域就用自己的 */ }
+    const store = host.GardenStore;
+    if (!store || typeof store.getCompost !== "function") return null;
+    const st = await store.getCompost();
+    return {
+      scrap: Number(st.scrap) || 0,
+      cap: Number(st.cap) || 9,
+      scrapPerFert: Number(st.scrapPerFert) || 3,
+      hours: Number(st.hours) || 12,
+      startedAt: st.startedAt || null,
+      ready: !!st.ready,
+      remainHours: Number(st.remainHours) || 0
+    };
+  } catch (e) {
+    console.warn("[小屋] 堆肥箱读不到", e);
     return null;
   }
 }
@@ -462,14 +594,17 @@ export class RoomServiceClient {
   //   owner=糖糖 一个、companion=沈清越 一个, 两张贴图不一样)。
   //   写死 owner 的话, 给别的角色留的槽位永远用不上。
   //   默认值仍是 owner, 老交互 (坐/睡/开关电视) 行为不变。
-  async useFurniture(furnitureId, interaction, actorId = "owner") {
+  async useFurniture(furnitureId, interaction, actorId = "owner", extra) {
     const scene = this.scene();
     if (!scene) throw new Error("room_scene_not_ready");
-    const ok = scene.performInteraction({
-      furnitureId,
-      interaction,
-      actorId,
-    });
+    const opts = { furnitureId, interaction, actorId };
+    // 2026-12-20 S3: 做菜要带「做哪道 / 用什么料」
+    if (extra) {
+      if (extra.recipe) opts.recipe = extra.recipe;
+      if (extra.dish) opts.dish = extra.dish;
+      if (extra.ingredients) opts.ingredients = extra.ingredients;
+    }
+    const ok = scene.performInteraction(opts);
     if (!ok) throw new Error("家具暂时不能使用");
     return this.buildSnapshot();
   }
@@ -633,9 +768,21 @@ export class RoomServiceClient {
   }
 
   /** room_use_furniture 的替代。 */
-  async useCompanionFurniture(furnitureId, interaction) {
+  async useCompanionFurniture(furnitureId, interaction, extra) {
     const scene = this.scene();
     if (!scene) throw new Error("room_scene_not_ready");
+    // 2026-12-22 S5 插花: 花瓶不是「走过去做动作」的家具 —— 它只是生图 + 换贴图。
+    //   所以在这里直接走 RoomVase.arrange()，不进 performInteraction（那边没有 arrange 这套动作/槽位）。
+    if (interaction === "arrange") {
+      const Vase = globalThis.RoomVase;
+      if (!Vase || typeof Vase.arrange !== "function") throw new Error("vase_not_ready");
+      const result = await Vase.arrange({
+        flowers: Array.isArray(extra?.flowers) ? extra.flowers : [],
+        by: "ai"
+      });
+      if (!result || !result.ok) throw new Error("arrange_failed");
+      return this.buildSnapshot();
+    }
     const entry = scene.furniture?.get(furnitureId);
     if (!entry) throw new Error(`furniture_not_found: ${furnitureId}`);
     const actions = entry.state.interactions ?? [];
@@ -643,11 +790,18 @@ export class RoomServiceClient {
     if (!action) throw new Error("interaction_not_supported");
     if (!actions.includes(action)) throw new Error("interaction_not_supported");
 
-    const ok = scene.performInteraction({
+    // 2026-12-20 S3: 做菜要带「做哪道 / 用什么料」
+    const opts = {
       furnitureId,
       interaction: action,
       actorId: "companion",
-    });
+    };
+    if (extra) {
+      if (extra.recipe) opts.recipe = extra.recipe;
+      if (extra.dish) opts.dish = extra.dish;
+      if (extra.ingredients) opts.ingredients = extra.ingredients;
+    }
+    const ok = scene.performInteraction(opts);
     if (!ok) throw new Error("furniture_no_available_slot");
     return this.buildSnapshot();
   }
@@ -713,6 +867,10 @@ export class RoomServiceClient {
     const bundleRooms = scene.roomBundle?.rooms ?? [];
     const rooms = [];
     const vegStatus = await readVegPlotStatus();
+    const flowerStatus = await readFlowerBoxStatus();
+    const cookStatus = await readCookStatus();
+    const vaseStatus = await readVaseStatus();
+    const compostStatus = await readCompostStatus();
     for (const bundleRoom of bundleRooms) {
       const roomId = bundleRoom.roomId;
       const initial = scene.cache?.json?.get(`room-${roomId}-initial`);
@@ -737,14 +895,20 @@ export class RoomServiceClient {
         }
         // 只报「能交互」的 —— 茶几、地毯这种摆着好看的家具对 AI 没意义
         //   (2026-12-14: 没有人类交互的家具, 宠物也不要 —— 用户原话「没有人类交互的家具就算了」)
-        if (!interactions.length) continue;
+        //   ⚠️ 2026-12-22 花瓶例外: 它靠 openPanel 弹面板, interactions 是空的,
+        //      但对 AI 有意义 (interaction:'arrange' 插花) → 单独放行。
+        const isVase = item.id === VASE_ID;
+        if (!interactions.length && !isVase) continue;
         furniture.push({
           id: item.id,
           label: typeof scene.furnitureLabel === "function" ? scene.furnitureLabel(item) : item.id,
-          interactions: interactions.slice(),
+          interactions: isVase ? ["arrange"] : interactions.slice(),
           petInteractions,
-          // 菜畦是【有状态的】家具 —— 只有它带 status (别的家具 status = null)
-          status: item.id === VEG_PLOT_ID ? vegStatus : null,
+          // 2026-12-19: 菜畦是【有状态的】家具 —— 只有它带 status
+          // 2026-12-21 S4: 花箱也是 (三个独立箱子, 每个 2 个坑)
+          status: item.id === VEG_PLOT_ID
+            ? vegStatus
+            : (FLOWER_BOX_IDS.indexOf(item.id) >= 0 ? flowerStatus : null),
         });
       }
       const doors = (initial.doors ?? []).map((door) => ({
@@ -753,7 +917,9 @@ export class RoomServiceClient {
       }));
       rooms.push({ roomId, furniture, doors });
     }
-    return { rooms };
+    // 2026-12-20 S3: 库存挂在 houseMap 顶层, 宿主拼提示词时用
+    // 2026-12-22 S5: 花瓶 + 现在能插的花 + 花瓶里现在插着什么
+    return { rooms, cook: cookStatus, vase: vaseStatus, compost: compostStatus };
   }
 
   /**

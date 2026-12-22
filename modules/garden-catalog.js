@@ -54,12 +54,16 @@
    *   → 花卉 5 段: 发芽 → 小叶 → 大叶 → 开花 → 成熟 (QQ 农场那套, S2b 再调细节)
    * 改了某个品种的段数, 不影响别的品种。
    */
-  const STAGE_KEYS_VEG = ['sprout', 'grow', 'ripe'];
+  // 2026-12-20: 蔬菜拆成 4 段 —— 播种(只有种子) / 发芽 / 长成 / 成熟。
+  //   以前播种完立刻就是「发芽」贴图, 用户实测:「我刚种上番茄, 图上就是发芽的嫩芽,
+  //   不应该先是播种照吗?」→ 现在第一段叫「播种」, 画面上是种子(底图), 不是苗。
+  const STAGE_KEYS_VEG = ['seed', 'sprout', 'grow', 'ripe'];
   const STAGE_KEYS_FLOWER = ['sprout', 'leaf', 'bigleaf', 'bloom', 'ripe'];
   const STAGE_KEYS = STAGE_KEYS_FLOWER;      // 兼容旧引用 (= 花那套)
 
   /** 阶段中文名（UI 直接用） */
   const STAGE_NAMES = {
+    seed: '播种',
     sprout: '发芽',
     leaf: '小叶',
     bigleaf: '大叶',
@@ -150,25 +154,35 @@
   const CROPS = [
     // —— S2a 菜地的 5 种菜。2026-12-19 用户拍板: 整体 ×3 拉长 (「十几个小时就熟了,
     //    那不是等于天天有菜收? 吃的完吗?」), 3 段对应 3 档作物图 ——
-    { key: 'veg_lettuce',    name: '生菜',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 30, stageHours: [9, 11, 10],  regrow: 2, yield: 1, desc: '最快的一茬，30 小时能收' },
-    { key: 'veg_carrot',     name: '胡萝卜', cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 39, stageHours: [12, 14, 13], regrow: 1, yield: 1, desc: '一次性，凉拌/配菜' },
-    { key: 'veg_corn',       name: '玉米',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 42, stageHours: [13, 15, 14], regrow: 1, yield: 2, desc: '一次性但给两个' },
-    { key: 'veg_tomato',     name: '番茄',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 51, stageHours: [15, 19, 17], regrow: 3, yield: 2, desc: '菜谱主力食材，能连摘三回' },
-    { key: 'veg_pumpkin',    name: '南瓜',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 66, stageHours: [20, 24, 22], regrow: 1, yield: 1, desc: '压轴作物，66 小时' },
-    { key: 'fruit_strawberry', name: '草莓', cat: 'fruit', growHours: 24, regrow: 2, yield: 2, desc: '一株能连着摘两回，每次两个' },
-    // —— 花卉 12 种。月季 7 个品种按用户 2026-12-19 点名的名单定 ——
-    { key: 'flower_daisy',   name: '雏菊',   cat: 'flower', growHours: 17, regrow: 1, yield: 1, desc: '插花最省事的花，一次性的' },
-    { key: 'flower_rose_gold', name: '黄金庆典', cat: 'flower', growHours: 21, regrow: 3, yield: 2, desc: '金黄大花，没药+柠檬浓香，耐寒多季' },
-    { key: 'flower_rose_juliet', name: '朱丽叶', cat: 'flower', growHours: 25, regrow: 2, yield: 1, desc: '杏色杯状，90+ 瓣，高端婚礼手捧花首选' },
-    { key: 'flower_rose_masora', name: '真宙', cat: 'flower', growHours: 29, regrow: 3, yield: 2, desc: '杏粉荔枝香，耐热抗病，南方也能开好' },
-    { key: 'flower_rose_crimson', name: '红龙', cat: 'flower', growHours: 32, regrow: 3, yield: 2, desc: '红色龙沙宝石，100+ 瓣，多季重复开' },
-    { key: 'flower_sunflower', name: '向日葵', cat: 'flower', growHours: 35, regrow: 1, yield: 1, desc: '最大的一支' },
-    { key: 'flower_rose_juicy', name: '果汁阳台', cat: 'flower', growHours: 38, regrow: 3, yield: 3, desc: '橙黄渐粉，微月，一盆能开爆' },
-    { key: 'flower_rose_blue', name: '蓝色风暴', cat: 'flower', growHours: 42, regrow: 3, yield: 2, desc: '青紫转粉紫，抗病最强的蓝系，勤花' },
-    { key: 'flower_hydrangea', name: '无尽夏', cat: 'flower', growHours: 46, regrow: 3, yield: 2, desc: '绣球，粉蓝随土壤酸碱变色' },
-    { key: 'flower_rose_elpaso', name: '艾帕索', cat: 'flower', growHours: 50, regrow: 3, yield: 2, desc: '橙黄渐变粉，波浪边大花微月，四季开花' },
-    { key: 'flower_tulip',   name: '郁金香', cat: 'flower', growHours: 54, regrow: 3, yield: 1, desc: '能连开三季的大花' },
-    { key: 'flower_lavender', name: '薰衣草', cat: 'flower', growHours: 61, regrow: 3, yield: 1, desc: '紫调，做香包，最慢' },
+    { key: 'veg_lettuce',    name: '生菜',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 90, stageHours: [9, 18, 33, 30],  regrow: 2, yield: 1, desc: '最快的一茬，90 小时能收' },
+    { key: 'veg_carrot',     name: '胡萝卜', cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 117, stageHours: [12, 24, 42, 39], regrow: 1, yield: 1, desc: '一次性，凉拌/配菜' },
+    { key: 'veg_corn',       name: '玉米',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 126, stageHours: [12, 27, 45, 42], regrow: 1, yield: 2, desc: '一次性但给两个' },
+    { key: 'veg_tomato',     name: '番茄',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 153, stageHours: [15, 30, 57, 51], regrow: 3, yield: 2, desc: '菜谱主力食材，能连摘三回' },
+    { key: 'veg_pumpkin',    name: '南瓜',   cat: 'veg',   stageKeys: STAGE_KEYS_VEG, growHours: 198, stageHours: [18, 42, 72, 66], regrow: 1, yield: 1, desc: '压轴作物，198 小时' },
+    { key: 'fruit_strawberry', name: '草莓', cat: 'fruit', growHours: 72, regrow: 2, yield: 2, desc: '一株能连着摘两回，每次两个' },
+    // —— 花卉 20 种（2026-12-21 用户画了 13 张开花的图，真宙没画 → 撤掉；
+    //    2026-12-22 用户又画了 7 种: 洋桔梗 / 毛茛 / 非洲菊 / 飞燕草 / 小苍兰 / 银叶菊 / 尤加利叶。
+    //    月季 7 个品种按用户 2026-12-19 点名的名单定）——
+    { key: 'flower_daisy',   name: '雏菊',   cat: 'flower', growHours: 51, regrow: 1, yield: 1, desc: '插花最省事的花，一次性的' },
+    { key: 'flower_rose_gold', name: '黄金庆典', cat: 'flower', growHours: 63, regrow: 3, yield: 2, desc: '金黄大花，没药+柠檬浓香，耐寒多季' },
+    { key: 'flower_freesia', name: '小苍兰', cat: 'flower', growHours: 72, regrow: 1, yield: 1, desc: '小串香花，插瓶最提味' },
+    { key: 'flower_rose_juliet', name: '朱丽叶', cat: 'flower', growHours: 75, regrow: 2, yield: 1, desc: '杏色杯状，90+ 瓣，高端婚礼手捧花首选' },
+    { key: 'flower_lisianthus', name: '洋桔梗', cat: 'flower', growHours: 81, regrow: 2, yield: 2, desc: '花瓣像裙摆，插瓶能开好几周' },
+    { key: 'flower_ranunculus', name: '毛茛', cat: 'flower', growHours: 93, regrow: 3, yield: 2, desc: '层层叠叠的小圆花，伊朗国花' },
+    { key: 'flower_rose_crimson', name: '红龙', cat: 'flower', growHours: 96, regrow: 3, yield: 2, desc: '红色龙沙宝石，100+ 瓣，多季重复开' },
+    { key: 'flower_gerbera', name: '非洲菊', cat: 'flower', growHours: 102, regrow: 4, yield: 3, desc: '大盘子花，一茬接一茬地开' },
+    { key: 'flower_sunflower', name: '向日葵', cat: 'flower', growHours: 105, regrow: 1, yield: 1, desc: '最大的一支' },
+    { key: 'flower_delphinium', name: '飞燕草', cat: 'flower', growHours: 117, regrow: 2, yield: 1, desc: '一支一串蓝紫，插花的高度担当' },
+    { key: 'flower_rose_juicy', name: '果汁阳台', cat: 'flower', growHours: 114, regrow: 3, yield: 3, desc: '橙黄渐粉，微月，一盆能开爆' },
+    { key: 'flower_rose_blue', name: '蓝色风暴', cat: 'flower', growHours: 126, regrow: 3, yield: 2, desc: '青紫转粉紫，抗病最强的蓝系，勤花' },
+    { key: 'flower_dusty_miller', name: '银叶菊', cat: 'flower', growHours: 132, regrow: 4, yield: 4, desc: '银灰色叶材，插花压边用' },
+    { key: 'flower_hydrangea', name: '无尽夏', cat: 'flower', growHours: 138, regrow: 3, yield: 2, desc: '绣球，粉蓝随土壤酸碱变色' },
+    { key: 'flower_eucalyptus', name: '尤加利叶', cat: 'flower', growHours: 144, regrow: 5, yield: 5, desc: '灰绿圆叶，自带香味，插瓶最百搭' },
+    { key: 'flower_rose_elpaso', name: '艾帕索', cat: 'flower', growHours: 150, regrow: 3, yield: 2, desc: '橙黄渐变粉，波浪边大花微月，四季开花' },
+    { key: 'flower_tulip',   name: '郁金香', cat: 'flower', growHours: 162, regrow: 3, yield: 1, desc: '能连开三季的大花' },
+    { key: 'flower_lavender', name: '薰衣草', cat: 'flower', growHours: 183, regrow: 3, yield: 1, desc: '紫调，做香包，最慢' },
+    { key: 'flower_gypsophila', name: '满天星', cat: 'flower', growHours: 192, regrow: 3, yield: 3, desc: '细碎小白花，插花打底用，一盆能开爆' },
+    { key: 'flower_peony', name: '芍药', cat: 'flower', growHours: 201, regrow: 2, yield: 2, desc: '大朵重瓣，花苞硬的时候剪下来也能开' },
   ];
 
   // 阶段时长: 没写 stageHours 的按自己段数对应的比例自动拆
@@ -234,13 +248,45 @@
 
   /** 开局白送几份肥料 (商店是 S4, 先白送让玩法跑起来) */
   const FERT_INITIAL_GIFT = 3;
-
   /** 一块地有几个坑 (3 列 × 2 行) —— 产量按这个乘 */
   const PLOT_SLOTS = 6;
 
   // ============================================================
+  // 1.5 堆肥 (2026-12-22 用户定: 用厨余堆肥, 想要肥得干点活)
+  // ============================================================
+  /**
+   * 每做一道菜产生几份厨余。
+   *   用户 2026-12-22 拍板: 【一道菜 1 份】(不按用料数 —— AI 爱报几个料不可控)。
+   */
+  const SCRAP_PER_DISH = 1;
+
+  /** 几份厨余能堆一次肥 (一次投料刚好出一份) */
+  const SCRAP_PER_FERT = 3;
+
+  /** 堆肥要多久 (小时) —— 作物 3~8 天, 半天不卡也不快 */
+  const COMPOST_HOURS = 12;
+
+  /** 堆肥箱最多能攒几份厨余 (满了得先投料, 防止无限囤) */
+  const COMPOST_SCRAP_CAP = 9;
+
+  /** 堆肥箱 id (和种子里的家具 id 一致) */
+  const COMPOST_BIN_ID = 'garden-compost-hut-1';
+
+  // ============================================================
   // 2. 初始菜谱（AI 发明的新菜也进同一张表）
   // ============================================================
+
+  /** 厨房常备 (油盐酱醋糖蛋姜葱奶米) —— 默认是买的, 不占库存。 */
+  function isPantryKey(key) {
+    const def = ITEMS[key];
+    return !!(def && def.cat === 'pantry');
+  }
+
+  /** 自己种的作物 (蔬菜 / 水果)。 */
+  function isPlantedKey(key) {
+    const def = ITEMS[key];
+    return !!(def && (def.cat === 'veg' || def.cat === 'fruit'));
+  }
 
   const RECIPES = [
     { key: 'dish_lettuce_salad', name: '生菜沙拉',
@@ -303,7 +349,6 @@
     { key: 'arr_tulip_bouquet',    name: '郁金香束',   flowers: [{ itemKey: 'flower_tulip', qty: 3 }] },
     { key: 'arr_rose_gold_bouquet', name: '黄金庆典束', flowers: [{ itemKey: 'flower_rose_gold', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
     { key: 'arr_rose_juliet_bouquet', name: '朱丽叶束', flowers: [{ itemKey: 'flower_rose_juliet', qty: 1 }, { itemKey: 'flower_daisy', qty: 2 }] },
-    { key: 'arr_rose_masora_bouquet', name: '真宙束',   flowers: [{ itemKey: 'flower_rose_masora', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
     { key: 'arr_rose_crimson_bouquet', name: '红龙束',   flowers: [{ itemKey: 'flower_rose_crimson', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
     { key: 'arr_rose_juicy_bouquet', name: '果汁阳台束', flowers: [{ itemKey: 'flower_rose_juicy', qty: 3 }] },
     { key: 'arr_rose_blue_bouquet', name: '蓝风暴束',  flowers: [{ itemKey: 'flower_rose_blue', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
@@ -311,6 +356,16 @@
     { key: 'arr_rose_elpaso_bouquet', name: '艾帕索束', flowers: [{ itemKey: 'flower_rose_elpaso', qty: 2 }, { itemKey: 'flower_daisy', qty: 1 }] },
     { key: 'arr_lavender_bouquet', name: '薰衣草束',   flowers: [{ itemKey: 'flower_lavender', qty: 3 }] },
     { key: 'arr_sunflower_bouquet', name: '向日葵束',   flowers: [{ itemKey: 'flower_sunflower', qty: 1 }, { itemKey: 'flower_daisy', qty: 2 }] },
+    { key: 'arr_gypsophila_bouquet', name: '满天星束',   flowers: [{ itemKey: 'flower_gypsophila', qty: 3 }] },
+    { key: 'arr_peony_bouquet', name: '芍药束',   flowers: [{ itemKey: 'flower_peony', qty: 2 }, { itemKey: 'flower_gypsophila', qty: 1 }] },
+    // 2026-12-22 新增 7 种花的固定花束（插花面板是自由勾选，这几条是给品种库/备份用的固定搭配）
+    { key: 'arr_lisianthus_bouquet', name: '洋桔梗束', flowers: [{ itemKey: 'flower_lisianthus', qty: 2 }, { itemKey: 'flower_gypsophila', qty: 1 }] },
+    { key: 'arr_ranunculus_bouquet', name: '毛茛束',   flowers: [{ itemKey: 'flower_ranunculus', qty: 3 }] },
+    { key: 'arr_gerbera_bouquet', name: '非洲菊束', flowers: [{ itemKey: 'flower_gerbera', qty: 2 }, { itemKey: 'flower_eucalyptus', qty: 1 }] },
+    { key: 'arr_delphinium_bouquet', name: '飞燕草束', flowers: [{ itemKey: 'flower_delphinium', qty: 1 }, { itemKey: 'flower_daisy', qty: 2 }] },
+    { key: 'arr_freesia_bouquet', name: '小苍兰束', flowers: [{ itemKey: 'flower_freesia', qty: 3 }] },
+    { key: 'arr_dusty_miller_bouquet', name: '银叶菊束', flowers: [{ itemKey: 'flower_dusty_miller', qty: 3 }, { itemKey: 'flower_gypsophila', qty: 1 }] },
+    { key: 'arr_eucalyptus_bouquet', name: '尤加利叶束', flowers: [{ itemKey: 'flower_eucalyptus', qty: 3 }] },
     { key: 'arr_mixed_bouquet',    name: '混搭花束',   flowers: [], anyFlowers: 3 },
   ];
 
@@ -354,7 +409,20 @@
   function stageHoursFor(def, round) {
     if (!def) return [];
     if (!round || round <= 1) return (def.stageHours || []).slice();
-    return regrowStageHours(def);
+    const full = regrowStageHours(def);
+    const keys = def.stageKeys || STAGE_KEYS_FLOWER;
+    // 2026-12-20: 加了「播种」段之后, 重复轮【不能】再从种子开始 ——
+    //   上一轮收完植株还在, 是从「发芽」接着长。
+    //   所以: 播种段时长置 0, 总时长重新摊到 发芽→成熟 这几段上。
+    const from = Math.max(0, keys.indexOf('sprout'));
+    if (from === 0) return full;
+    const total = full.reduce(function (a, b) { return a + b; }, 0);
+    const tail = full.slice(from);
+    const tailSum = tail.reduce(function (a, b) { return a + b; }, 0) || 1;
+    const out = keys.map(function () { return 0; });
+    const sub = splitStages(total, tail.map(function (h) { return h / tailSum; }));
+    for (let i = 0; i < sub.length; i += 1) out[from + i] = sub[i];
+    return out;
   }
 
   /** 算一个坑现在什么状态 */
@@ -462,12 +530,15 @@
     const done = (Number(row.harvestsDone) || 0) + 1;
     const total = Number(def.regrow) || 1;
     if (done >= total) return { done: true, row: null };
+    // 2026-12-20: 新一轮从「发芽」接着长, 不回「播种」(植株还在)
+    const keys = def.stageKeys || STAGE_KEYS_FLOWER;
+    const startIdx = Math.max(0, keys.indexOf('sprout'));
     // 还有下一轮 → 退回发芽, 【干的】(新一轮第一段要重新浇一次水)
     return {
       done: false,
       row: Object.assign({}, row, {
         harvestsDone: done,
-        stageKey: (def.stageKeys || STAGE_KEYS_FLOWER)[0],
+        stageKey: keys[startIdx],
         stageStartedAt: null,
         fertCount: 0,
       }),
@@ -514,7 +585,10 @@
    * @param {number} fertHave   库存里还剩几份肥料
    * @returns {object} 现状快照 (见下面的字段)
    */
-  function plotStatus(crops, plotState, now, fertHave) {
+  function plotStatus(crops, plotState, now, fertHave, plotLabel) {
+    // 2026-12-22: 花箱也复用这套判定 → 播报里的「菜畦」要能换词,
+    //   否则 AI 会说「菜畦里的玫瑰渴了」。默认还是「菜畦」, 菜畦那边一个字不用改。
+    const label = String(plotLabel || '菜畦');
     const list = Array.isArray(crops) ? crops : [];
     const status = {
       plotState: plotState || 'idle',
@@ -538,8 +612,8 @@
     // 地里没东西 —— 种什么归用户管, AI 不用去
     if (!status.hasCrop) {
       status.message = status.plotState === 'tilled'
-        ? '菜畦已经翻好土, 还没播种 (种什么归用户管)'
-        : '菜畦是空的, 什么都没种';
+        ? label + '已经翻好土, 还没播种 (种什么归用户管)'
+        : label + '是空的, 什么都没种';
       return status;
     }
 
@@ -578,18 +652,18 @@
     if (ripeCount > 0) {
       status.urgentAction = 'harvest';
       status.message = ripeCount >= list.length
-        ? '菜畦里的' + name + '熟了, 可以收了'
-        : '菜畦里有 ' + ripeCount + '/' + list.length + ' 个坑熟了 (' + name + '), 可以收';
+        ? label + '里的' + name + '熟了, 可以收了'
+        : label + '里有 ' + ripeCount + '/' + list.length + ' 个坑熟了 (' + name + '), 可以收';
     } else if (dryCount > 0) {
       status.urgentAction = 'water';
       status.message = dryCount >= list.length
-        ? '菜畦里的' + name + '渴了 (时间停在原地没长), 该浇水'
-        : '菜畦里有 ' + dryCount + ' 个坑渴了 (时间停在原地), 该浇水';
+        ? label + '里的' + name + '渴了 (时间停在原地没长), 该浇水'
+        : label + '里有 ' + dryCount + ' 个坑渴了 (时间停在原地), 该浇水';
     } else if (status.canFertilize) {
       status.urgentAction = 'fertilize';
-      status.message = '菜畦里的' + name + '正在长, 可以施一次肥 (这一轮每坑多收 1 个)';
+      status.message = label + '里的' + name + '正在长, 可以施一次肥 (这一轮每坑多收 1 个)';
     } else {
-      status.message = '菜畦里的' + name + '正在长, 不用管';
+      status.message = label + '里的' + name + '正在长, 不用管';
     }
     return status;
   }
@@ -602,6 +676,7 @@
     CROPS, FISH, PANTRY, FERT, RECIPES, BOUQUETS, ITEMS, CAT_NAME,
     STAGE_KEYS, STAGE_KEYS_VEG, STAGE_KEYS_FLOWER, STAGE_NAMES,
     REGROW_RATIO, FERT_BONUS, FERT_MAX_PER_ROUND, FERT_INITIAL_GIFT, PLOT_SLOTS,
+    SCRAP_PER_DISH, SCRAP_PER_FERT, COMPOST_HOURS, COMPOST_SCRAP_CAP, COMPOST_BIN_ID,
 
     /** 拆阶段（纯函数, 外部也能调, 方便以后加品种时预览） */
     splitStages,
@@ -616,6 +691,83 @@
 
     /** 是不是厨房常备（不占库存） */
     isPantry(key) { return !!(ITEMS[key] && ITEMS[key].cat === 'pantry'); },
+
+    /**
+     * 是不是【自己种的】作物（蔬菜 / 水果）。
+     *
+     * 【为什么单拎出来】(S3 做菜, 用户 2026-12-20)
+     *   「菜谱不严格按照有的蔬菜, 只要用上种的蔬菜就行」——
+     *   做菜必须至少用上一样自己种的, 不然就变成「拿买的菜做买的菜」了。
+     */
+    isPlantedCrop(key) {
+      const def = ITEMS[key];
+      return !!(def && (def.cat === 'veg' || def.cat === 'fruit'));
+    },
+
+    /**
+     * 这道菜现在能不能做 —— S3 做菜的判定规则 (用户 2026-12-20)。
+     *
+     *   ① 菜谱里【至少一样】是自己种的 (veg_* / fruit_*) 且在库存里
+     *      → 「只要用上种的蔬菜就行」
+     *   ② pantry_* (油盐酱醋糖蛋姜葱奶米) 默认是买的 → 不占库存、不算缺料
+     *   ③ 其它料 (鱼等) 要有库存
+     *   ④ 数量要够 (库存 qty >= 菜谱 qty)
+     *
+     * @param {object} recipe   RECIPES 里的一条
+     * @param {Array}  items    listInventory() 的结果 [{itemKey, qty, cat}]
+     * @returns {{ok:boolean, missing:string[], planted:string[], consume:Array}}
+     *          consume = 真正要从库存扣掉的 [{itemKey, qty}] (不含 pantry)
+     */
+    recipeStatus(recipe, items) {
+      const out = { ok: false, missing: [], planted: [], consume: [] };
+      if (!recipe || !Array.isArray(recipe.ingredients)) return out;
+      const list = Array.isArray(items) ? items : [];
+      const qtyOf = {};
+      for (let i = 0; i < list.length; i += 1) {
+        if (list[i] && list[i].itemKey) {
+          qtyOf[list[i].itemKey] = (qtyOf[list[i].itemKey] || 0) + (Number(list[i].qty) || 0);
+        }
+      }
+      const catName = (key) => (ITEMS[key] && ITEMS[key].name) || key;
+
+      const needMap = {};
+      const plantedUsed = [];
+      const fishKeys = [];
+      for (let i = 0; i < recipe.ingredients.length; i += 1) {
+        const ing = recipe.ingredients[i] || {};
+        const key = String(ing.itemKey || '');
+        const qty = Math.max(0, Number(ing.qty) || 0);
+        if (!key || qty <= 0) continue;
+
+        // ANY_FISH → 任意一种鱼都行 (鱼还没实装, 先按「要有鱼」判)
+        if (key === 'ANY_FISH') {
+          const anyFish = list.some((it) => String(it.cat || '') === 'fish' && (Number(it.qty) || 0) > 0);
+          if (!anyFish) out.missing.push('鱼');
+          continue;
+        }
+        if (isPantryKey(key)) continue;              // ② 调料免费
+        if (isPlantedKey(key)) plantedUsed.push(key); // ① 自己种的
+
+        needMap[key] = (needMap[key] || 0) + qty;
+      }
+
+      const keys = Object.keys(needMap);
+      for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i];
+        if ((qtyOf[k] || 0) < needMap[k]) out.missing.push(catName(k));
+      }
+      // ③ 鱼那类「非种植」的料, 也要有库存 (没有就缺)
+      for (let i = 0; i < keys.length; i += 1) {
+        if (!isPlantedKey(keys[i])) fishKeys.push(keys[i]);
+      }
+      out.planted = plantedUsed;
+      out.consume = keys.map((k) => ({ itemKey: k, qty: needMap[k] }));
+      out.ok = out.missing.length === 0 && plantedUsed.length > 0;
+      if (!plantedUsed.length) {
+        out.reason = 'no_planted';
+      }
+      return out;
+    },
 
     /** 某个类别的全部物品 */
     byCat(cat) {
