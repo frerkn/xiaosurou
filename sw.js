@@ -5301,8 +5301,27 @@
 //            room-host 0.4.23->0.4.24 (SANDBOX_URL 0.1.6->0.1.7)。
 //   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
 //   验: probe_lotus.mjs (加了摘花得花材 / 插花能选的用例)。
+//
+// ── v0.2.338.0: 鱼塘种植模式不再挡死面板和钓鱼 + 手动退出入口 ──
+//   用户 2026-12-23 试玩报:
+//   「选了种碗莲, 种了五颗以后, 再点水面显示池子满了, 但再点石头想看看面板,
+//     居然提示我要种在水里, 岸边种不上, 关键是我都种完了, 这是不打算让我再开
+//     面板了吗? 鱼也莫法钓了, 应该有个结束种花状态的区分吧」
+//   「万一用户不想种满5棵呢? 就不能安排一个手动退出?」
+//   · 种植模式下点【岸边/石头】→ 不再拦, 让 RoomScene 照旧弹鱼塘面板。
+//   · 种满 5 朵 → 自动退出种植模式 (不然钓鱼被挡死)。
+//   · 场景里加一条「种碗中 · 点水面种」+【完成】按钮 → 随时手动退出,
+//     不用非开面板不可。面板按钮文案「取消种植」→「完成种植」。
+//   ?v= bump: room-fishpond 0.5.2->0.5.3、room-host 0.4.24->0.4.25
+//            (SANDBOX_URL 0.1.7->0.1.8)。
+//   ⚠️ CACHE_VERSION 必须 bump: room-fishpond.js / room-host.js /
+//     room-sandbox/index.html 都在预缓存清单里。
+//   验: probe_lotus.mjs 39/39 (含自动退出/点石头弹面板/退出条用例) +
+//        probe_pond_castarea 23/23、probe_pond_click_e2e 8/8、
+//        probe_pond_fish_stays 22/22、probe_fishpond_scene 30/30、
+//        probe_fishpond 37/37、probe_fish_face PASS、check_pond_play 6/6。
 
-const CACHE_VERSION = 'v0.2.337.0';
+const CACHE_VERSION = 'v0.2.338.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.2)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.3)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -191,6 +191,10 @@
     '#room-fishpond .fp2-lotus-btn{display:block;width:100%;padding:10px;margin:0 0 8px;border-radius:999px;border:2px solid #bfe0c8;background:linear-gradient(180deg,#f4fff4,#e2f5e2);color:#3f7f5a;font-size:13px;font-weight:800;letter-spacing:.05em;box-shadow:0 2px 7px rgba(90,150,110,.2);cursor:pointer;font-family:inherit;}',
     '#room-fishpond .fp2-lotus-btn.on{background:linear-gradient(90deg,#ffb877,#f0713f);border-color:#ffd0a8;color:#fff;box-shadow:0 3px 9px rgba(220,120,60,.34);}',
     '#room-fishpond .fp2-lotus-btn[disabled]{opacity:.45;box-shadow:none;cursor:default;}',
+    // —— 场景里的「种碗中」条 (不开面板也能退出种植) ——
+    '#room-fishpond-lotus-bar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:81;display:none;align-items:center;gap:10px;padding:7px 8px 7px 16px;border-radius:999px;background:rgba(26,50,60,.92);color:#fff;font-size:12.5px;font-weight:700;white-space:nowrap;box-shadow:0 8px 22px rgba(16,44,54,.45);font-family:ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;}',
+    '#room-fishpond-lotus-bar.on{display:flex;}',
+    '#room-fishpond-lotus-bar button{padding:5px 14px;border-radius:999px;border:0;background:linear-gradient(90deg,#ffb877,#f0713f);color:#fff;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 2px 6px rgba(220,120,60,.4);}',
     '#room-fishpond .fp2-picks{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;}',
     '#room-fishpond .fp2-pick{flex:1 1 46%;padding:8px 6px;border-radius:13px;border:2px solid #cfe6ee;background:linear-gradient(180deg,#fff,#f2fbff);color:#3f7f92;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;line-height:1.35;}',
     '#room-fishpond .fp2-pick small{display:block;font-size:9.5px;font-weight:400;color:#8fb0bc;margin-top:2px;}',
@@ -290,12 +294,33 @@
     sceneToast.id = 'room-fishpond-scene-toast';
     document.body.appendChild(sceneToast);
 
+    // 「种碗中」条 (2026-12-23 用户试玩报: 「万一用户不想种满 5 棵呢?
+    //   就不能安排一个手动退出?」) —— 不开面板也能退出种植模式。
+    var lotusBar = document.createElement('div');
+    lotusBar.id = 'room-fishpond-lotus-bar';
+    var lotusBarTxt = document.createElement('span');
+    lotusBarTxt.textContent = '种碗中 · 点水面种';
+    var lotusDone = document.createElement('button');
+    lotusDone.type = 'button';
+    lotusDone.textContent = '完成';
+    lotusDone.addEventListener('click', function () { setLotusMode(false); });
+    lotusBar.appendChild(lotusBarTxt);
+    lotusBar.appendChild(lotusDone);
+    document.body.appendChild(lotusBar);
+
     els = {
       root: root, panel: panel, body: body,
       badge: head.querySelector('#fp2-badge'),
-      toast: toast, sceneToast: sceneToast
+      toast: toast, sceneToast: sceneToast, lotusBar: lotusBar
     };
     return els;
+  }
+
+  /** 「种碗中」条的显示/隐藏 (种植模式 + 面板关着的时候才显示) */
+  function syncLotusBar() {
+    if (!els || !els.lotusBar) return;
+    if (lotusMode && !isOpen()) els.lotusBar.classList.add('on');
+    else els.lotusBar.classList.remove('on');
   }
 
   function notice(text) {
@@ -1058,6 +1083,7 @@ var POND_BASE_SCALE = 0.56;
     lotusList = [];
     lotusMode = false;
     lotusPick = '';
+    if (els && els.lotusBar) els.lotusBar.classList.remove('on');
     scene = null;
     pondState = null;
     bobber = null;
@@ -1127,11 +1153,11 @@ var POND_BASE_SCALE = 0.56;
       return true;
     }
     // 没在钓 → 种植模式优先 (点水面 = 种, 不是抛竿)
-    if (lotusMode) {
-      if (!geo.isCastArea(worldPoint.x, worldPoint.y)) {
-        sceneNotice('要种在水里, 岸边种不上');
-        return true;
-      }
+    //   ⚠️ 种植模式下【点岸边/石头 → 不接】, 让 RoomScene 照旧弹面板。
+    //      用户 2026-12-23 试玩报: 「再点石头想看看面板, 居然提示我要种在水里,
+    //      岸边种不上, 关键是我都种完了, 这是不打算让我再开面板了吗? 鱼也莫法钓了」
+    //      —— 种植模式不能把面板和钓鱼挡死。
+    if (lotusMode && geo.isCastArea(worldPoint.x, worldPoint.y)) {
       doPlantAt(worldPoint);
       return true;
     }
@@ -1184,7 +1210,16 @@ var POND_BASE_SCALE = 0.56;
         }
         lotusList = r.state || [];
         lotusDirty = true;
-        sceneNotice('种下了, 一天后长叶');
+        var max = (cat.LOTUS_MAX || 5);
+        if (lotusList.length >= max) {
+          // 种满了 → 自动退出种植模式。
+          //   用户 2026-12-23 试玩报: 「种了五颗以后...鱼也莫法钓了,
+          //   应该有个结束种花状态的区分吧」—— 满了还停在种植模式会把钓鱼挡死。
+          setLotusMode(false);
+          sceneNotice(max + ' 朵都种上了, 退出种植');
+        } else {
+          sceneNotice('种下了, 还能种 ' + (max - lotusList.length) + ' 朵');
+        }
         refresh();
       })
       .catch(function (err) {
@@ -1407,7 +1442,7 @@ var POND_BASE_SCALE = 0.56;
     lbtn.type = 'button';
     lbtn.className = 'fp2-lotus-btn' + (lotusMode ? ' on' : '');
     if (lotusMode) {
-      lbtn.textContent = '取消种植';
+      lbtn.textContent = '完成种植';
     } else if (lotusList.length >= (cat.LOTUS_MAX || 5)) {
       lbtn.textContent = '池子满了';
       lbtn.disabled = true;
@@ -1645,8 +1680,9 @@ var POND_BASE_SCALE = 0.56;
     lotusMode = !!on;
     if (els) {
       var hint = els.root.querySelector('.fp2-hint');
-      if (hint) hint.textContent = lotusMode ? '点水面种碗莲 · 再点按钮取消' : '在池边点水面钓鱼 · 面板看纪录';
+      if (hint) hint.textContent = lotusMode ? '点水面种碗莲 · 再点按钮完成' : '在池边点水面钓鱼 · 面板看纪录';
     }
+    syncLotusBar();
     if (isOpen()) render(liveView(pondState));
   }
 
@@ -1741,6 +1777,7 @@ var POND_BASE_SCALE = 0.56;
     els.panel.classList.remove('fp2-anim');
     try { void els.panel.offsetWidth; } catch (e) { /* ignore */ }
     els.panel.classList.add('fp2-anim');
+    syncLotusBar();
     load();
     startPoll();
   }
@@ -1749,6 +1786,7 @@ var POND_BASE_SCALE = 0.56;
     if (!els) return;
     els.root.hidden = true;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    syncLotusBar();
   }
 
   function isOpen() {
