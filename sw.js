@@ -5146,7 +5146,25 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
 //   验: probe_fishpond.mjs 37/37、probe_fishpond_scene.mjs 26/26。
 
-const CACHE_VERSION = 'v0.2.326.0';
+// v0.2.327.0 (2026-12-23 晚) —— 钓鱼再调: 概率下调 + 等待统一 30~60 秒
+//   【用户原话】
+//     「概率改一下，小影 70%、中影 60%、大影 50%、特大影 20%。脱钩时提示『脱钩了…』。
+//       然后既然有了概率，我觉得让人类一动不动的盯屏幕时间太长了不太好，
+//       那就改成 30 秒到一分钟之间，盯久了没提示会没耐心的」
+//   【改了什么】
+//     · humanRate: 92/82/68/45 → **70/60/50/20**。
+//     · 等待区间: 原来四档各不同 (20~40 / 40~90 / 90~180 / 180~360 秒)
+//       → **四档统一 30~60 秒**。档位现在只决定「鱼种池 + 成功率」, 不再决定等多久。
+//       (没提示干瞪眼等 6 分钟太熬人 —— 用户明确说盯久了没耐心)
+//     · 脱钩提示就是「脱钩了…」(上一版已经是这个文案, 确认一致)。
+//     · 面板玩法说明 / 状态文案 / AI 提示词 (room-host / room-proactive) 全部同步。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.2->0.2.3;
+//            index.html 里 garden-catalog 0.5.2->0.5.3、garden-store 0.6.2->0.6.3、
+//            room-host 0.4.18->0.4.19、room-proactive 0.3.5->0.3.6。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
+//   验: probe_fishpond.mjs 37/37、probe_fishpond_scene.mjs 26/26。
+
+const CACHE_VERSION = 'v0.2.327.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

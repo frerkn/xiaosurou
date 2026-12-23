@@ -1,11 +1,12 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.2)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.3)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
- *   ② 影子大小 = 鱼种池 + 要等多久
- *        小影 20~40 秒(鲫鱼) / 中影 40~90 秒(鲤鱼·鲶鱼)
- *        大影 90~180 秒(鲈鱼·鲷鱼) / 特大影 3~6 分钟(金枪鱼)
+ *   ② 影子大小 = 鱼种池 + 收准后的成功率
+ *        小影(鲫鱼) / 中影(鲤鱼·鲶鱼) / 大影(鲈鱼·鲷鱼) / 特大影(金枪鱼)
+ *        咬钩等待 30~60 秒 (四档一样 —— 用户: 盯久了没提示会没耐心)
+ *        收准后成功率: 小影 70% / 中影 60% / 大影 50% / 特大影 20%
  *
  * 【2026-12-23 晚上用户提的几处改动, 这版都做了】
  *   A. 收竿按钮就写「收竿」—— 不写「(会吓跑)」
@@ -675,7 +676,7 @@
       var cfg = (cat.FISHING.shadows || []).filter(function (s) { return s.key === st.session.shadowType; })[0] || {};
       title.textContent = '浮漂立住了, 别急';
       sub.textContent = '鱼影是' + (cfg.name || '鱼') + ', 还要等 ' + fmtMs(st.biteInMs)
-        + '。咬钩了池子上会冒提示, 那时点水面收竿。';
+        + '。咬钩时浮漂会猛地沉下去, 那时点水面收竿。';
       bar.innerHTML = '<i style="width:' + progressPct(st) + '%"></i>';
       els.badge.textContent = '等咬钩';
     } else if (st.phase === 'biting') {
@@ -691,7 +692,7 @@
       els.badge.textContent = '鱼跑了';
     } else if (st.shadow) {
       title.textContent = '水面有动静';
-      sub.textContent = '池子里有个鱼影 —— 到池边点水面抛竿。影子越大, 鱼越值钱, 但要等越久。';
+      sub.textContent = '池子里有个鱼影 —— 到池边点水面抛竿。影子越大, 鱼越值钱, 也越容易脱钩。';
       bar.innerHTML = '<i style="width:0%"></i>';
       els.badge.textContent = '有鱼影';
     } else {
@@ -736,8 +737,8 @@
       + '· 去<b>鱼池</b>边点水面抛竿 (这个面板只看数值和纪录)<br>'
       + '· <b>没有提示</b> —— 咬钩时<b>浮漂会猛地沉下去、上下抖</b>, 盯住它<br>'
       + '· 咬钩后只有 <b>1 秒</b>, 慢了鱼就跑了<br>'
-      + '· 收准了也偶尔会<b>脱钩</b> (小影 92%, 特大影只有 45%)<br>'
-      + '· 影子越大鱼越大: 小影 20~40 秒, 特大影要 3~6 分钟<br>'
+      + '· 等咬钩大约 <b>30 秒~1 分钟</b><br>'
+      + '· 收准了也偶尔会<b>脱钩</b>: 小影 70% / 中影 60% / 大影 50% / 特大影 20%<br>'
       + '· 夜里才出鲶鱼和金枪鱼, 中午才出鲷鱼';
     body.appendChild(tip);
 
@@ -795,7 +796,7 @@
     var cat = hostCatalog();
     if (!cat || !cat.FISHING || !st.session) return 0;
     var cfg = (cat.FISHING.shadows || []).filter(function (s) { return s.key === st.session.shadowType; })[0];
-    var max = cfg ? cfg.wait[1] : 40000;
+    var max = cfg && cfg.wait ? cfg.wait[1] : 60000;
     var left = st.biteInMs || 0;
     return Math.max(0, Math.min(100, (1 - left / max) * 100));
   }
@@ -947,7 +948,7 @@
       var i = bar.querySelector('i');
       if (i) i.style.width = progressPct(st).toFixed(1) + '%';
       var sub = els.body.querySelector('.fp2-status-sub');
-      if (sub) sub.textContent = '还要等 ' + fmtMs(st.biteInMs) + '。咬钩了池子上会冒提示, 那时点水面收竿。';
+      if (sub) sub.textContent = '还要等 ' + fmtMs(st.biteInMs) + '。咬钩时浮漂会猛地沉下去, 那时点水面收竿。';
     } else if (st.phase === 'biting') {
       var i2 = bar.querySelector('i');
       if (i2) i2.style.width = Math.max(0, Math.min(100, (st.windowLeftMs / windowMs()) * 100)).toFixed(0) + '%';
