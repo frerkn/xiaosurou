@@ -5199,7 +5199,27 @@
 //   验: probe_fishpond.mjs 37/37、probe_fishpond_scene.mjs 29/29、
 //       probe_fish_face.mjs PASS (跨度 65°)、check_pond_play.mjs 6/6。
 
-const CACHE_VERSION = 'v0.2.329.0';
+// v0.2.330.0 (2026-12-23 晚) —— 一条鱼游 3 分钟 + 走了之后隔 20~40 秒再来
+//   【用户原话】
+//     「上一条被钓走/跑掉/超时游走后，要让这条鱼游够 30~60 秒才补下一条。
+//       我说的不是鱼出现的间隔，是一条鱼，比如现在游的小鱼，
+//       会在池子里游多长时间才会变成别的鱼」
+//     「鱼游完时间也可以间隔 20-40 秒再出现别的鱼」
+//   【改了什么】
+//     · shadowLifeMs 30 秒 → **3 分钟**: 一条鱼在池里游 3 分钟才走
+//       (原来 30 秒, 刚看清是什么鱼就没了)。
+//     · respawnMs 30~60 秒 → **20~40 秒**: 上一条游走后空 20~40 秒,
+//       再来一条新的(重新随机品种/大小)。
+//     · 到点仍然是【游走消失】, 不是原地换品种 —— 用户说的是
+//       「鱼游完时间也可以间隔 20-40 秒再出现别的鱼」。
+//     · 面板玩法说明同步。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.5->0.2.6;
+//            index.html + room-sandbox/index.html 里 garden-catalog 0.5.4->0.5.5、
+//            garden-store 0.6.4->0.6.5。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
+//   验: probe_fishpond_scene.mjs 30/30 (新增 shadow_life_3min / respawn_20to40s)。
+
+const CACHE_VERSION = 'v0.2.330.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
