@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.1)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.2)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -1197,6 +1197,7 @@ var POND_BASE_SCALE = 0.56;
   /** 摘走一朵 (开花了叫「摘花」, 没开叫「拔掉」) */
   function doRemoveLotus(lotusId) {
     var store = hostStore();
+    var cat = hostCatalog();
     if (!store) return;
     busy = true;
     Promise.resolve(store.removeLotus(POND_ID, lotusId))
@@ -1205,7 +1206,11 @@ var POND_BASE_SCALE = 0.56;
         if (!r || !r.ok) { notice('没摘掉'); return; }
         lotusList = r.state || [];
         lotusDirty = true;
-        notice('摘走了');
+        var def = (cat && cat.LOTUS)
+          ? cat.LOTUS.filter(function (l) { return l.key === (r.removed && r.removed.itemKey); })[0]
+          : null;
+        var nm = def ? def.name : '碗莲';
+        notice(r.harvested ? ('摘到 1 朵' + nm + ', 能插花了') : '拔掉了');
         refresh();
       })
       .catch(function (err) {

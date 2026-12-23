@@ -933,7 +933,9 @@
 
   /**
    * 摘走一朵 (用户: 「开花后可以摘」)。
-   *   没开花的也能拔 (种错位置了得能改), 只是文案不一样。
+   *   开花了 → 摘下来的花进库存当【花材】, 能拿去插花 (用户 2026-12-23:
+   *     「这个碗莲也可以收获吧？也进插花系统」)。
+   *   没开花的也能拔 (种错位置了得能改), 但不给花材。
    */
   async function removeLotus(pondId, lotusId) {
     var id = Number(lotusId);
@@ -943,8 +945,19 @@
     if (String(row.pondId) !== String(pondId || 'garden-fish-pond-1')) {
       return { ok: false, reason: 'not_this_pond' };
     }
+    var cat = catalog();
+    var st = (cat && typeof cat.lotusStageOf === 'function')
+      ? cat.lotusStageOf(row, Date.now()) : null;
+    var harvested = !!(st && st.bloom);
+    var def = (cat && cat.LOTUS)
+      ? cat.LOTUS.filter(function (l) { return l.key === row.itemKey; })[0] : null;
+    var flowerKey = def ? def.flowerKey : null;
     await withDb(function (d) { return d.lotus.delete(id); });
-    return { ok: true, removed: row, state: await listLotus(pondId) };
+    if (harvested && flowerKey) await addItem(flowerKey, 1);
+    return {
+      ok: true, removed: row, harvested: harvested, itemKey: flowerKey,
+      state: await listLotus(pondId)
+    };
   }
 
   // ---------------------------------------------------------------- 作物 / 地块 / meta

@@ -58,7 +58,14 @@
     flower_tulip: 'tulip',
     flower_lavender: 'lavender',
     flower_gypsophila: 'gypsophila (baby breath)',
-    flower_peony: 'peony'
+    flower_peony: 'peony',
+    // 碗莲 (2026-12-23 鱼池可以种了, 摘下来的花能插花)
+    flower_lotus_jiangyun: 'deep pink double lotus',
+    flower_lotus_jinfeng: 'pale yellow lotus',
+    flower_lotus_qinhuai: 'pink and white bicolor lotus',
+    flower_lotus_shuimo: 'white lotus with pink edges',
+    flower_lotus_renmian: 'pink and white single lotus',
+    flower_lotus_guyuan: 'bright pink double lotus'
   };
 
   // ---------------------------------------------------------------- 宿主

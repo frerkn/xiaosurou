@@ -5288,7 +5288,21 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
 //   验: probe_lotus.mjs 28/28。
 
-const CACHE_VERSION = 'v0.2.336.0';
+// v0.2.337.0 (2026-12-23 晚) —— 摘下来的碗莲花能进插花系统
+//   【用户】「这个碗莲也可以收获吧？也进插花系统」
+//   · 开花了摘花 → 库存 +1 朵 flower_lotus_* (cat = 'flower') → 插花系统自动能选
+//     (插花是按 cat === 'flower' 从库存里列花材的, 不用改插花面板)。
+//   · 没开花「拔掉」→ 不给花材 (只是把位置腾出来)。
+//   · garden-catalog 新增 LOTUS_FLOWERS (6 条花材, 只进 ITEMS, 不进 CROPS ——
+//     花箱里种不了碗莲, 它只在鱼池里长)。
+//   · room-vase 的 EN 映射加 6 个碗莲英文名 (写进生图提示词)。
+//   ?v= bump: garden-catalog 0.6.1->0.6.2、garden-store 0.7.0->0.7.1、
+//            room-vase 0.1.1->0.1.2、room-fishpond 0.5.1->0.5.2、
+//            room-host 0.4.23->0.4.24 (SANDBOX_URL 0.1.6->0.1.7)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   验: probe_lotus.mjs (加了摘花得花材 / 插花能选的用例)。
+
+const CACHE_VERSION = 'v0.2.337.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

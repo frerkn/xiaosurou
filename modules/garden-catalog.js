@@ -205,15 +205,28 @@
   //   最多 5 朵 (用户 2026-12-23: 「那个池子放五朵的坑位没问题」)。
   // ============================================================
   const LOTUS = [
-    { key: 'lotus_jiangyun', name: '绛云映日', bloom: 'v2-lotus-bloom-jiangyun', desc: '深粉重瓣，花开得最满' },
-    { key: 'lotus_jinfeng',  name: '金凤秀色', bloom: 'v2-lotus-bloom-jinfeng',  desc: '淡黄色，清清爽爽' },
-    { key: 'lotus_qinhuai',  name: '秦淮彩灯', bloom: 'v2-lotus-bloom-qinhuai',  desc: '粉白复色，像彩灯' },
-    { key: 'lotus_shuimo',   name: '水墨丹青', bloom: 'v2-lotus-bloom-shuimo',   desc: '白瓣粉边，水墨味' },
-    { key: 'lotus_renmian',  name: '人面桃花', bloom: 'v2-lotus-bloom-renmian',  desc: '粉白单瓣，清雅' },
+    { key: 'lotus_jiangyun', name: '绛云映日', flowerKey: 'flower_lotus_jiangyun', bloom: 'v2-lotus-bloom-jiangyun', desc: '深粉重瓣，花开得最满' },
+    { key: 'lotus_jinfeng',  name: '金凤秀色', flowerKey: 'flower_lotus_jinfeng',  bloom: 'v2-lotus-bloom-jinfeng',  desc: '淡黄色，清清爽爽' },
+    { key: 'lotus_qinhuai',  name: '秦淮彩灯', flowerKey: 'flower_lotus_qinhuai',  bloom: 'v2-lotus-bloom-qinhuai',  desc: '粉白复色，像彩灯' },
+    { key: 'lotus_shuimo',   name: '水墨丹青', flowerKey: 'flower_lotus_shuimo',   bloom: 'v2-lotus-bloom-shuimo',   desc: '白瓣粉边，水墨味' },
+    { key: 'lotus_renmian',  name: '人面桃花', flowerKey: 'flower_lotus_renmian',  bloom: 'v2-lotus-bloom-renmian',  desc: '粉白单瓣，清雅' },
     // 2026-12-23 用户补的第六个品种 —— 他自己亲手刨土烫土种出来过、后来被人偷走、
     //   现在连品种都没有了的那个「故园旧梦」(红灯笼花色)。
-    { key: 'lotus_guyuan',   name: '故园旧梦', bloom: 'v2-lotus-bloom-guyuan',   desc: '红灯笼花色，亮粉红重瓣' },
+    { key: 'lotus_guyuan',   name: '故园旧梦', flowerKey: 'flower_lotus_guyuan',   bloom: 'v2-lotus-bloom-guyuan',   desc: '红灯笼花色，亮粉红重瓣' },
   ];
+
+  /**
+   * 摘下来的碗莲花 —— 进库存当【花材】, 能拿去插花 (用户 2026-12-23:
+   *   「这个碗莲也可以收获吧？也进插花系统」)。
+   *   ⚠️ 不进 CROPS —— 花箱里种不了碗莲, 它只在鱼池里长。
+   */
+  const LOTUS_FLOWERS = LOTUS.map(function (l) {
+    return {
+      key: l.flowerKey, name: l.name, cat: 'flower',
+      growHours: 0, regrow: 1, yield: 1,
+      desc: l.desc, lotus: true,
+    };
+  });
 
   /** 池子里最多几朵 */
   const LOTUS_MAX = 5;
@@ -637,6 +650,8 @@
   FERT.forEach(f => { ITEMS[f.key] = Object.assign({ cat: 'fert' }, f); });
   RECIPES.forEach(r => { ITEMS[r.key] = Object.assign({ cat: 'dish' }, r); });
   BOUQUETS.forEach(b => { ITEMS[b.key] = Object.assign({ cat: 'arr' }, b); });
+  // 摘下来的碗莲花 → 花材 (能进插花系统)
+  LOTUS_FLOWERS.forEach(f => { ITEMS[f.key] = f; });
 
   const CAT_NAME = {
     veg: '蔬菜', fruit: '水果', flower: '花卉', fish: '鱼',
@@ -988,6 +1003,7 @@
 
   const api = {
     CROPS, FISH, PANTRY, FERT, FERT_BY_KEY, RECIPES, BOUQUETS, ITEMS, CAT_NAME,
+    LOTUS_FLOWERS,
     FISHING, fishTimeOk, pickFishByShadow, rollShadow, biteDelayMs, rollFishSize, isShowOffFish,
     STAGE_KEYS, STAGE_KEYS_VEG, STAGE_KEYS_FLOWER, STAGE_NAMES,
     REGROW_RATIO, FERT_BONUS, FERT_MAX_PER_ROUND, FERT_MAX_PER_STAGE, FERT_INITIAL_GIFT,
