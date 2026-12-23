@@ -5114,7 +5114,18 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
 //   验: _reports/probe_fishpond.mjs + _reports/probe_fishpond_scene.mjs。
 
-const CACHE_VERSION = 'v0.2.324.0';
+// v0.2.325.0 (2026-12-23 晚) —— 鱼影会在池里游了
+//   【用户原话】「我这个鱼池黑影是静止的吗，不能游动的吗」+「不是旋转，是在池里移动」
+//   · 鱼影不再钉在出生点: 以库里的基准点为中心, 叠两个不同频率的正弦
+//     (x 11 秒一圈 / y 13.7 秒一圈) → 李萨如轨迹, 不像绕圈那么机械。
+//   · 幅度按「离水边至少留 5%」夹紧, 所以鱼影刷在哪个位置都不会游到石头上。
+//   · 身体不旋转 (用户明确说不是旋转), 只有尾巴继续摆。
+//   · 抛竿时浮漂落在【鱼影此刻游到的位置】, 不是库里的基准点。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.0->0.2.1。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
+//   验: _reports/probe_fishpond_scene.mjs 23/23 (新增 shadow_moves / shadow_stays_in_water)。
+
+const CACHE_VERSION = 'v0.2.325.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

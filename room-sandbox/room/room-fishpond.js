@@ -298,6 +298,9 @@
       center: c,
       waterWidth: Math.abs(rw) * 2,
       top: sprite.y - Math.abs(texH * sy),
+      // 水面半轴 (世界像素, 绝对值) —— 鱼影在池里游动时按这个算
+      rx: Math.abs(rw),
+      ry: Math.abs(rh),
       isWater: function (wx, wy) {
         var dx = (wx - c.x) / rw;
         var dy = (wy - c.y) / rh;
@@ -306,11 +309,61 @@
     };
   }
 
-  /** 鱼影 / 浮漂的落点 (贴图比例 → 世界坐标) */
-  function shadowPoint(geo, sh) {
-    var u = WATER.cx + ((Number(sh && sh.x) || 0.5) - 0.5) * 2 * WATER.rx * 0.78;
-    var v = WATER.cy + ((Number(sh && sh.y) || 0.49) - 0.49) * 2 * WATER.ry * 0.78;
-    return geo.toWorld(u, v);
+  /**
+   * 水面椭圆内的【归一化坐标】(圆心 = 原点, 半径 1) → 世界坐标。
+   *   u 向右, v 向下。|uv| <= 1 就在水里。
+   */
+  function uvToWorld(geo, uv) {
+    return {
+      x: geo.center.x + (Number(uv && uv.u) || 0) * geo.rx,
+      y: geo.center.y + (Number(uv && uv.v) || 0) * geo.ry
+    };
+  }
+
+  /** 库里存的鱼影位置 (贴图比例) → 椭圆归一化坐标, 并夹到水面里 */
+  function shadowUV0(sh) {
+    var u = ((Number(sh && sh.x) || 0.5) - WATER.cx) / WATER.rx;
+    var v = ((Number(sh && sh.y) || WATER.cy) - WATER.cy) / WATER.ry;
+    var r = Math.sqrt(u * u + v * v);
+    if (r > 0.86) { u *= 0.86 / r; v *= 0.86 / r; }
+    return { u: u, v: v };
+  }
+
+  // ---------------------------------------------------------------- 鱼影游动
+
+  /**
+   * 鱼影在池里【慢慢移动】(用户 2026-12-23: 「我这个鱼池黑影是静止的吗，不能游动的吗」
+   * 「不是旋转，是在池里移动」)。
+   *
+   * 做法: 以库里的基准点为中心, 叠两个【不同频率】的正弦 (x 11 秒一圈 / y 13.7 秒一圈)
+   *   → 走出来的轨迹是李萨如曲线, 不会像「绕圈」那么机械, 而且永远在池子里。
+   *   幅度被夹到「离水边至少留 5%」, 所以不管鱼影刷在哪个位置都不会游到石头上。
+   *
+   * 身体不旋转 (用户明确说不是旋转), 只有尾巴在摆。
+   */
+  var SWIM_PERIOD_X = 11.0;      // 秒, x 方向一个来回
+  var SWIM_PERIOD_Y = 13.7;      // 秒, y 方向一个来回 (不同频 → 轨迹不重复)
+  var SWIM_AMP = 0.17;           // 偏移幅度 (椭圆半径的比例)
+  var SWIM_EDGE = 0.95;          // 允许游到的最远处
+
+  /** 每条鱼影自己的相位 (按出生时刻派生 → 稳定, 不会因为重画而跳) */
+  function shadowPhase(sh) {
+    var s = Number(sh && sh.spawnAt) || 0;
+    return (s % 6283) / 1000;
+  }
+
+  /** 鱼影【这一刻】在池里的位置 (椭圆归一化坐标) */
+  function shadowUV(sh, t) {
+    var base = shadowUV0(sh);
+    var r = Math.sqrt(base.u * base.u + base.v * base.v);
+    var amp = Math.max(0.05, Math.min(SWIM_AMP, SWIM_EDGE - r));
+    var ph = shadowPhase(sh);
+    var wx = (2 * Math.PI * (Number(t) || 0)) / SWIM_PERIOD_X;
+    var wy = (2 * Math.PI * (Number(t) || 0)) / SWIM_PERIOD_Y;
+    return {
+      u: base.u + amp * Math.cos(wx + ph),
+      v: base.v + amp * 0.85 * Math.sin(wy + ph * 1.3)
+    };
   }
 
   function rotPoint(px, py, ang, ox, oy) {
@@ -376,17 +429,18 @@
     var show = false;
     var bobberPoint = null;
 
-    // ① 鱼影 (水面上一团淡黑的鱼)
+    // ① 鱼影 (水面上一团淡黑的鱼, 在池里慢慢游)
     if (st && st.shadow && !st.session) {
-      var p = shadowPoint(geo, st.shadow);
+      var uv = shadowUV(st.shadow, swimAcc);
+      var p = uvToWorld(geo, uv);
       var len = geo.waterWidth * (SHADOW_LEN[st.shadow.type] || 0.1);
       drawFishShadow(g, p.x, p.y, len, swimAcc);
       show = true;
     }
 
-    // ② 浮漂 (抛竿后)
+    // ② 浮漂 (抛竿后落在当时鱼影游到的位置)
     if (st && st.session) {
-      var bp = shadowPoint(geo, bobber || { x: 0.5, y: 0.49 });
+      var bp = uvToWorld(geo, bobber || { u: 0, v: 0 });
       bobberPoint = bp;
       drawBobber(g, bp.x, bp.y, st.phase === 'biting', nowMs);
       show = true;
@@ -712,9 +766,9 @@
     var store = hostStore();
     if (!store || busy) return false;
     busy = true;
-    // 记住鱼影的位置 → 浮漂落在那儿
+    // 记住鱼影【此刻游到】的位置 → 浮漂落在那儿 (鱼在动, 不能拿库里的基准点)
     if (pondState && pondState.shadow) {
-      bobber = { x: pondState.shadow.x, y: pondState.shadow.y };
+      bobber = shadowUV(pondState.shadow, swimAcc);
     }
     Promise.resolve(store.castLine(POND_ID)).then(function (r) {
       busy = false;
@@ -955,7 +1009,18 @@
         var geo = entry ? pondGeometry(entry) : null;
         if (!geo) return null;
         return { center: geo.center, waterWidth: geo.waterWidth, top: geo.top };
-      }
+      },
+      /** 鱼影此刻游到哪了 (世界坐标) —— 探针验「影子真的会动」用 */
+      shadowPos: function () {
+        if (!scene || !pondState || !pondState.shadow) return null;
+        var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
+        var geo = entry ? pondGeometry(entry) : null;
+        if (!geo) return null;
+        var p = uvToWorld(geo, shadowUV(pondState.shadow, swimAcc));
+        return { x: p.x, y: p.y, t: swimAcc };
+      },
+      /** 直接把游动时间拨到某一秒 (探针用, 免得等) */
+      _setSwimTime: function (sec) { swimAcc = Number(sec) || 0; return swimAcc; }
     }
   };
 })(typeof window !== 'undefined' ? window : this);
