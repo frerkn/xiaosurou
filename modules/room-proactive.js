@@ -92,7 +92,10 @@
     // 2026-12-19 (S2b): 菜畦农活
     water: '浇水',
     fertilize: '施肥',
-    harvest: '收菜'
+    harvest: '收菜',
+    // 2026-12-23: 堆肥小屋 (AI 也能参与投料/取肥)
+    compost_add: '投料',
+    compost_collect: '取肥'
   };
 
   /**
@@ -377,6 +380,8 @@
       }).join('；') + '。');
     }
     lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水/施肥/收花。');
+    lines.push('- 施肥：一份肥施一个坑，缩短那个坑【当前阶段】的时间，不增产。肥料有普通(-15%)/高速(-35%)/'
+      + '极速(-60%)/有机(阶段直接结束)，每种肥每个阶段限 1 次（有机不限）。');
     lines.push('- 用户问「种点什么好」时，就照上面这份品种单给建议。');
     return lines.join('\n');
   }
@@ -386,10 +391,24 @@
     if (!cp) return '';
     const lines = ['【堆肥小屋】(花园里 garden-compost-hut-1)'];
     lines.push('- 攒了 ' + (Number(cp.scrap) || 0) + ' 份厨余（上限 ' + (cp.cap || 9) + ' 份，每做一道菜 +1）');
-    if (cp.startedAt && cp.ready) lines.push('- 发酵好了，提醒用户去【取肥】（1 份通用肥 = 施 1 个坑）。');
-    else if (cp.startedAt) lines.push('- 正在发酵，还要 ' + Math.ceil(Number(cp.remainHours) || 0) + ' 小时。');
-    else if ((Number(cp.scrap) || 0) >= (cp.scrapPerFert || 3)) lines.push('- 厨余够投一次料了（' + (cp.scrapPerFert || 3) + ' 份）。');
-    else lines.push('- 还差 ' + ((cp.scrapPerFert || 3) - (Number(cp.scrap) || 0)) + ' 份厨余才够投料。');
+    if (cp.startedAt && cp.ready) {
+      lines.push('- 发酵好了：提醒用户去【取肥】，或你自己用 compost_collect 取。');
+    } else if (cp.startedAt) {
+      lines.push('- 正在发酵，还要 ' + Math.ceil(Number(cp.remainHours) || 0) + ' 小时。');
+    } else if ((Number(cp.scrap) || 0) >= (cp.scrapPerFert || 3)) {
+      lines.push('- 厨余够投一次料了（' + (cp.scrapPerFert || 3) + ' 份），可提醒用户，或你自己用 compost_add 投料。');
+    } else {
+      lines.push('- 还差 ' + ((cp.scrapPerFert || 3) - (Number(cp.scrap) || 0)) + ' 份厨余才够投料。');
+    }
+    const table = Array.isArray(cp.table) ? cp.table : [];
+    if (table.length) {
+      const nm = (k) => ({ fert_normal: '普通肥', fert_fast: '高速肥', fert_rapid: '极速肥', fert_organic: '有机肥' })[k] || k;
+      lines.push('- 出肥概率：' + table.map((t) => nm(t.key) + ' ' + (Number(t.w) || 0) + '%').join(' / ')
+        + '；' + Math.round((Number(cp.doubleChance) || 0) * 100) + '% 双份暴击；'
+        + '连续 ' + (Number(cp.pityLimit) || 10) + ' 次没出极速/有机就必出极速（现在已 '
+        + (Number(cp.pityCount) || 0) + ' 次）。');
+    }
+    lines.push('- 施肥不再加产量，只缩短那个坑【当前阶段】的时间（一份肥 = 一个坑）。');
     return lines.join('\n');
   }
 

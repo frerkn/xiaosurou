@@ -231,23 +231,50 @@
   ];
 
   // ============================================================
-  // 2. 肥料 (S2a 菜地)
+  // 2. 肥料 (2026-12-23 重做: 学 QQ 农场「按阶段催熟」)
   // ============================================================
   //
   // ⚠️ key 一旦定下不能改 —— 改了 = 全库数据作废 (库存/作物都引用它)。
-  //   用户 2026-12-19 拍板: 施肥【每坑 +1】、【每轮最多 1 次】、【开局白送 3 份】(商店是 S4)。
+  //   老的 fert_general 已由 garden-store 迁移成 fert_normal (1:1)。
+  //
+  // 【用户 2026-12-23 拍板】
+  //   「一个阶段用一次普通肥……一个阶段，比如幼苗期可以用一次，中苗期用一次这样吧」
+  //   → 每种肥在【每个坑的每个阶段】各只能用 1 次 (有机肥不限次数)。
+  //   → 施肥【不再增加产量】, 只缩短当前阶段的时间 (QQ 农场就是这么干的)。
+  //
+  // 【QQ 农场对照】普通 -1h / 高速 -2.5h / 极速 -5.5h / 有机无限催熟。
+  //   我们一段是 15~72 小时, 减 1 小时没感觉 → 改成按比例 (用户在问卷里选的思路)。
   const FERT = [
-    { key: 'fert_general', name: '通用肥', desc: '施一次，这一轮每个坑多收 1 个' },
+    { key: 'fert_normal',  name: '普通肥', short: '普通', cutPct: 0.15, rarity: '常见',
+      desc: '当前阶段时间 -15%' },
+    { key: 'fert_fast',    name: '高速肥', short: '高速', cutPct: 0.35, rarity: '少见',
+      desc: '当前阶段时间 -35%' },
+    { key: 'fert_rapid',   name: '极速肥', short: '极速', cutPct: 0.60, rarity: '稀有',
+      desc: '当前阶段时间 -60%' },
+    { key: 'fert_organic', name: '有机肥', short: '有机', cutPct: 1.00, rarity: '极稀有',
+      desc: '当前阶段直接结束', unlimited: true },
   ];
 
-  /** 一次施肥给每个坑加多少产量 */
-  const FERT_BONUS = 1;
+  /** 肥料 key -> 定义 */
+  const FERT_BY_KEY = FERT.reduce(function (m, f) { m[f.key] = f; return m; }, {});
 
-  /** 同一轮最多能施几次肥 (用户 2026-12-19 拍板: 1 次) */
+  /** 一次施肥给每个坑加多少产量 —— 已废弃: 施肥不再增产 (保留常量只为兼容旧引用) */
+  const FERT_BONUS = 0;
+
+  /** 同一轮最多能施几次肥 —— 已废弃: 现在是「每阶段每种肥各 1 次」 */
   const FERT_MAX_PER_ROUND = 1;
 
-  /** 开局白送几份肥料 (商店是 S4, 先白送让玩法跑起来) */
-  const FERT_INITIAL_GIFT = 3;
+  /** 每种肥在【每个阶段】最多用几次 (有机肥不限) */
+  const FERT_MAX_PER_STAGE = 1;
+
+  /**
+   * 开局白送几份肥料 (商店是 S4, 先白送让玩法跑起来)。
+   * 2026-12-23 用户拍板: 14 份【普通肥】—— 花箱 8 坑 + 菜畦 6 坑 = 14 坑,
+   *   每个坑施一次普通肥刚好。稀有肥只能靠堆肥抽。
+   */
+  const FERT_INITIAL_GIFT = 14;
+  /** 开局送的是哪种肥 */
+  const FERT_GIFT_KEY = 'fert_normal';
   /** 一块地有几个坑 (3 列 × 2 行) —— 产量按这个乘 */
   const PLOT_SLOTS = 6;
 
@@ -271,6 +298,24 @@
 
   /** 堆肥箱 id (和种子里的家具 id 一致) */
   const COMPOST_BIN_ID = 'garden-compost-hut-1';
+
+  /**
+   * 堆肥产出表 (2026-12-23 用户定: 概率产出, 越稀有越难出)。
+   *   用户原话:「在堆肥屋搞个概率产出, 什么普通肥, 什么高速化肥, 什么极速肥, 有机肥,
+   *             越稀有效果越好的产出的概率越低」+「概率用 B」+「有机肥不能那么容易出, 必须稀有」
+   */
+  const COMPOST_TABLE = [
+    { key: 'fert_normal',  w: 70 },
+    { key: 'fert_fast',    w: 20 },
+    { key: 'fert_rapid',   w: 8 },
+    { key: 'fert_organic', w: 2 },
+  ];
+
+  /** 双份暴击概率 (投料时就要告知用户) */
+  const COMPOST_DOUBLE_CHANCE = 0.12;
+
+  /** 保底: 连续几次没出【极速/有机】→ 下一次必出极速 */
+  const COMPOST_PITY_LIMIT = 10;
 
   // ============================================================
   // 2. 初始菜谱（AI 发明的新菜也进同一张表）
@@ -437,16 +482,21 @@
         stageHours: 0, hours: [], round: 1,
         dry: true, mature: false, elapsedHours: 0, remainHours: 0,
         harvestsLeft: 0, fertCount: 0, canWater: false, needsWater: true,
+        stageTimeCut: 0, effStageHours: 0, fertUsed: {},
       };
     }
     const hours = stageHoursFor(def, round);
     let idx = stageKeys.indexOf(row.stageKey);
     if (idx < 0) idx = 0;
     const stageHours = hours[idx] || 0;
+    // 2026-12-23: 施肥扣掉的时间记在 row.stageTimeCut (小时) —— 段时长不变, 只把「有效时长」缩短。
+    //   ⚠️ 不能改 stageStartedAt: 那样页面一刷新就还原了, 而且看不出扣了多少。
+    const stageTimeCut = Math.max(0, Number(row.stageTimeCut) || 0);
+    const effStageHours = Math.max(0, stageHours - stageTimeCut);
     const startedAt = row.stageStartedAt == null ? null : Number(row.stageStartedAt);
     const dry = startedAt == null;
     const elapsedH = dry ? 0 : Math.max(0, (now - startedAt) / HOUR_MS);
-    const stageDone = !dry && elapsedH >= stageHours;
+    const stageDone = !dry && elapsedH >= effStageHours;
     const isLast = idx >= stageKeys.length - 1;
     const mature = isLast && stageDone;
     return {
@@ -457,11 +507,14 @@
       stageHours, hours, round,
       dry, mature,
       elapsedHours: elapsedH,
-      remainHours: dry ? stageHours : Math.max(0, stageHours - elapsedH),
+      remainHours: dry ? effStageHours : Math.max(0, effStageHours - elapsedH),
       harvestsLeft: Math.max(0, (def.regrow || 1) - (Number(row.harvestsDone) || 0)),
       fertCount: Number(row.fertCount) || 0,
       canWater: dry && !mature,
       needsWater: dry && !mature,
+      stageTimeCut,
+      effStageHours,
+      fertUsed: row.fertUsed || {},
     };
   }
 
@@ -472,12 +525,13 @@
   function plotAdvance(row, now) {
     const st = plotSlotState(row, now);
     if (!st.ok || st.dry || st.mature) return null;
-    if (st.elapsedHours < st.stageHours) return null;   // 这段还没跑完
+    if (st.elapsedHours < st.effStageHours) return null;   // 这段还没跑完 (扣过时)
     const nextIdx = st.stageIndex + 1;
     if (nextIdx >= st.stageKeys.length) return null;    // 已是最后一段 = 成熟, 等收获
     return Object.assign({}, row, {
       stageKey: st.stageKeys[nextIdx],
       stageStartedAt: null,      // 新的一段是干的 —— 卡住, 等浇水
+      stageTimeCut: 0,           // 新的一段没有扣时
     });
   }
 
@@ -504,11 +558,13 @@
       stageStartedAt: now,     // ← 播种即浇过第一遍
       harvestsDone: 0,
       fertCount: 0,
+      stageTimeCut: 0,         // 2026-12-23: 施肥扣掉的小时数 (当前阶段)
+      fertUsed: {},            // { 阶段: [肥料key, ...] } —— 每种肥每阶段只能用 1 次
     };
   }
 
   /**
-   * 单个坑的产量 (基础 yield + 施肥加成)。
+   * 单个坑的产量 (2026-12-23: 施肥不再增产, 只减时间)。
    *
    * ⚠️ 2026-12-20 改成【按坑算】—— 以前整块地 6 个坑只能种同一种,
    *    所以乘 PLOT_SLOTS 一起算; 现在每坑可以种不同的菜, 产量必须逐坑算。
@@ -516,8 +572,7 @@
   function plotRowYield(row) {
     const def = row && ITEMS[row.itemKey];
     if (!def) return 0;
-    const times = Math.min(Number(row.fertCount) || 0, FERT_MAX_PER_ROUND);
-    return (Number(def.yield) || 0) + times * FERT_BONUS;
+    return Number(def.yield) || 0;
   }
 
   /**
@@ -541,26 +596,51 @@
         stageKey: keys[startIdx],
         stageStartedAt: null,
         fertCount: 0,
+        stageTimeCut: 0,     // 新一轮重新算
+        fertUsed: {},        // 新一轮每种肥又能各用一次
       }),
     };
   }
 
   /**
-   * 施肥 —— 每坑 +1, 同一轮最多 FERT_MAX_PER_ROUND 次。
-   * @returns {object|null} 改后的 row; null = 这轮不能施了。
+   * 施肥 —— 2026-12-23 重做: 缩短【当前阶段】时间, 不再增产。
+   *   每种肥在每个坑的每个阶段只能用 1 次 (有机肥不限次数)。
+   * @param {object} row      坑记录
+   * @param {string} [fertKey] 肥料 key; 不传 = 普通肥 (兼容旧调用)
+   * @returns {object|null} 改后的 row; null = 这个坑这个阶段不能施这种肥了
    */
-  function plotFertilize(row) {
+  function plotFertilize(row, fertKey) {
+    const key = fertKey || 'fert_normal';
+    const def = FERT_BY_KEY[key];
+    if (!def) return null;
     const st = plotSlotState(row, Date.now());
-    if (!st.ok) return null;
-    if ((Number(row.fertCount) || 0) >= FERT_MAX_PER_ROUND) return null;
-    return Object.assign({}, row, { fertCount: (Number(row.fertCount) || 0) + 1 });
+    if (!st.ok || st.mature) return null;
+    const stage = st.stageKey;
+    const used = Object.assign({}, row.fertUsed || {});
+    const list = used[stage] || [];
+    // 有机肥不限次数, 其它每种每阶段 1 次
+    if (!def.unlimited) {
+      if (list.indexOf(key) >= 0) return null;
+      if (list.length >= 3) return null;   // 普通/高速/极速 各 1 次 = 最多 3 条
+    }
+    // 扣多少: 有机肥 = 这个阶段直接结束; 其它 = 有效时长的百分比
+    const eff = st.effStageHours;
+    if (eff <= 0) return null;             // 这段已经被催熟了
+    const base = Number(row.stageTimeCut) || 0;
+    // ⚠️ 有机肥要写成 base + eff (= 这个阶段原本的总时长), 不是 eff 本身 ——
+    //    eff 已经是「扣完之后还剩多少」, 拿它当总时长会把已扣的部分退回去。
+    const nextCut = def.unlimited ? (base + eff) : base + Math.min(st.remainHours, eff * def.cutPct);
+    if (nextCut - base <= 0.001) return null;
+    used[stage] = list.concat([key]);
+    return Object.assign({}, row, {
+      stageTimeCut: nextCut,
+      fertUsed: used,
+      fertCount: (Number(row.fertCount) || 0) + 1,
+    });
   }
 
-  /** 施肥能加多少 (每坑) */
-  function plotFertBonus(row) {
-    const times = Math.min(Number(row && row.fertCount) || 0, FERT_MAX_PER_ROUND);
-    return times * FERT_BONUS;
-  }
+  /** 施肥能加多少产量 —— 已废弃 (2026-12-23 起施肥不增产) */
+  function plotFertBonus() { return 0; }
 
   /**
    * 菜畦现状 —— 【给 AI 看的】(决定他去不去干活、去干什么)。
@@ -581,8 +661,10 @@
    *
    * @param {Array}  crops      这一块地的 6 个坑 (store.listCrops 的结果)
    * @param {string} plotState  地块状态 (idle / tilled / sown)
-   * @param {number} now        当前时间戳
-   * @param {number} fertHave   库存里还剩几份肥料
+   * @param {number|object} now 当前时间戳
+   * @param {number|object} fertHave 库存里还剩几份肥料
+   *        —— 2026-12-23 起可以是 {fert_normal:3, fert_fast:1, ...};
+   *           传数字则当成「普通肥 N 份」(兼容老调用)。
    * @returns {object} 现状快照 (见下面的字段)
    */
   function plotStatus(crops, plotState, now, fertHave, plotLabel) {
@@ -590,6 +672,10 @@
     //   否则 AI 会说「菜畦里的玫瑰渴了」。默认还是「菜畦」, 菜畦那边一个字不用改。
     const label = String(plotLabel || '菜畦');
     const list = Array.isArray(crops) ? crops : [];
+    const fertMap = (typeof fertHave === 'number') ? { fert_normal: fertHave } : (fertHave || {});
+    const fertTotal = FERT.reduce(function (a, f) {
+      return a + Math.max(0, Number(fertMap[f.key]) || 0);
+    }, 0);
     const status = {
       plotState: plotState || 'idle',
       hasCrop: list.length > 0,
@@ -598,7 +684,8 @@
       needsWater: false,
       canHarvest: false,
       canFertilize: false,
-      fertHave: Math.max(0, Number(fertHave) || 0),
+      fertHave: fertTotal,
+      ferts: fertMap,           // 每种肥各剩几份 (2026-12-23)
       fertUsed: 0,
       // 2026-12-20: 每坑可以种不同的菜 —— 多带几个统计字段给 UI/AI 用
       ripeCount: 0,
@@ -620,7 +707,8 @@
     const names = [];
     let stageName = null;
     let fertUsed = 0;
-    let fertPending = 0;
+    let fertPending = 0;          // 还能施的坑数 (该坑当前阶段还有可用的肥)
+    let fertMsg = '';             // 能施什么肥 (给 AI 看)
     let dryCount = 0;
     let ripeCount = 0;
     for (const row of list) {
@@ -631,8 +719,19 @@
       if (st.needsWater) dryCount += 1;
       if (st.mature) ripeCount += 1;
       fertUsed = Math.max(fertUsed, st.fertCount || 0);
-      // ⚠️ 混合种植: 有的坑施过了、有的还没施 —— 只要还有坑能施就算能施
-      if ((st.fertCount || 0) < FERT_MAX_PER_ROUND) fertPending += 1;
+      // ⚠️ 2026-12-23: 能不能施 = 这个坑的【当前阶段】还有库存里的某种肥没用过
+      const usedList = (st.fertUsed && st.fertUsed[st.stageKey]) || [];
+      const usable = FERT.filter(function (f) {
+        if ((Number(fertMap[f.key]) || 0) <= 0) return false;
+        if (f.unlimited) return true;
+        return usedList.indexOf(f.key) < 0;
+      });
+      if (usable.length) {
+        fertPending += 1;
+        usable.forEach(function (f) {
+          if (fertMsg.indexOf(f.name) < 0) fertMsg += (fertMsg ? '、' : '') + f.name;
+        });
+      }
     }
 
     // 一样 → 直接报名字; 多样 → 「3 样菜 (番茄/黄瓜/玉米)」
@@ -648,6 +747,8 @@
     status.canHarvest = ripeCount > 0;      // 有熟的就能收 (不再要求全熟)
     status.fertUsed = fertUsed;
     status.canFertilize = status.fertHave > 0 && fertPending > 0;
+    status.fertPending = fertPending;
+    status.fertUsable = fertMsg;
 
     if (ripeCount > 0) {
       status.urgentAction = 'harvest';
@@ -661,7 +762,8 @@
         : label + '里有 ' + dryCount + ' 个坑渴了 (时间停在原地), 该浇水';
     } else if (status.canFertilize) {
       status.urgentAction = 'fertilize';
-      status.message = label + '里的' + name + '正在长, 可以施一次肥 (这一轮每坑多收 1 个)';
+      status.message = label + '里的' + name + '正在长, 可以施肥缩短这个阶段的时间 (还有 '
+        + (status.fertUsable || '肥') + ')';
     } else {
       status.message = label + '里的' + name + '正在长, 不用管';
     }
@@ -673,10 +775,12 @@
   // ============================================================
 
   const api = {
-    CROPS, FISH, PANTRY, FERT, RECIPES, BOUQUETS, ITEMS, CAT_NAME,
+    CROPS, FISH, PANTRY, FERT, FERT_BY_KEY, RECIPES, BOUQUETS, ITEMS, CAT_NAME,
     STAGE_KEYS, STAGE_KEYS_VEG, STAGE_KEYS_FLOWER, STAGE_NAMES,
-    REGROW_RATIO, FERT_BONUS, FERT_MAX_PER_ROUND, FERT_INITIAL_GIFT, PLOT_SLOTS,
+    REGROW_RATIO, FERT_BONUS, FERT_MAX_PER_ROUND, FERT_MAX_PER_STAGE, FERT_INITIAL_GIFT,
+    FERT_GIFT_KEY, PLOT_SLOTS,
     SCRAP_PER_DISH, SCRAP_PER_FERT, COMPOST_HOURS, COMPOST_SCRAP_CAP, COMPOST_BIN_ID,
+    COMPOST_TABLE, COMPOST_DOUBLE_CHANCE, COMPOST_PITY_LIMIT,
 
     /** 拆阶段（纯函数, 外部也能调, 方便以后加品种时预览） */
     splitStages,

@@ -455,7 +455,8 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-20: 橱柜/吧台的 footprint 改成「贴图本体」(原来以 position 为中心, 一半垂在贴图下方,
       //             整块越出 100 格地图 -> 建造模式每次松手都被判「放不下」弹回) → v=46 破缓存
       // 2026-12-21 S4: 花园加 3 个花箱 (2 横 1 竖, 各自独立), 横向缩到竖向的量级 → v=50 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=66`);
+      // 2026-12-23: 堆肥小屋加 interactions (compost_add/compost_collect), AI 也能投料取肥 → v=67 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=67`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -3867,6 +3868,15 @@ export class RoomScene extends Phaser.Scene {
         cook.onFurnitureAction(detail);
       } catch (error) {
         console.warn("[RoomScene] 做菜副作用执行失败", error);
+      }
+    }
+    // ④ 堆肥小屋 (2026-12-23): AI 能去投料 / 取肥
+    const compost = globalThis.RoomCompost;
+    if (compost && typeof compost.onFurnitureAction === "function") {
+      try {
+        compost.onFurnitureAction(detail);
+      } catch (error) {
+        console.warn("[RoomScene] 堆肥副作用执行失败", error);
       }
     }
   }

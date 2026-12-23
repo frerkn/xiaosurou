@@ -117,6 +117,9 @@
     water: '浇水',
     fertilize: '施肥',
     harvest: '收菜',
+    // 2026-12-23: 堆肥小屋 (AI 也能参与投料/取肥)
+    compost_add: '投料',
+    compost_collect: '取肥',
   };
 
   /**
@@ -180,6 +183,10 @@
       }).join('；') + '。');
     }
     lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水（water）、施肥（fertilize）、收花（harvest）。');
+    lines.push('- 施肥（2026-12-23 起）：一份肥施一个坑，缩短那个坑【当前阶段】的时间，不增加产量。');
+    lines.push('  肥料 4 种：普通肥（-15%）/ 高速肥（-35%）/ 极速肥（-60%）/ 有机肥（当前阶段直接结束）。');
+    lines.push('  每种肥在每个坑的每个阶段只能用 1 次（有机肥不限次数）。');
+    lines.push('  施肥时带上 fertilizer 参数，例如 {"interaction":"fertilize","fertilizer":"fert_fast"}；不写就用普通肥。');
     lines.push('- 用户问「种点什么好」时，就照上面这份品种单给建议（可以按开花快慢、能不能连收几次来推荐）。');
     return lines.join('\n');
   }
@@ -245,23 +252,37 @@
   }
 
   /**
-   * 堆肥箱 → 给 AI 看的一段 (2026-12-22 S6)
+   * 堆肥箱 → 给 AI 看的一段 (2026-12-22 S6, 2026-12-23 重做)
    *   AI 得知道「有几份厨余、能不能取肥」，不然它做了一堆菜也不知道能换肥。
+   *   2026-12-23: 加了暴击 / 保底 / 概率表, 而且 AI 自己也能去投料取肥。
    */
   function formatCompostStatus(cp) {
     if (!cp) return '';
     var lines = ['# 堆肥小屋（花园里，garden-compost-hut-1）'];
     lines.push('- 攒了 ' + (Number(cp.scrap) || 0) + ' 份厨余（上限 ' + (cp.cap || 9) + ' 份，每做一道菜 +1）');
     if (cp.startedAt && cp.ready) {
-      lines.push('- 有一轮发酵好了 —— 提醒用户去点【取肥】，能拿 1 份通用肥。');
+      lines.push('- 有一轮发酵好了 —— 提醒用户去点【取肥】，或你自己用 compost_collect 取。');
     } else if (cp.startedAt) {
       lines.push('- 正在发酵，还要 ' + Math.ceil(Number(cp.remainHours) || 0) + ' 小时。');
     } else if ((Number(cp.scrap) || 0) >= (cp.scrapPerFert || 3)) {
-      lines.push('- 厨余够投一次料了（' + (cp.scrapPerFert || 3) + ' 份），可以提醒用户去投。');
+      lines.push('- 厨余够投一次料了（' + (cp.scrapPerFert || 3) + ' 份），可以提醒用户去投，'
+        + '或你自己用 compost_add 投料。');
     } else {
       lines.push('- 还没攒够，再差 ' + ((cp.scrapPerFert || 3) - (Number(cp.scrap) || 0)) + ' 份厨余。');
     }
-    lines.push('- 肥料是【按坑扣】：施 1 个坑用 1 份肥，这一轮那个坑多收 1 个。');
+    var table = Array.isArray(cp.table) ? cp.table : [];
+    if (table.length) {
+      lines.push('- 投 3 份厨余 → 12 小时后随机出 1 份肥：'
+        + table.map(function (t) {
+          var nm = (t.key === 'fert_normal') ? '普通肥' : (t.key === 'fert_fast') ? '高速肥'
+            : (t.key === 'fert_rapid') ? '极速肥' : (t.key === 'fert_organic') ? '有机肥' : t.key;
+          return nm + ' ' + (Number(t.w) || 0) + '%';
+        }).join(' / '));
+      lines.push('- 另有 ' + Math.round((Number(cp.doubleChance) || 0) * 100)
+        + '% 概率双份暴击；连续 ' + (Number(cp.pityLimit) || 10)
+        + ' 次没出极速/有机，下一炉必出极速（现在已 ' + (Number(cp.pityCount) || 0) + ' 次）。');
+    }
+    lines.push('- 肥料【按坑按阶段】：一份肥施一个坑，缩短那个坑【当前阶段】的时间（不再加产量）。');
     return lines.join('\n');
   }
 

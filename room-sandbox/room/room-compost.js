@@ -8,7 +8,9 @@
  *
  * 规则 (garden-catalog.js 里的常量):
  *   · 每做一道菜 +1 份厨余 (cook / cookFree 里自动加, 不分谁做的)
- *   · 3 份厨余 → 投料 → 12 小时后 → 1 份通用肥
+ *   · 3 份厨余 → 投料 → 12 小时后 → 随机 1 份肥 (概率产出, 2026-12-23 重做)
+ *       普通肥 70% / 高速肥 20% / 极速肥 8% / 有机肥 2%
+ *       12% 双份暴击; 连续 10 次没出极速/有机 → 下一炉必出极速
  *   · 堆肥箱最多攒 9 份
  *
  * 数据: GardenDB.compost 表 (一条记录, id='bin')
@@ -18,10 +20,12 @@
   'use strict';
 
   var STYLE_ID = 'room-compost-style';
+  var COMPOST_ID = 'garden-compost-hut-1';
   var els = null;
   var busy = false;
   var toastTimer = null;
   var lastState = null;
+  var lastResult = '';   // 上一炉取到了什么 (面板上留个记录)
 
   // ---------------------------------------------------------------- 宿主
 
@@ -70,6 +74,14 @@
     '#room-compost .cp-bar{height:10px;border-radius:999px;background:rgba(220,200,160,.4);overflow:hidden;margin-top:9px;box-shadow:inset 0 1px 2px rgba(150,130,90,.2);}',
     '#room-compost .cp-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#a8cf86,#ffc27a);}',
     '#room-compost .cp-empty{padding:16px 14px;border-radius:16px;border:2px dashed #c4e3a8;background:linear-gradient(160deg,rgba(255,255,255,.85),rgba(240,250,232,.9));text-align:center;color:#7c8f6a;font-size:12.5px;line-height:1.7;}',
+    '#room-compost .cp-odds{padding:10px 12px;border-radius:16px;background:linear-gradient(180deg,#fff 0%,#f4fbf0 100%);box-shadow:inset 0 0 0 1.5px #d5ecd0;}',
+    '#room-compost .cp-odd{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:11.5px;color:#7c8f6a;}',
+    '#room-compost .cp-odd-name{flex:0 0 62px;font-weight:800;color:#5f8f44;}',
+    '#room-compost .cp-odd-bar{flex:1 1 auto;height:7px;border-radius:999px;background:#e6f1de;overflow:hidden;}',
+    '#room-compost .cp-odd-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#a8cf86,#6fa04a);}',
+    '#room-compost .cp-odd-pct{flex:0 0 38px;text-align:right;font-weight:800;color:#5f8f44;}',
+    '#room-compost .cp-odd-extra{margin-top:6px;font-size:10.5px;color:#93a583;line-height:1.6;}',
+    '#room-compost .cp-got{margin:8px 0 2px;padding:9px 12px;border-radius:14px;background:linear-gradient(180deg,#fffdf2,#fff4d8);box-shadow:inset 0 0 0 1.5px #ffe2a8;font-size:11.5px;color:#9a6b34;line-height:1.6;}',
     '#room-compost .cp-tip{margin:0 4px 10px;font-size:11px;color:#8fa37c;line-height:1.6;}',
     '#room-compost .cp-action{display:block;width:100%;padding:10px;margin:0 0 7px;border-radius:999px;border:0;background:linear-gradient(90deg,#8fc36a,#ffc27a);color:#fff;font-size:13px;font-weight:800;letter-spacing:.05em;box-shadow:0 3px 9px rgba(120,170,90,.36),inset 0 0 0 1.5px rgba(255,255,255,.45);cursor:pointer;font-family:inherit;}',
     '#room-compost .cp-action[disabled]{opacity:.45;box-shadow:none;cursor:default;}',
@@ -99,6 +111,30 @@
     var n = Number(h) || 0;
     if (n < 1) return Math.max(1, Math.round(n * 60)) + ' 分钟';
     return n.toFixed(n < 10 ? 1 : 0) + ' 小时';
+  }
+
+  /** 肥料定义表 (拿名字用) */
+  function catalogFert() {
+    var w = global;
+    try {
+      if (global.parent && global.parent !== global && global.parent.GardenCatalog) w = global.parent;
+    } catch (e) { /* 跨域 */ }
+    var c = w.GardenCatalog;
+    return (c && Array.isArray(c.FERT)) ? c.FERT : [];
+  }
+
+  function fertName(key) {
+    var list = catalogFert();
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i].key === key) return list[i].name;
+    }
+    return key;
+  }
+
+  function escapeHtml(text) {
+    return String(text == null ? '' : text)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   function ensureDom() {
@@ -213,41 +249,74 @@
     job.className = 'cp-job';
     if (st.startedAt && !st.ready) {
       job.innerHTML = '<div class="cp-job-title">还得等 ' + fmtHours(st.remainHours) + '</div>'
-        + '<div class="cp-job-sub">3 份厨余 → 1 份通用肥</div>';
+        + '<div class="cp-job-sub">3 份厨余 → 1 份肥（已投料，结果已经定了）</div>';
     } else if (st.ready) {
       job.innerHTML = '<div class="cp-job-title">发酵好了，可以取了</div>'
-        + '<div class="cp-job-sub">取一次得 1 份通用肥（施 1 个坑）</div>';
+        + '<div class="cp-job-sub">取一次 → 普通/高速/极速/有机 随机，12% 概率双份</div>';
     } else {
       job.innerHTML = '<div class="cp-job-title">没在发酵</div>'
-        + '<div class="cp-job-sub">投 ' + need + ' 份厨余就能开始，' + (st.hours || 12) + ' 小时后出 1 份肥</div>';
+        + '<div class="cp-job-sub">投 ' + need + ' 份厨余就能开始，' + (st.hours || 12) + ' 小时后随机出 1 份肥</div>';
     }
     var bar = document.createElement('div');
     bar.className = 'cp-bar';
     bar.innerHTML = '<i style="width:' + (pct * 100).toFixed(1) + '%"></i>';
     job.appendChild(bar);
     sec2.appendChild(job);
+
+    // ②.5 概率表 (用户要「投料时就得告知」—— 否则根本不知道有暴击和保底)
+    if (st.table && st.table.length) {
+      var odds = document.createElement('div');
+      odds.className = 'cp-odds';
+      var totalW = st.table.reduce(function (a, b) { return a + (Number(b.w) || 0); }, 0) || 1;
+      st.table.forEach(function (t) {
+        var def = (catalogFert() || []).filter(function (f) { return f.key === t.key; })[0] || { name: t.key, desc: '' };
+        var pctW = Math.round((Number(t.w) || 0) / totalW * 100);
+        var row = document.createElement('div');
+        row.className = 'cp-odd';
+        row.innerHTML = '<span class="cp-odd-name">' + escapeHtml(def.name) + '</span>'
+          + '<span class="cp-odd-bar"><i style="width:' + pctW + '%"></i></span>'
+          + '<span class="cp-odd-pct">' + pctW + '%</span>';
+        odds.appendChild(row);
+      });
+      var extra = document.createElement('div');
+      extra.className = 'cp-odd-extra';
+      extra.textContent = '🎲 ' + Math.round((Number(st.doubleChance) || 0) * 100)
+        + '% 概率双份暴击 · 🔒 连续 ' + (Number(st.pityLimit) || 10)
+        + ' 次没出极速/有机，下一炉必出极速（现在已 ' + (Number(st.pityCount) || 0) + ' 次）';
+      odds.appendChild(extra);
+      sec2.appendChild(odds);
+    }
     body.appendChild(sec2);
 
-    // ③ 说明
+    // ④ 说明
     var tip = document.createElement('p');
     tip.className = 'cp-tip';
     tip.textContent = '厨余是做饭剩下的 —— 你和 AI 做的菜都算，一道菜一份，自动进这里。';
     body.appendChild(tip);
+    if (st.ready && lastResult) {
+      var got = document.createElement('div');
+      got.className = 'cp-got';
+      got.textContent = '上一炉取到：' + lastResult;
+      body.appendChild(got);
+    }
 
     // ④ 按钮
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cp-action';
     if (st.ready) {
-      btn.textContent = '取 肥（+1 份）';
+      btn.textContent = '取 肥（随机，12% 双份）';
       btn.disabled = busy;
       btn.addEventListener('click', function () {
         busy = true;
         btn.disabled = true;
         Promise.resolve(hostStore().collectCompost()).then(function (r) {
           busy = false;
-          if (r && r.ok) notice('取了 1 份通用肥');
-          else notice('还没好');
+          if (r && r.ok) {
+            var names = (r.items || []).map(fertName).join(' + ');
+            lastResult = names + ((r.items && r.items.length > 1) ? '（暴击双份！）' : '');
+            notice('取到 ' + lastResult);
+          } else notice('还没好');
           return load();
         });
       });
@@ -255,7 +324,7 @@
       btn.textContent = '发酵中…';
       btn.disabled = true;
     } else if (st.scrap >= need) {
-      btn.textContent = '投 料（用掉 ' + need + ' 份厨余）';
+      btn.textContent = '投 料（' + need + ' 份厨余 · 12% 双份暴击）';
       btn.disabled = busy;
       btn.addEventListener('click', function () {
         busy = true;
@@ -322,12 +391,49 @@
     if (event.key === 'Escape' && isOpen()) close();
   });
 
+  // ---------------------------------------------------------------- AI 农活 (2026-12-23)
+  //
+  // 用户:「堆肥这个事既然加上了暴击和保底玩法, 就可以也让 AI 参与进来」
+  //   → 堆肥小屋的家具 interactions 里挂 compost_add / compost_collect,
+  //     RoomScene 走到旁边会调 onFurnitureAction。
+
+  function onFurnitureAction(detail) {
+    if (!detail || detail.furnitureId !== COMPOST_ID) return;
+    var action = String(detail.interaction || '');
+    var store = hostStore();
+    if (!store) return;
+    var p = null;
+    if (action === 'compost_add') p = store.startCompost();
+    else if (action === 'compost_collect') p = store.collectCompost();
+    else return;
+    Promise.resolve(p).then(function (r) {
+      if (detail.scene && typeof detail.scene.publishNotice === 'function') {
+        var who = (detail.actor && detail.actor.state && detail.actor.state.displayName) || '他';
+        var msg = '没干成';
+        if (r && r.ok) {
+          if (action === 'compost_add') msg = '投料了，' + ((r.state && r.state.hours) || 12) + ' 小时后能取';
+          else {
+            var names = ((r && r.items) || []).map(fertName).join(' + ');
+            msg = '取到 ' + names + ((r.items && r.items.length > 1) ? '，暴击双份' : '');
+          }
+        } else if (r && r.reason === 'not_enough') msg = '厨余不够，投不了料';
+        else if (r && r.reason === 'not_ready') msg = '还在发酵，取不了';
+        else if (r && r.reason === 'already_fermenting') msg = '正在发酵，不用重复投';
+        detail.scene.publishNotice(who + msg);
+      }
+      if (detail.actor && detail.scene && typeof detail.scene.restoreActorFootAnchor === 'function') {
+        detail.scene.restoreActorFootAnchor(detail.actor);
+      }
+    }).catch(function (err) { console.warn('[堆肥] AI 操作失败', err); });
+  }
+
   global.RoomCompost = {
     open: open,
     close: close,
     isOpen: isOpen,
     reload: load,
     render: render,
+    onFurnitureAction: onFurnitureAction,
     /** 给提示词/AI 用的现状 */
     status: function () {
       var store = hostStore();

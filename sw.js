@@ -5028,7 +5028,37 @@
 //      furniture-manifest.json / index.html 都在预缓存清单里。
 //   验: _reports/probe_veg_flow.mjs (菜畦流程 11/11) + _reports/probe_flowerbox_bottom.mjs (花箱底图/花种清单)。
 
-const CACHE_VERSION = 'v0.2.321.0';
+// v0.2.322.0 (2026-12-23) —— 施肥重做成 QQ 农场式「按阶段催熟」 + 堆肥概率产出
+//   【用户原话】
+//     「这个施肥感觉也有问题……刚把幼苗种上去, 立马就自动少了一份肥」
+//     「我觉得吧, 这个肥是不是改成每个阶段施一次啊? ……然后也不增加产量了,
+//         QQ农场施肥是增加什么? 减少成长时间? 你搜一下我们重新想一下」
+//     「普通/高速/极速 每个阶段用一次普通肥」+「概率用 B, 有机肥不能那么容易出, 必须稀有」
+//     「双份暴击你要做在堆肥投料的时候要告知用户, 不然都不知道可以多投料, 保底也做」
+//     「堆肥这个事既然加上了暴击和保底玩法, 就可以也让 AI 参与进来」
+//   【QQ 农场真实规则(查证)】6 阶段 / 每阶段只能用 1 次 / 普通-1h 高速-2.5h 极速-5.5h /
+//     有机肥无限催熟 / 只作用于当前阶段 / 【不增产】/ 施过肥的土颜色更深。
+//   【做了什么】
+//   ① 肥料 4 种: fert_normal(-15%) / fert_fast(-35%) / fert_rapid(-60%) / fert_organic(阶段直接结束)。
+//      每种肥在每个坑的【每个阶段】各 1 次, 有机肥不限次数。
+//   ② 施肥不再增产: plotRowYield 去掉 fert 加成; 改成 row.stageTimeCut(已扣小时) +
+//      row.fertUsed{阶段:[肥key]}, plotSlotState 用 effStageHours = stageHours - stageTimeCut。
+//   ③ 库存 key 迁移: 开库时 fert_general 1:1 转成 fert_normal (migrateLegacyFert)。
+//   ④ 开局白送 14 份普通肥 (花箱 8 坑 + 菜畦 6 坑)。
+//   ⑤ 堆肥概率产出: 普通70/高速20/极速8/有机2; 12% 双份暴击; 连续 10 次没出极速/有机
+//      → 下一炉必出极速。投料时就掷好存进 compost.pending, 取肥只是领取。
+//   ⑥ 堆肥面板显示概率表 + 暴击 + 保底进度; 取到什么会弹提示。
+//   ⑦ AI 能参与堆肥: 家具 interactions 加 compost_add / compost_collect,
+//      room-compost.js 加 onFurnitureAction, RoomScene 挂第 ④ 个模块。
+//   ⑧ 面板交互: 选一种肥 → 点坑施肥 (空坑仍是种植); 「全部施肥」按钮施所有能施的坑。
+//   ?v= bump: index.html room-host 0.4.15->0.4.16、room-proactive 0.3.3->0.3.4;
+//            room-sandbox/index.html room-flowerplot 0.2.4->0.2.5、room-compost 0.1.0->0.1.1、
+//            room-vegplot 0.3.2->0.3.3; room/main.js RoomServiceClient store14->store15;
+//            garden/initial-state.json (堆肥小屋 interactions) 需要 bump → 见下面 v= 号。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件 + garden-store/garden-catalog/RoomScene 都在预缓存清单里。
+//   验: _reports/probe_fert_v2.mjs。
+
+const CACHE_VERSION = 'v0.2.322.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -79,6 +79,7 @@
         try { d.close({ disableAutoOpen: false }); } catch (e) { /* ignore */ }
       });
       await d.open();
+      await migrateLegacyFert(d);
       return d;
     })();
     // ⚠️ 失败时把缓存清掉 —— 否则这个库一辈子开不起来 (room-character-store 踩过)
@@ -87,6 +88,35 @@
       throw e;
     });
     return dbPromise;
+  }
+
+  /**
+   * 2026-12-23: 老库存里的「通用肥」(fert_general) 1:1 改成「普通肥」(fert_normal)。
+   *   ⚠️ 品种库的 key 一改, 老数据不迁移就等于凭空消失 —— 用户现有肥料必须接上。
+   *   只在开库时跑一次 (找不到 old 就立刻返回)。
+   */
+  async function migrateLegacyFert(d) {
+    try {
+      var oldRow = await d.inventory.where('itemKey').equals('fert_general').first();
+      if (!oldRow) return;
+      var qty = Number(oldRow.qty) || 0;
+      var newRow = await d.inventory.where('itemKey').equals('fert_normal').first();
+      if (newRow) {
+        newRow.qty = (Number(newRow.qty) || 0) + qty;
+        await d.inventory.put(newRow);
+      } else {
+        await d.inventory.put({ itemKey: 'fert_normal', qty: qty, updatedAt: Date.now() });
+      }
+      await d.inventory.delete(oldRow.id);
+      console.warn('[花园库] 通用肥已迁移成普通肥 x' + qty);
+    } catch (e) {
+      console.warn('[花园库] 肥料 key 迁移失败 (不影响使用)', e);
+    }
+  }
+
+  /** 手动跑一次老 key 迁移 (开库时已自动跑; 这个给探针/手动修复用) */
+  function migrateLegacyFertNow() {
+    return withDb(function (d) { return migrateLegacyFert(d); });
   }
 
   /** 库被关掉 / 连接被回收 (iOS Safari 息屏) 时的错误 */
@@ -428,14 +458,17 @@
   /**
    * 堆肥箱现状。
    *   { id, scrap: 攒了几份厨余, startedAt: 投料时刻(空=没在发酵), ready: 能不能取了,
-   *     remainHours: 还要几小时, updatedAt }
+   *     remainHours: 还要几小时, pityCount: 连续几次没出稀有肥, table/doubleChance: 概率表 }
    */
   async function getCompost() {
     var c = catalog();
     var cfg = {
       scrapPerFert: (c && c.SCRAP_PER_FERT) || 3,
       hours: (c && c.COMPOST_HOURS) || 12,
-      cap: (c && c.COMPOST_SCRAP_CAP) || 9
+      cap: (c && c.COMPOST_SCRAP_CAP) || 9,
+      table: (c && c.COMPOST_TABLE) || [],
+      doubleChance: (c && typeof c.COMPOST_DOUBLE_CHANCE === 'number') ? c.COMPOST_DOUBLE_CHANCE : 0.12,
+      pityLimit: (c && c.COMPOST_PITY_LIMIT) || 10
     };
     var row = await withDb(function (d) { return d.compost.get('bin'); });
     var rec = row || { id: 'bin', scrap: 0, startedAt: null, updatedAt: 0 };
@@ -452,8 +485,44 @@
       cap: cfg.cap,
       scrapPerFert: cfg.scrapPerFert,
       hours: cfg.hours,
+      table: cfg.table,
+      doubleChance: cfg.doubleChance,
+      pityLimit: cfg.pityLimit,
+      pityCount: Number(rec.pityCount) || 0,
       updatedAt: rec.updatedAt || 0
     };
+  }
+
+  /** 掷一次堆肥结果 (普通/高速/极速/有机, 按权重)。pity=true 时必出极速。 */
+  function rollOneFert(c, forceRare) {
+    var table = (c && c.COMPOST_TABLE) || [
+      { key: 'fert_normal', w: 70 }, { key: 'fert_fast', w: 20 },
+      { key: 'fert_rapid', w: 8 }, { key: 'fert_organic', w: 2 }
+    ];
+    if (forceRare) return 'fert_rapid';
+    var total = table.reduce(function (a, b) { return a + (Number(b.w) || 0); }, 0) || 1;
+    var r = Math.random() * total;
+    for (var i = 0; i < table.length; i += 1) {
+      r -= (Number(table[i].w) || 0);
+      if (r <= 0) return table[i].key;
+    }
+    return table[table.length - 1].key;
+  }
+
+  /**
+   * 投料时就把这一炉的结果掷好存进记录 —— 取肥只是领取, 不存在「取的时候再随机」
+   * 那种可以刷的行为。
+   * 保底: 连续 pityLimit 次没出极速/有机 → 这一炉必出极速。
+   */
+  function rollCompostBatch(c, pityCount) {
+    var limit = (c && c.COMPOST_PITY_LIMIT) || 10;
+    var forceRare = (Number(pityCount) || 0) >= limit;
+    var first = rollOneFert(c, forceRare);
+    var chance = (c && typeof c.COMPOST_DOUBLE_CHANCE === 'number') ? c.COMPOST_DOUBLE_CHANCE : 0.12;
+    var doubleHit = Math.random() < chance;
+    var items = [first];
+    if (doubleHit) items.push(rollOneFert(c, false));
+    return { items: items, double: doubleHit, forced: forceRare };
   }
 
   /** 加厨余 (做菜时调)。满了就丢掉, 不报错。 */
@@ -473,8 +542,8 @@
   }
 
   /**
-   * 投料 —— 攒够 SCRAP_PER_FERT 份才能投, 投了就扣掉、开始计时。
-   * @returns {Promise<{ok:boolean, reason?:string, state?:object}>}
+   * 投料 —— 攒够 SCRAP_PER_FERT 份才能投, 投了就扣掉、开始计时, 同时掷好这一炉的肥。
+   * @returns {Promise<{ok:boolean, reason?:string, state?:object, roll?:object}>}
    */
   async function startCompost() {
     var c = catalog();
@@ -482,36 +551,49 @@
     var st = await getCompost();
     if (st.startedAt) return { ok: false, reason: 'already_fermenting', state: st };
     if (st.scrap < need) return { ok: false, reason: 'not_enough', need: need, state: st };
+    var roll = rollCompostBatch(c, st.pityCount);
     await withDb(async function (d) {
       var row = await d.compost.get('bin');
       var rec = row || { id: 'bin', scrap: 0, startedAt: null };
       rec.scrap = (Number(rec.scrap) || 0) - need;
       rec.startedAt = Date.now();
       rec.updatedAt = rec.startedAt;
+      rec.pending = { items: roll.items, double: roll.double, forced: roll.forced, rolledAt: rec.startedAt };
       await d.compost.put(rec);
     });
-    return { ok: true, state: await getCompost() };
+    return { ok: true, state: await getCompost(), roll: { double: roll.double } };
   }
 
   /**
-   * 取肥 —— 发酵好了才能取, 取一次得 1 份通用肥。
-   * @returns {Promise<{ok:boolean, reason?:string, state?:object}>}
+   * 取肥 —— 发酵好了才能取, 按投料时掷好的结果发 (1 份或暴击 2 份)。
+   * @returns {Promise<{ok:boolean, reason?:string, state?:object, items?:Array}>}
    */
   async function collectCompost() {
     var c = catalog();
-    var fertKey = (c && c.FERT && c.FERT[0] && c.FERT[0].key) || 'fert_general';
     var st = await getCompost();
     if (!st.startedAt) return { ok: false, reason: 'not_started', state: st };
     if (!st.ready) return { ok: false, reason: 'not_ready', state: st };
+    var granted = [];
     await withDb(async function (d) {
       var row = await d.compost.get('bin');
       var rec = row || { id: 'bin', scrap: 0, startedAt: null };
+      var pending = rec.pending || { items: [(c && c.FERT_GIFT_KEY) || 'fert_normal'], double: false };
+      var items = Array.isArray(pending.items) && pending.items.length
+        ? pending.items
+        : [(c && c.FERT_GIFT_KEY) || 'fert_normal'];
+      for (var i = 0; i < items.length; i += 1) {
+        await addItem(items[i], 1);
+        granted.push(items[i]);
+      }
+      // 保底计数: 这一炉出了极速/有机就清零, 否则累加
+      var gotRare = items.some(function (k) { return k === 'fert_rapid' || k === 'fert_organic'; });
+      rec.pityCount = gotRare ? 0 : ((Number(rec.pityCount) || 0) + items.length);
       rec.startedAt = null;
+      rec.pending = null;
       rec.updatedAt = Date.now();
       await d.compost.put(rec);
     });
-    await addItem(fertKey, 1);
-    return { ok: true, state: await getCompost() };
+    return { ok: true, state: await getCompost(), items: granted };
   }
 
   // ---------------------------------------------------------------- 作物 / 地块 / meta
@@ -632,19 +714,32 @@
 
   /**
    * 开局白送几份肥料 —— 【只送一次】。
-   * ⚠️ 必须用 meta 表记住「送过了」: 否则用户把 3 份用完再进游戏, 又会被补 3 份,
+   * ⚠️ 必须用 meta 表记住「送过了」: 否则用户把肥用完再进游戏, 又会被补一份,
    *    肥料就永远用不完 (踩过的坑: 一次性奖励要么给要么不给, 不能每次都给)。
+   *
+   * 2026-12-23: 白送数 3 -> 8 (花箱 8 个坑刚好施满一次)。老存档已经领过 3 份,
+   *   直接改常量对它【不生效】→ 这里补一次差额 (8 - 3 = 5), 并且只补这一次。
+   *   靠 meta.fertGiftAmount 记住「上次实际发了多少」, 以后常量再涨也照这个差额补。
    * @returns {Promise<boolean>} true = 这次真的送了
    */
   async function ensureSeeded() {
     var c = catalog();
     var gift = (c && typeof c.FERT_INITIAL_GIFT === 'number') ? c.FERT_INITIAL_GIFT : 0;
     if (gift <= 0) return false;
+    var fertKey = (c && c.FERT_GIFT_KEY) || ((c && c.FERT && c.FERT[0] && c.FERT[0].key)) || 'fert_normal';
     var already = await getMeta('fertGiftGiven');
-    if (already) return false;
-    var fertKey = (c && c.FERT && c.FERT[0] && c.FERT[0].key) || 'fert_general';
-    await addItem(fertKey, gift);
-    await setMeta('fertGiftGiven', Date.now());
+    if (!already) {
+      await addItem(fertKey, gift);
+      await setMeta('fertGiftGiven', Date.now());
+      await setMeta('fertGiftAmount', gift);
+      return true;
+    }
+    // 老存档: 领过但没记金额 → 按老常量 3 算, 补到当前数
+    var given = await getMeta('fertGiftAmount');
+    var got = (typeof given === 'number' && given > 0) ? given : 3;
+    if (got >= gift) return false;
+    await addItem(fertKey, gift - got);
+    await setMeta('fertGiftAmount', gift);
     return true;
   }
 
@@ -778,6 +873,45 @@
     addScrap: addScrap,
     startCompost: startCompost,
     collectCompost: collectCompost,
+    migrateLegacyFert: migrateLegacyFertNow,
+    /**
+     * 调试钩子 (探针用, 不参与正式逻辑)。
+     *   hours: 把当前这炉的 startedAt 往前拨几小时 —— 免得等 12 小时才能验「取肥」。
+     *   pity:  设置保底计数。
+     *   两者只改库里的记录, 不动别的。
+     */
+    _debugSetCompostStarted: function (hours) {
+      return withDb(async function (d) {
+        var row = await d.compost.get('bin');
+        if (!row) return false;
+        row.startedAt = Date.now() - Math.max(0, Number(hours) || 0) * 3600000;
+        row.updatedAt = Date.now();
+        await d.compost.put(row);
+        return true;
+      });
+    },
+    _debugSetPity: function (n) {
+      return withDb(async function (d) {
+        var row = await d.compost.get('bin');
+        var rec = row || { id: 'bin', scrap: 0, startedAt: null };
+        rec.pityCount = Math.max(0, Number(n) || 0);
+        rec.updatedAt = Date.now();
+        await d.compost.put(rec);
+        return rec.pityCount;
+      });
+    },
+    _debugResetFertForTest: function () {
+      return withDb(async function (d) {
+        await d.compost.delete('bin');
+        var rows = await d.inventory.toArray();
+        for (var i = 0; i < rows.length; i += 1) {
+          if (rows[i] && String(rows[i].itemKey || '').indexOf('fert_') === 0) {
+            await d.inventory.delete(rows[i].id);
+          }
+        }
+        return true;
+      });
+    },
     // 2026-12-20 S3 做菜
     cook: cook,
     cookFree: cookFree,

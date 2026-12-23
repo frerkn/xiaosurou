@@ -47,7 +47,7 @@
   var CONFIG_URL = 'room/assets/room-v2/config/veg-plot-config.json?v=plot3';
   var PLOT_ID = 'garden-veg-plot-1';
   // 肥料的 key (跟品种库 FERT[0].key 一致, 一经定下不能改)
-  var FERT_KEY = 'fert_general';
+  var FERT_KEY = 'fert_normal';
   var TICK_MS = 5000;          // 每 5 秒查一次库 (阶段推进 + 刷新画面)
   var SPRITE_KEY_PREFIX = 'furniture-';
 
@@ -61,6 +61,7 @@
   var bubble = null;           // 提醒浮标
   var els = null;              // 面板 DOM
   var selectedItemKey = 'veg_tomato';   // 面板里选中的品种
+  var selectedFertKey = 'fert_normal'; // 面板里选中的肥料 (2026-12-23: 4 种肥)
   var busy = false;            // 防重入 (读写库时)
   var tickAcc = 0;             // 距离上次查库过了多少毫秒
   var lastNotice = 0;          // 上次弹提示的时间 (防刷屏)
@@ -574,41 +575,46 @@
       });
   }
 
-  /** 施肥: 这一轮每坑 +1, 最多施 1 次 */
-  function fertilize() {
+  /**
+   * 施肥 —— 2026-12-23: 一份肥施一个坑, 缩短【当前阶段】时间 (不再增产)。
+   *   @param {string} [fertKey] 肥料 key; 不传 = 普通肥
+   *   @param {number} [onlySlot] 只施这一个坑 (面板点坑用); 不传 = 把所有能施的坑都施一遍
+   */
+  function fertilize(fertKey, onlySlot) {
     var store = hostStore();
     var catalog = hostCatalog();
     if (!store || !catalog) return Promise.resolve(false);
+    var key = fertKey || FERT_KEY;
+    var def = catalog.FERT_BY_KEY ? catalog.FERT_BY_KEY[key] : null;
+    if (!def) { notice('没有这种肥'); return Promise.resolve(false); }
     busy = true;
-    var applied = false;
-    // 【顺序不能反】先查库存 -> 再看这轮能不能施 -> 先扣肥料 -> 最后写加成。
-    // 踩过的坑: addItem 扣不动时会把数量钳在 0 (不会扣成负数),
-    //           所以「先加成果效再扣」等于库存 0 也能白拿 +1 产量。必须先查库存。
-    return store.countOf(FERT_KEY)
+    var applied = 0;
+    var limitSlot = (onlySlot === undefined || onlySlot === null) ? null : Number(onlySlot);
+    return store.countOf(key)
       .then(function (have) {
         if (!have || have < 1) {
-          notice('没有肥料了');
+          notice('没有' + def.name + '了');
           return null;
         }
         return store.listCrops(PLOT_ID).then(function (crops) {
-          // 2026-12-22: 改成【按坑扣】—— 1 份肥 = 1 个坑。
-          //   以前写死 addItem(-1) → 施 6 个坑只扣 1 份, 太赚。
-          //   现在肥料不够时【施几个坑扣几份】, 不硬凑。
           var targets = [];
           for (var i = 0; i < (crops || []).length; i += 1) {
+            if (limitSlot !== null && Number(crops[i].slotIndex) !== limitSlot) continue;
             if (targets.length >= have) break;
-            var next = catalog.plotFertilize(crops[i]);
+            var next = catalog.plotFertilize(crops[i], key);
             if (next) targets.push(next);
           }
           if (!targets.length) {
-            notice('这一轮已经施过肥了');
+            notice(limitSlot !== null ? '这个坑这个阶段用过了' : '能施的坑都施过了');
             return null;
           }
-          // 先扣肥料, 扣成功再写加成
-          return store.addItem(FERT_KEY, -targets.length).then(function () {
+          // 先扣肥料, 扣成功再写效果 (反了会白拿)
+          return store.addItem(key, -targets.length).then(function () {
             return store.saveCrops(targets).then(function () {
-              applied = true;
-              notice('施了 ' + targets.length + ' 个坑 (用了 ' + targets.length + ' 份肥)');
+              applied = targets.length;
+              var cutH = 0;
+              for (var t = 0; t < targets.length; t += 1) cutH += (targets[t].stageTimeCut || 0);
+              notice(def.name + '施了 ' + targets.length + ' 个坑 (用了 ' + targets.length + ' 份)');
             });
           });
         });
@@ -733,15 +739,20 @@
     return Promise.all([
       store.getPlot(PLOT_ID),
       store.listCrops(PLOT_ID),
-      store.countOf(FERT_KEY),
+      store.listInventory(),
     ]).then(function (res) {
       var plot = res[0];
       var crops = res[1] || [];
+      // 2026-12-23: 4 种肥各自的库存 → plotStatus 才知道哪种还能施
+      var ferts = {};
+      (res[2] || []).forEach(function (it) {
+        if (it && String(it.cat) === 'fert') ferts[it.itemKey] = Number(it.qty) || 0;
+      });
       var status = catalog.plotStatus(
         crops,
         plot ? plot.state : PLOT_IDLE,
         Date.now(),
-        Number(res[2]) || 0
+        ferts
       );
       status.plotId = PLOT_ID;
       lastStatus = status;
@@ -754,11 +765,14 @@
 
   /**
    * 干一桩农活 —— 先看状态对不对得上, 再动手。
+   * @param {string} action  water / fertilize / harvest
+   * @param {string} [opts.fertilizer] 施肥用哪种肥 (2026-12-23); 不传 = 普通肥
    * @returns {Promise<object>} {ok, action, reason?, status?}
    */
-  function runFarmAction(action) {
+  function runFarmAction(action, opts) {
     var want = FARM_ACTIONS[action];
     if (!want) return Promise.resolve({ ok: false, reason: 'unknown_action' });
+    var fertKey = (opts && opts.fertilizer) || FERT_KEY;
     return describeStatus().then(function (status) {
       if (!status) return { ok: false, reason: 'no_status' };
       // 状态对不上就不干 —— AI 挑错了, 或者情况刚变 (免得白跑一趟还把地搞乱)
@@ -771,9 +785,9 @@
         return { ok: false, reason: 'not_needed', action: want, status: status };
       }
       var p = want === 'water' ? water()
-        : (want === 'fertilize' ? fertilize() : harvest());
+        : (want === 'fertilize' ? fertilize(fertKey) : harvest());
       return p.then(function (done) {
-        return { ok: !!done, action: want, status: status };
+        return { ok: !!done, action: want, fertilizer: fertKey, status: status };
       });
     });
   }
@@ -795,7 +809,7 @@
     if (!FARM_ACTIONS[action]) return;
     var actor = detail.actor || null;
     var sceneRef = detail.scene || scene;
-    runFarmAction(action).then(function (result) {
+    runFarmAction(action, { fertilizer: detail.fertilizer }).then(function (result) {
       if (sceneRef && typeof sceneRef.publishNotice === 'function') {
         var who = (actor && actor.state && actor.state.displayName) || '他';
         sceneRef.publishNotice(who + (result.ok
@@ -999,32 +1013,55 @@
     Promise.all([
       store.getPlot(PLOT_ID),
       store.listCrops(PLOT_ID),
-      store.countOf('fert_general'),
+      store.listInventory(),
     ]).then(function (res) {
       if (seq !== renderSeq) return;   // 已经有更新的那次渲染了, 这次作废
       var plot = res[0];
       var crops = res[1] || [];
-      var fertCount = res[2] || 0;
+      // 2026-12-23: 肥料有 4 种, 各存各的
+      var ferts = {};
+      (res[2] || []).forEach(function (it) {
+        if (it && String(it.cat) === 'fert') ferts[it.itemKey] = Number(it.qty) || 0;
+      });
       var plotState = plot ? plot.state : PLOT_IDLE;
-      drawPanel(plotState, crops, fertCount, catalog);
+      drawPanel(plotState, crops, ferts, catalog);
     }).catch(function (err) {
       console.warn('[菜畦] 面板读库失败', err);
     });
   }
 
-  /** 点空坑 → 把当前选中的品种种进去 */
+  /** 点空坑 → 把当前选中的品种种进去; 点已种的坑 → 用当前选中的肥 */
   function plantInto(slotIndex) {
     if (busy) return;
-    if (!hostStore()) return;
-    sow(selectedItemKey, slotIndex).then(function () { renderPanel(); });
+    var store = hostStore();
+    if (!store) return;
+    // 已种的坑 = 施肥 (2026-12-23)
+    store.listCrops(PLOT_ID).then(function (crops) {
+      var row = null;
+      for (var i = 0; i < (crops || []).length; i += 1) {
+        if (Number(crops[i].slotIndex) === Number(slotIndex)) { row = crops[i]; break; }
+      }
+      if (row) {
+        fertilize(selectedFertKey, slotIndex).then(function () { renderPanel(); });
+      } else {
+        sow(selectedItemKey, slotIndex).then(function () { renderPanel(); });
+      }
+    }).catch(function () { /* ignore */ });
   }
 
-  function drawPanel(plotState, crops, fertCount, catalog) {
+  function drawPanel(plotState, crops, ferts, catalog) {
     var body = els.body;
     var badge = els.badge;
     var fertBox = els.fert;
     var actionBtn = els.action;
     var now = Date.now();
+    var fertMap = ferts || {};
+    var fertCount = 0;
+    if (catalog && catalog.FERT) {
+      for (var fi = 0; fi < catalog.FERT.length; fi += 1) {
+        fertCount += (Number(fertMap[catalog.FERT[fi].key]) || 0);
+      }
+    }
 
     // 【自己清一次】renderPanel 是异步的, 两次渲染交叠时, 后一次会把内容【追加】
     // 到前一次上面 → 6 个坑格变 12 个。谁来画谁先清。
@@ -1068,8 +1105,17 @@
       if (st.mature) ripeCount += 1;
       if (st.needsWater) dryCount += 1;
       fertUsed = Math.max(fertUsed, st.fertCount || 0);
-      // 混合种植: 只要还有坑能施就算能施 (不能因为另一个坑施过就全禁掉)
-      if ((st.fertCount || 0) < catalog.FERT_MAX_PER_ROUND) fertPending += 1;
+      // 混合种植: 只要还有坑的【当前阶段】还能施就算能施
+      var usedList = (st.fertUsed && st.fertUsed[st.stageKey]) || [];
+      var usableTypes = 0;
+      if (catalog.FERT) {
+        for (var ft = 0; ft < catalog.FERT.length; ft += 1) {
+          var fd = catalog.FERT[ft];
+          if ((Number(fertMap[fd.key]) || 0) <= 0) continue;
+          if (fd.unlimited || usedList.indexOf(fd.key) < 0) usableTypes += 1;
+        }
+      }
+      if (usableTypes > 0) fertPending += 1;
       if (st.def && names.indexOf(st.def.name) < 0) names.push(st.def.name);
     }
 
@@ -1099,15 +1145,26 @@
       var cls = 'vp-slot';
       if (st2.mature) cls += ' vp-slot-ripe';
       else if (st2.needsWater) cls += ' vp-slot-dry';
-      // 2026-12-22: 施过肥的坑单独标出来 (以前完全看不出来)
-      if ((st2.fertCount || 0) > 0) cls += ' vp-slot-fert';
+      // 2026-12-23: 这个阶段施过肥的坑标出来 (以前是「施过肥」一个总数, 看不出阶段)
+      var usedHere = (st2.fertUsed && st2.fertUsed[st2.stageKey]) || [];
+      if (usedHere.length) cls += ' vp-slot-fert';
       cell.className = cls;
       var stageText = st2.mature ? '成熟' : st2.stageName;
       var timeText = st2.mature ? '可以收' : (st2.needsWater ? '需浇水' : '还有 ' + fmtHours(st2.remainHours));
+      var fertTag = '';
+      if (usedHere.length) {
+        var tags = usedHere.map(function (fk) {
+          var fd = catalog.FERT_BY_KEY ? catalog.FERT_BY_KEY[fk] : null;
+          return fd ? fd.short : fk;
+        });
+        fertTag = '<div class="vp-slot-fert-tag">已施 ' + escapeHtml(tags.join('/')) + '</div>';
+      }
       cell.innerHTML = '<div class="vp-slot-name">' + escapeHtml(st2.def ? st2.def.name : '作物') + '</div>'
         + '<div class="vp-slot-stage">' + stageText + '</div>'
-        + ((st2.fertCount || 0) > 0 ? '<div class="vp-slot-fert-tag">已施肥 +' + (st2.fertCount || 0) + '</div>' : '')
+        + fertTag
         + '<div class="vp-slot-time">' + timeText + '</div>';
+      // 点已种的坑 = 用当前选中的肥施这个坑
+      if (!st2.mature) cell.addEventListener('click', plantInto.bind(null, si));
       grid.appendChild(cell);
     }
     sec.appendChild(grid);
@@ -1118,8 +1175,10 @@
     for (var pi = 0; pi < crops.length; pi += 1) {
       var ps = states[crops[pi].slotIndex];
       if (!ps) continue;
-      totalH += ps.stageHours || 0;
-      doneH += ps.mature ? (ps.stageHours || 0) : Math.min(ps.elapsedHours || 0, ps.stageHours || 0);
+      // 2026-12-23: 用 effStageHours (扣过肥的有效时长) 当分母, 施肥后进度才对得上
+      var effH = (ps.effStageHours !== undefined) ? ps.effStageHours : (ps.stageHours || 0);
+      totalH += effH;
+      doneH += ps.mature ? effH : Math.min(ps.elapsedHours || 0, effH);
     }
     var pct = totalH > 0 ? Math.max(0, Math.min(1, doneH / totalH)) : 0;
     var bar = document.createElement('div');
@@ -1171,10 +1230,36 @@
     else tip.textContent = '选好品种，点空坑种下去。';
     body.appendChild(tip);
 
-    // ---- ④ 肥料 (取所有坑里最高的加成) ----
-    var bonus = 0;
-    for (var b = 0; b < crops.length; b += 1) bonus = Math.max(bonus, catalog.plotFertBonus(crops[b]));
-    fertBox.innerHTML = fertHtml(fertCount, bonus);
+    // ---- ④ 肥料: 4 种各一份库存, 点一种选中, 再点坑施 ----
+    fertBox.innerHTML = '';
+    if (catalog.FERT && catalog.FERT.length) {
+      var head = document.createElement('div');
+      head.className = 'vp-sec-head';
+      head.innerHTML = '<span class="vp-sec-ico">' + svgIcon('seed') + '</span>'
+        + '<span class="vp-sec-name">施肥</span>'
+        + '<span class="vp-sec-count">选一种，再点坑</span>';
+      fertBox.appendChild(head);
+      var frow = document.createElement('div');
+      frow.className = 'vp-seeds';
+      catalog.FERT.forEach(function (f) {
+        var qty = Number(fertMap[f.key]) || 0;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'vp-seed' + (f.key === selectedFertKey ? ' vp-picked' : '');
+        b.innerHTML = '<span class="vp-seed-main"><span class="vp-seed-name">' + escapeHtml(f.name)
+          + ' × ' + qty + '</span>'
+          + '<span class="vp-seed-meta">' + escapeHtml(f.desc || '') + ' · ' + (f.unlimited ? '不限次' : '每阶段 1 次') + '</span></span>'
+          + '<span class="vp-seed-pick"></span>';
+        b.disabled = qty <= 0;
+        if (!qty) b.style.opacity = '.45';
+        b.addEventListener('click', function () {
+          selectedFertKey = f.key;
+          renderPanel();
+        });
+        frow.appendChild(b);
+      });
+      fertBox.appendChild(frow);
+    }
 
     // ---- ⑤ 主按钮: 有熟的→收获 / 有渴的→浇水 / 否则正在长 ----
     if (ripeCount) {
@@ -1197,26 +1282,26 @@
       actionBtn.onclick = null;
     }
 
-    // 施肥按钮
+    // 施肥: 施给所有能施的坑 (面板上的坑格也能单独点)
     var fertBtn = document.createElement('button');
     fertBtn.type = 'button';
     fertBtn.className = 'vp-action';
     fertBtn.style.cssText = 'display:block;margin:0 auto 6px;background:linear-gradient(90deg,#9ed08a,#d9c05a);';
     var canFert = fertCount > 0 && fertPending > 0 && crops.length > 0;
-    if (fertPending === 0) fertBtn.textContent = '这轮已经施过肥了';
+    if (fertPending === 0) fertBtn.textContent = '能施的坑都施过了';
     else if (fertCount <= 0) fertBtn.textContent = '没有肥料了';
-    else fertBtn.textContent = '施 肥 (+' + catalog.FERT_BONUS + '/坑)';
+    else fertBtn.textContent = '全 部 施 肥（' + (fertCount) + ' 份可用）';
     fertBtn.disabled = !canFert;
     fertBtn.addEventListener('click', function () {
       fertBtn.disabled = true;
-      fertilize().then(function () { renderPanel(); });
+      fertilize(selectedFertKey).then(function () { renderPanel(); });
     });
     body.appendChild(fertBtn);
   }
 
   function fertHtml(count, bonus) {
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16v2H4zM7 18c0-5 2-9 5-12 3 3 5 7 5 12H7z"/></svg>'
-      + '<span>肥料 <b>' + count + '</b> 份' + (bonus > 0 ? ' · 这轮每坑 +' + bonus : '') + '</span>';
+      + '<span>肥料 <b>' + count + '</b> 份' + (bonus > 0 ? ' · 每坑 +' + bonus : '') + '</span>';
   }
 
   function escapeHtml(text) {

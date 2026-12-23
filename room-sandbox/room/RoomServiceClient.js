@@ -119,16 +119,20 @@ async function readVegPlotStatus() {
     const store = host.GardenStore;
     const catalog = host.GardenCatalog;
     if (!store || !catalog || typeof catalog.plotStatus !== "function") return null;
-    const [plot, crops, fertHave] = await Promise.all([
+    const [plot, crops, inv] = await Promise.all([
       store.getPlot(VEG_PLOT_ID),
       store.listCrops(VEG_PLOT_ID),
-      store.countOf("fert_general"),
+      store.listInventory(),
     ]);
+    const ferts = {};
+    (inv || []).forEach((it) => {
+      if (it && String(it.cat) === "fert") ferts[it.itemKey] = Number(it.qty) || 0;
+    });
     const status = catalog.plotStatus(
       crops || [],
       plot ? plot.state : "idle",
       Date.now(),
-      Number(fertHave) || 0,
+      ferts,
     );
     status.plotId = VEG_PLOT_ID;
     return status;
@@ -308,7 +312,12 @@ async function readCompostStatus() {
       hours: Number(st.hours) || 12,
       startedAt: st.startedAt || null,
       ready: !!st.ready,
-      remainHours: Number(st.remainHours) || 0
+      remainHours: Number(st.remainHours) || 0,
+      // 2026-12-23: 概率表 / 暴击 / 保底
+      table: Array.isArray(st.table) ? st.table : [],
+      doubleChance: Number(st.doubleChance) || 0,
+      pityLimit: Number(st.pityLimit) || 10,
+      pityCount: Number(st.pityCount) || 0
     };
   } catch (e) {
     console.warn("[小屋] 堆肥箱读不到", e);

@@ -120,7 +120,7 @@
   <!-- 2026-12-20 S3: 做菜 —— 库存 + 菜谱/自由配菜, 给 AI 看 + 走到橱柜旁真做 -->
   <script src="room/room-cook.js?v=0.2.0"></script>
   <!-- 2026-12-21 S4: 花箱 (三个独立箱子, 各 2 个坑) -->
-  <script src="room/room-flowerplot.js?v=0.2.4"></script>
+  <script src="room/room-flowerplot.js?v=0.2.5"></script>
   <!-- ⚠️ 下面三个是给【独立打开沙盒】用的: 沙盒嵌在 330 里时这些都在 parent 上,
        直接开 room-sandbox/index.html 时 parent 就是自己 → 得自己加载一份, 否则花瓶/冰箱/花箱全都读不到库存。
        同源, 同一个 GardenDB, 不会两份数据。 -->
@@ -137,7 +137,7 @@
   <!-- 2026-12-22 S6: 堆肥小屋 —— 做菜攒厨余 (一道菜 1 份, 自动进箱),
        3 份厨余投料 → 12 小时后出 1 份通用肥。面板照冰箱那套。
        事件: 监听 room:open-panel {panel:'compost'}。 -->
-  <script src="room/room-compost.js?v=0.1.0"></script>
+  <script src="room/room-compost.js?v=0.1.1"></script>
   <!-- 2026-12-22 S7: 花园秋千 —— 木架静止, 悬挂组件 (链条+座椅) 绕链条顶部轴心摆动,
        坐着的人跟着一起摆。单人复用现有沙发坐姿贴图, 双人复用 duo/sofa-sit.png。 -->
   <script src="room/room-swing.js?v=0.1.4"></script>
@@ -145,7 +145,7 @@
        外加地块上实时长的作物和「该浇水啦 / 可以收啦」的提醒浮标。
        跟冰箱一样直接调 parent.GardenStore / parent.GardenCatalog (同源, 不另存一份)。
        事件: 监听 room:open-panel {panel:'vegplot'}。 -->
-  <script src="room/room-vegplot.js?v=0.3.2"></script>
+  <script src="room/room-vegplot.js?v=0.3.3"></script>
   <!-- 2026-12-08: 小屋里的聊天输入条 (只有一条窄窄的输入框)。
        说的话不再进消息面板 —— 直接冒成头顶气泡 (你打的字从你自己头顶冒,
        AI 的话从 AI 头顶冒)。消息走 parent.postMessage 给 330 宿主,

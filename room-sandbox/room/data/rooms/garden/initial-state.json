@@ -383,7 +383,7 @@
         }
       ],
       "interactiveLayer": "back",
-      "interactions": [],
+      "interactions": ["compost_add", "compost_collect"],
       "textureState": "idle",
       "openPanel": "compost",
       "actionScale": 1,
