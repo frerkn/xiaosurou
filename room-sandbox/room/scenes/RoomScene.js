@@ -828,6 +828,8 @@ export class RoomScene extends Phaser.Scene {
       if (globalThis.RoomFlowerPlot?.tick) globalThis.RoomFlowerPlot.tick(this, delta);
       // 2026-12-22 S7: 秋千 (木架静止 / 悬挂组件绕链条顶部摆 / 坐着的人跟着摆)
       if (globalThis.RoomSwing?.tick) globalThis.RoomSwing.tick(this, delta);
+      // 2026-12-23 鱼塘: 鱼影 / 浮漂 / 「咬钩了!」提示画在【鱼池本体】上
+      if (globalThis.RoomFishPond?.tick) globalThis.RoomFishPond.tick(this, delta);
     } catch (e) { /* ignore */ }
   }
 
@@ -906,6 +908,8 @@ export class RoomScene extends Phaser.Scene {
       if (globalThis.RoomFlowerPlot?.onRoomCleanup) globalThis.RoomFlowerPlot.onRoomCleanup(this);
       // 2026-12-22 S7: 秋千
       if (globalThis.RoomSwing?.onRoomCleanup) globalThis.RoomSwing.onRoomCleanup(this);
+      // 2026-12-23 鱼塘 (鱼影/浮漂/提示那层)
+      if (globalThis.RoomFishPond?.onRoomCleanup) globalThis.RoomFishPond.onRoomCleanup(this);
     } catch (e) { /* ignore */ }
     // 1. 销毁 actors (含 collider, sprite, label, actionBadge)
     for (const actor of this.actors.values()) {
@@ -1180,6 +1184,8 @@ export class RoomScene extends Phaser.Scene {
       if (globalThis.RoomFlowerPlot?.onRoomReady) globalThis.RoomFlowerPlot.onRoomReady(this);
       // 2026-12-22 S7: 秋千 (记录场景引用 + 重置摆动相位)
       if (globalThis.RoomSwing?.onRoomReady) globalThis.RoomSwing.onRoomReady(this);
+      // 2026-12-23 鱼塘 (鱼影/浮漂/「咬钩了!」提示画在鱼池本体上)
+      if (globalThis.RoomFishPond?.onRoomReady) globalThis.RoomFishPond.onRoomReady(this);
     } catch (e) { console.warn('[菜畦] 挂接失败', e); }
     // 摆位手柄必须在家具建完之后才有意义: room:ready 比 loadRoomData 先触发,
     // 所以「刷新后恢复摆位模式」那条路径进来时 this.furniture 还是空的,
@@ -2292,6 +2298,18 @@ export class RoomScene extends Phaser.Scene {
       if (!this.furniturePointIsInteractive(state, worldPoint, sprite)) return;
       event?.stopPropagation();
       this.clickingFurniture = true;        // 标记本次 click 是家具, endCameraGesture 别关菜单
+      // 2026-12-23 鱼塘: 钓鱼的主战场在【鱼池本体】上 —— 先问 room-fishpond.js
+      //   要不要自己处理这次点击 (点水面抛竿 / 咬钩时点水面收竿)。
+      //   它不接 (比如点到石头) 才走下面的弹窗 / 操作菜单。
+      if (typeof this.onFurnitureTap === "function") {
+        let handled = false;
+        try {
+          handled = this.onFurnitureTap(state.id, worldPoint, pointer);
+        } catch (error) {
+          console.warn("[RoomScene] 家具点击交给模块处理失败", error);
+        }
+        if (handled) return;
+      }
       // 2026-12-12: 「跳转类」家具 (书房墙上那台大电视) ——
       //   点了直接跳走: 不弹操作菜单, 也不让谁走过去演一个动作。
       //   做法照沙发那张: 透明遮罩当热区, 点哪儿算哪儿。

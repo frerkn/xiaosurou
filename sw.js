@@ -5086,7 +5086,35 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件 + garden-store/garden-catalog/RoomScene 都在预缓存清单里。
 //   验: _reports/probe_fishpond.mjs。
 
-const CACHE_VERSION = 'v0.2.323.0';
+// v0.2.324.0 (2026-12-23 晚上) —— 钓鱼改版: 主战场搬到鱼池本体 + 1 秒窗口 + 淡黑影
+//   【用户原话】
+//     「你收竿就写收竿，写什么会吓跑」
+//     「还有我觉得这钓鱼是盯着面板玩吗？不是盯着鱼池玩吗？」
+//     「增加一点难度，三秒时间太长了，对于人类来说只要盯着的就不会空竿，
+//       整个一秒收竿就行了，这样才有概率钓不到鱼」
+//     「还有那个鱼影看着太扯淡了，能不能搞真实一点，那种淡淡的黑影」
+//   【改了什么】
+//     · 收竿按钮就写「收竿」—— 不写「(会吓跑)」。
+//     · 钓鱼主战场从【面板】搬到【鱼池本体】: 鱼影画在花园鱼池的水面上 (Phaser 图层),
+//       点水面抛竿; 咬钩时池子上方冒「咬钩了! 快收竿!」; 1 秒内点水面 = 收竿。
+//       面板退居辅助 (只报数值 + 本塘纪录 + 最近渔获), 点石头还是照旧弹面板。
+//     · 咬钩窗口 3 秒 → 1 秒 (garden-catalog.js FISHING.biteWindowMs 3000->1000)。
+//     · 鱼影改成水面上一团淡黑的鱼形影子 (椭圆身 + 摆尾), 不再用蓝灰渐变。
+//   【水面几何】鱼池贴图 back.png (900x1323) 实测: 中心 (0.5233, 0.5026),
+//     半径 (0.3856, 0.4331) —— 贴图比例, 每帧从 sprite 重算, 鱼池挪了也不跑偏。
+//   【新增钩子】RoomScene.onFurnitureTap(furnitureId, worldPoint) —— 家具点击先问模块
+//     要不要自己处理 (鱼塘接了: 点水面钓鱼; 点石头不接 → 照旧弹面板)。
+//     RoomScene 还挂了 RoomFishPond.onRoomReady / onRoomCleanup / tick。
+//   ?v= bump: index.html room-host 0.4.17->0.4.18、garden-catalog 0.5.0->0.5.1、
+//            garden-store 0.6.0->0.6.1;
+//            room-host.js 里 SANDBOX_URL ?v=0.1.1->0.1.2;
+//            room-sandbox/index.html 里 room-fishpond.js 0.1.1->0.2.0、main.js pose117->pose118、
+//            garden-catalog 0.5.0->0.5.1、garden-store 0.6.0->0.6.1;
+//            room/main.js 里 RoomScene pose108->pose109。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
+//   验: _reports/probe_fishpond.mjs + _reports/probe_fishpond_scene.mjs。
+
+const CACHE_VERSION = 'v0.2.324.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

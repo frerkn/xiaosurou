@@ -633,9 +633,9 @@
       if (now < biteAt) {
         phase = 'waiting';
         biteInMs = biteAt - now;
-      } else if (now <= biteAt + (fishing.biteWindowMs || 3000)) {
+      } else if (now <= biteAt + (fishing.biteWindowMs || 1000)) {
         phase = 'biting';
-        windowLeftMs = (biteAt + (fishing.biteWindowMs || 3000)) - now;
+        windowLeftMs = (biteAt + (fishing.biteWindowMs || 1000)) - now;
       } else {
         phase = 'missed';
       }
@@ -662,6 +662,8 @@
     var fishing = (cat && cat.FISHING) || { maxShadows: 2, respawnMs: [5000, 10000] };
     var st = await getPond(id);
     if (st.shadow) return st;
+    // 2026-12-23: 正在钓的时候别再冒新影 —— 否则水面上两条鱼影, 玩家懵
+    if (st.session) return st;
     var now = Date.now();
     var sh = (cat && cat.rollShadow) ? cat.rollShadow(now) : null;
     if (!sh) return st;
@@ -706,7 +708,7 @@
   }
 
   /**
-   * 收竿 —— 【人类靠这个】: 咬钩后 3 秒内收才算中, 早了/晚了鱼跑。
+   * 收竿 —— 【人类靠这个】: 咬钩后 1 秒内收才算中, 早了/晚了鱼跑。
    * @returns {Promise<{ok:boolean, reason?:string, fish?:object, state?:object}>}
    */
   async function reelIn(pondId, by) {
@@ -772,7 +774,7 @@
   }
 
   /**
-   * AI 钓鱼 —— 它不会卡 3 秒窗口, 所以按影子稀有度掷成功率。
+   * AI 钓鱼 —— 它不会卡咬钩窗口, 所以按影子稀有度掷成功率。
    *   【用户 2026-12-23】「普通鱼也只能有 50 概率才行」→ 小影 50%, 越大越难。
    *   每个塘有冷却, 防止它无限刷。
    */

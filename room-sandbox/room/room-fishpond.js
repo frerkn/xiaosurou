@@ -1,19 +1,29 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.0)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
- *   ① 水面每 5~10 秒冒一个鱼影, 同时最多 2 个
- *   ② 影子大小 = 鱼种池 + 咬钩等待时长
+ *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
+ *   ② 影子大小 = 鱼种池 + 要等多久
  *        小影 20~40 秒(鲫鱼) / 中影 40~90 秒(鲤鱼·鲶鱼)
  *        大影 90~180 秒(鲈鱼·鲷鱼) / 特大影 3~6 分钟(金枪鱼)
- *   ③ 点鱼影抛竿 → 等咬钩 → 咬钩后 3 秒内点「收竿」
- *        收早了/收晚了 → 鱼跑
- *   ④ 钓到大影/特大影 → 弹卡片 + 房间播报 (用户要「满城炫耀」)
  *
- * 【鱼影怎么画】
- *   不用美术素材 —— 面板里用 DOM 画: 半透明椭圆(鱼身) + 三角(尾巴) +
- *   轻微左右摆动的 CSS 动画。四种影子只有大小和透明度不同, 一眼能分辨。
- *   这样以后想换风格只改 CSS, 不用重新出图。
+ * 【2026-12-23 晚上用户提的几处改动, 这版都做了】
+ *   A. 收竿按钮就写「收竿」—— 不写「(会吓跑)」
+ *   B. 「这钓鱼是盯着面板玩吗？不是盯着鱼池玩吗？」
+ *      → 主战场搬到【鱼池本体】: 鱼影画在花园里那个鱼池的水面上 (Phaser 图层),
+ *        点水面抛竿, 咬钩时池子上方冒「咬钩了! 快收竿!」, 1 秒内点水面 = 收竿。
+ *        面板退居辅助: 只报数值 + 本塘纪录 + 最近渔获。
+ *   C. 「三秒太长了, 整个一秒收竿就行了, 这样才有概率钓不到鱼」
+ *      → FISHING.biteWindowMs 3000 → 1000 (modules/garden-catalog.js)
+ *   D. 「那个鱼影看着太扯淡了, 能不能搞真实一点, 那种淡淡的黑影」
+ *      → 鱼影改成水面上一团淡黑的鱼形影子 (椭圆身 + 摆动的尾), 不再用蓝灰渐变。
+ *
+ * 【鱼影画在哪 —— 别写死坐标】
+ *   鱼池贴图 back.png (900x1323) 里水面是个椭圆, 实测 (python 量像素, 见
+ *   _reports/pond_water_region.py): 中心 (0.5233, 0.5026), 半径 (0.3856, 0.4331)
+ *   —— 都是【贴图比例】。
+ *   世界坐标 = sprite.x + (u - originX) * texW * scaleX (Phaser 的 origin 也是比例)。
+ *   所以鱼池挪了 / 缩放了, 鱼影每帧从 sprite 重算, 不会跑偏。
  *
  * 数据: GardenDB.ponds 表 (modules/garden-store.js)
  * 家具: garden-fish-pond-1 (花园里, 种子里 openPanel:"fishpond")
@@ -23,11 +33,30 @@
 
   var STYLE_ID = 'room-fishpond-style';
   var POND_ID = 'garden-fish-pond-1';
+
+  // ---- 面板 ----
   var els = null;
   var busy = false;
   var toastTimer = null;
+  var sceneToastTimer = null;
   var pollTimer = null;
   var lastPhase = '';
+
+  // ---- 场景覆盖层 (鱼池本体上的鱼影 / 浮漂 / 咬钩提示) ----
+  var scene = null;
+  var overlay = null;        // { container, g, prompt }
+  var pondState = null;      // 最近一次读到的鱼塘状态
+  var bobber = null;         // 浮漂落点 { x, y } (贴图比例)
+  var pollAcc = 0;
+  var swimAcc = 0;
+
+  /** 水面几何 (back.png 实测, 贴图比例) */
+  var WATER = { cx: 0.5233, cy: 0.5026, rx: 0.3856, ry: 0.4331 };
+  /** 鱼影长度 (相对水面【整宽】) */
+  var SHADOW_LEN = { small: 0.095, mid: 0.14, big: 0.20, huge: 0.30 };
+  /** 场景轮询节奏: 没在钓时慢一点, 在钓时快一点 */
+  var POLL_IDLE_MS = 1200;
+  var POLL_BUSY_MS = 400;
 
   // ---------------------------------------------------------------- 宿主
 
@@ -46,6 +75,16 @@
       if (global.parent && global.parent !== global && global.parent.GardenCatalog) w = global.parent;
     } catch (e) { /* 跨域 */ }
     return w.GardenCatalog || null;
+  }
+
+  function hostScene() {
+    return global.__roomScene || null;
+  }
+
+  /** 咬钩窗口 (毫秒) —— 2026-12-23 用户改: 3 秒 → 1 秒 */
+  function windowMs() {
+    var cat = hostCatalog();
+    return (cat && cat.FISHING && cat.FISHING.biteWindowMs) || 1000;
   }
 
   // ---------------------------------------------------------------- 样式
@@ -72,32 +111,6 @@
     '#room-fishpond .fp2-sec-ico svg{width:13px;height:13px;fill:#4f8fa8;}',
     '#room-fishpond .fp2-sec-name{font-size:13.5px;font-weight:800;color:#3f7f92;letter-spacing:.04em;}',
     '#room-fishpond .fp2-sec-count{margin-left:auto;font-size:10.5px;color:#8fb0bc;}',
-
-    // —— 水面 ——
-    '#room-fishpond .fp2-water{position:relative;height:186px;border-radius:20px;overflow:hidden;cursor:pointer;',
-    '  background:linear-gradient(180deg,#a8dcea 0%,#8ecfe0 38%,#6fb9cf 72%,#5aa6bd 100%);',
-    '  box-shadow:inset 0 0 0 3px rgba(255,255,255,.55),inset 0 -18px 30px rgba(30,80,100,.28),0 6px 16px rgba(60,120,140,.22);}',
-    '#room-fishpond .fp2-water::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(115deg,rgba(255,255,255,.10) 0 2px,transparent 2px 26px);opacity:.5;pointer-events:none;}',
-    '#room-fishpond .fp2-water.fp2-casting{cursor:default;}',
-    '#room-fishpond .fp2-ripple{position:absolute;left:50%;top:50%;width:40px;height:14px;margin:-7px 0 0 -20px;border-radius:50%;border:2px solid rgba(255,255,255,.5);opacity:0;pointer-events:none;}',
-    '#room-fishpond .fp2-ripple.go{animation:fp2Ripple 1.1s ease-out;}',
-    '@keyframes fp2Ripple{0%{opacity:.9;transform:scale(.4);}100%{opacity:0;transform:scale(2.6);}}',
-
-    // —— 鱼影 (纯 DOM 画, 不用素材) ——
-    '#room-fishpond .fp2-shadow{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;',
-    '  animation:fp2Swim 3.6s ease-in-out infinite;transition:opacity .2s;}',
-    '#room-fishpond .fp2-shadow:active{transform:translate(-50%,-50%) scale(1.12);}',
-    '#room-fishpond .fp2-shadow .fp2-body{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;',
-    '  background:radial-gradient(ellipse at 40% 35%,rgba(255,255,255,.55) 0%,rgba(20,60,80,.42) 62%,rgba(10,40,55,.5) 100%);}',
-    '#room-fishpond .fp2-shadow .fp2-tail{position:absolute;left:50%;top:50%;width:0;height:0;',
-    '  border-top:solid transparent;border-bottom:solid transparent;border-right:solid rgba(12,44,60,.42);transform-origin:0 50%;}',
-    '#room-fishpond .fp2-shadow.s-small{animation-duration:2.8s;}',
-    '#room-fishpond .fp2-shadow.s-mid{animation-duration:3.4s;}',
-    '#room-fishpond .fp2-shadow.s-big{animation-duration:4.2s;}',
-    '#room-fishpond .fp2-shadow.s-huge{animation-duration:5.2s;}',
-    '@keyframes fp2Swim{0%,100%{margin-left:-6px;}50%{margin-left:6px;}}',
-    '#room-fishpond .fp2-shadow-tip{position:absolute;left:50%;bottom:-15px;transform:translateX(-50%);font-size:9.5px;color:#0d3d52;',
-    '  background:rgba(255,255,255,.72);padding:1px 6px;border-radius:999px;white-space:nowrap;font-weight:700;}',
 
     // —— 状态条 ——
     '#room-fishpond .fp2-status{padding:12px 14px;border-radius:18px;background:linear-gradient(180deg,#fff 0%,#f2fbff 100%);box-shadow:0 3px 10px rgba(90,140,160,.16),inset 0 0 0 1.5px #cfe6ee;}',
@@ -126,7 +139,10 @@
     '#room-fishpond .fp2-card-title{font-size:12px;color:#a07a3c;letter-spacing:.16em;margin-bottom:6px;}',
     '#room-fishpond .fp2-card-name{font-size:22px;font-weight:900;color:#8a5a1e;margin-bottom:4px;}',
     '#room-fishpond .fp2-card-size{font-size:13px;color:#a07a3c;margin-bottom:12px;}',
-    '@media (max-height:640px){#room-fishpond .fp2-water{height:146px;}}'
+
+    // —— 场景里的提示条 (不开面板也能看见) ——
+    '#room-fishpond-scene-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:80;max-width:72%;padding:9px 17px;border-radius:999px;background:rgba(26,50,60,.9);color:#fff;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transition:opacity .2s;box-shadow:0 8px 20px rgba(16,44,54,.4);font-family:ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;}',
+    '#room-fishpond-scene-toast.fp2-show{opacity:1;}'
   ].join('\n');
 
   function ensureStyle() {
@@ -156,6 +172,8 @@
     var m = Math.floor(s / 60), r = s % 60;
     return m + ' 分' + (r ? ' ' + r + ' 秒' : '');
   }
+
+  // ---------------------------------------------------------------- DOM
 
   function ensureDom() {
     if (els) return els;
@@ -194,7 +212,7 @@
     foot.className = 'fp2-foot';
     var hint = document.createElement('div');
     hint.className = 'fp2-hint';
-    hint.textContent = '看影子 → 点鱼影抛竿 → 咬钩 3 秒内点收竿';
+    hint.textContent = '在池边点水面钓鱼 · 面板看纪录';
     foot.appendChild(hint);
 
     var toast = document.createElement('div');
@@ -208,7 +226,16 @@
     root.appendChild(toast);
     document.body.appendChild(root);
 
-    els = { root: root, panel: panel, body: body, badge: head.querySelector('#fp2-badge'), toast: toast };
+    // 场景提示条 (面板关着也要看得见 —— 钓鱼主要在鱼池本体上做)
+    var sceneToast = document.createElement('div');
+    sceneToast.id = 'room-fishpond-scene-toast';
+    document.body.appendChild(sceneToast);
+
+    els = {
+      root: root, panel: panel, body: body,
+      badge: head.querySelector('#fp2-badge'),
+      toast: toast, sceneToast: sceneToast
+    };
     return els;
   }
 
@@ -221,58 +248,310 @@
     toastTimer = setTimeout(function () { if (els && els.toast) els.toast.classList.remove('fp2-show'); }, 2600);
   }
 
-  // ---------------------------------------------------------------- 鱼影绘制
-
-  /**
-   * 画一个鱼影 —— 纯 DOM, 不用素材。
-   * 大小按档位给: 小/中/大/特大 依次放大, 尾巴也一起放大。
-   */
-  var SHADOW_SIZE = { small: 26, mid: 40, big: 58, huge: 84 };
-  var SHADOW_TAIL = { small: 9, mid: 13, big: 18, huge: 26 };
-
-  function makeShadowEl(sh) {
-    var el = document.createElement('div');
-    el.className = 'fp2-shadow s-' + sh.type;
-    el.style.left = (Number(sh.x) * 100).toFixed(2) + '%';
-    el.style.top = (Number(sh.y) * 100).toFixed(2) + '%';
-    var w = SHADOW_SIZE[sh.type] || 26;
-    var h = Math.round(w * 0.46);
-    var tw = SHADOW_TAIL[sh.type] || 9;
-
-    var body = document.createElement('div');
-    body.className = 'fp2-body';
-    body.style.width = w + 'px';
-    body.style.height = h + 'px';
-
-    var tail = document.createElement('div');
-    tail.className = 'fp2-tail';
-    tail.style.borderTopWidth = Math.round(h * 0.55) + 'px';
-    tail.style.borderBottomWidth = Math.round(h * 0.55) + 'px';
-    tail.style.borderRightWidth = tw + 'px';
-    // 尾巴在鱼身左边 (鱼朝右)
-    tail.style.left = '50%';
-    tail.style.top = '50%';
-    tail.style.marginLeft = '-' + (tw + Math.round(w / 2) - 1) + 'px';
-    tail.style.marginTop = '-' + Math.round(h * 0.55) + 'px';
-
-    el.appendChild(body);
-    el.appendChild(tail);
-
-    // 稀有度提示 (只在鼠标/手指按下时显示, 不挡水面)
-    if (sh.type === 'big' || sh.type === 'huge') {
-      var tip = document.createElement('div');
-      tip.className = 'fp2-shadow-tip';
-      tip.textContent = sh.typeName;
-      el.appendChild(tip);
-    }
-    el.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      doCast();
-    });
-    return el;
+  /** 场景提示条 —— 不开面板也能看见 (钓鱼在鱼池本体上做, 面板多半是关着的) */
+  function sceneNotice(text) {
+    ensureDom();
+    if (!els.sceneToast) return;
+    els.sceneToast.textContent = text;
+    els.sceneToast.classList.add('fp2-show');
+    if (sceneToastTimer) clearTimeout(sceneToastTimer);
+    sceneToastTimer = setTimeout(function () {
+      if (els && els.sceneToast) els.sceneToast.classList.remove('fp2-show');
+    }, 2400);
   }
 
-  // ---------------------------------------------------------------- 渲染
+  // ---------------------------------------------------------------- 场景覆盖层
+
+  function pondDepth(entry) {
+    if (scene && typeof scene.furnitureSortY === 'function') {
+      try { return scene.furnitureSortY(entry) + 2; } catch (e) { /* ignore */ }
+    }
+    var fp = (entry && entry.state && entry.state.footprint) || { y: 0, height: 0 };
+    return (fp.y + fp.height) * 16 + 2;
+  }
+
+  /**
+   * 鱼池的水面在世界里长什么样 (每帧从 sprite 重算, 鱼池挪了/缩放了也不跑偏)。
+   */
+  function pondGeometry(entry) {
+    var sprite = entry && entry.sprite;
+    if (!sprite) return null;
+    var texW = (sprite.frame && sprite.frame.width) || 0;
+    var texH = (sprite.frame && sprite.frame.height) || 0;
+    if (!texW || !texH) return null;
+    var sx = sprite.scaleX || 1;
+    var sy = sprite.scaleY || 1;
+    var ox = sprite.originX;
+    var oy = sprite.originY;
+
+    function toWorld(u, v) {
+      return {
+        x: sprite.x + (u - ox) * texW * sx,
+        y: sprite.y + (v - oy) * texH * sy
+      };
+    }
+    var c = toWorld(WATER.cx, WATER.cy);
+    var rw = WATER.rx * texW * sx;   // 水平半径 (带符号, 镜像时也判得对)
+    var rh = WATER.ry * texH * sy;
+    return {
+      toWorld: toWorld,
+      center: c,
+      waterWidth: Math.abs(rw) * 2,
+      top: sprite.y - Math.abs(texH * sy),
+      isWater: function (wx, wy) {
+        var dx = (wx - c.x) / rw;
+        var dy = (wy - c.y) / rh;
+        return (dx * dx + dy * dy) <= 1;
+      }
+    };
+  }
+
+  /** 鱼影 / 浮漂的落点 (贴图比例 → 世界坐标) */
+  function shadowPoint(geo, sh) {
+    var u = WATER.cx + ((Number(sh && sh.x) || 0.5) - 0.5) * 2 * WATER.rx * 0.78;
+    var v = WATER.cy + ((Number(sh && sh.y) || 0.49) - 0.49) * 2 * WATER.ry * 0.78;
+    return geo.toWorld(u, v);
+  }
+
+  function rotPoint(px, py, ang, ox, oy) {
+    var c = Math.cos(ang), s = Math.sin(ang);
+    var dx = px - ox, dy = py - oy;
+    return { x: ox + dx * c - dy * s, y: oy + dx * s + dy * c };
+  }
+
+  /**
+   * 鱼影 —— 水面上淡淡的一团黑影 (用户: 「那种淡淡的黑影」)。
+   * 椭圆身 + 摆动的尾, 不画眼睛/花纹 (水下看鱼影本来也看不清)。
+   */
+  function drawFishShadow(g, cx, cy, len, t) {
+    var h = len * 0.38;
+    // 外圈更淡更宽 → 边缘化开, 不像贴纸
+    g.fillStyle(0x08202a, 0.12);
+    g.fillEllipse(cx, cy, len * 1.55, h * 2.1);
+    // 鱼身
+    g.fillStyle(0x08202a, 0.34);
+    g.fillEllipse(cx, cy, len, h);
+    // 尾巴 (左右摆) —— 分叉的尾, 像真鱼的尾鳍
+    var wag = Math.sin(t / 240) * 0.34;
+    var baseX = cx - len * 0.44;
+    var tailLen = len * 0.46;
+    var tailH = h * 1.05;
+    var tipX = baseX - tailLen;
+    var notchX = tipX + tailLen * 0.38;
+    var a1 = rotPoint(tipX, cy - tailH, wag, baseX, cy);
+    var a2 = rotPoint(notchX, cy - tailH * 0.22, wag, baseX, cy);
+    var b1 = rotPoint(notchX, cy + tailH * 0.22, wag, baseX, cy);
+    var b2 = rotPoint(tipX, cy + tailH, wag, baseX, cy);
+    g.fillStyle(0x08202a, 0.30);
+    g.fillTriangle(baseX, cy, a1.x, a1.y, a2.x, a2.y);
+    g.fillTriangle(baseX, cy, b1.x, b1.y, b2.x, b2.y);
+  }
+
+  /** 浮漂 (抛竿后落在鱼影那儿) —— 咬钩时往下沉 */
+  function drawBobber(g, x, y, biting, nowMs) {
+    var t = (nowMs % 1500) / 1500;
+    var r = 14 + 30 * t;
+    g.lineStyle(2, 0xffffff, 0.6 * (1 - t));
+    g.strokeEllipse(x, y, r, r * 0.42);
+    var dip = biting ? 12 : 0;
+    var size = biting ? 15 : 12;
+    g.fillStyle(0xffffff, 0.95);
+    g.fillEllipse(x, y + dip, size, size);
+    g.fillStyle(0xd2472c, 0.95);
+    g.fillEllipse(x, y + dip - size * 0.28, size, size * 0.55);
+  }
+
+  /** 每帧重画覆盖层 */
+  function drawOverlay(nowMs) {
+    if (!overlay || !scene) return;
+    var g = overlay.g;
+    var prompt = overlay.prompt;
+    var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
+    if (!entry) { overlay.container.setVisible(false); return; }
+    var geo = pondGeometry(entry);
+    if (!geo) { overlay.container.setVisible(false); return; }
+
+    g.clear();
+    var st = pondState;
+    var show = false;
+    var bobberPoint = null;
+
+    // ① 鱼影 (水面上一团淡黑的鱼)
+    if (st && st.shadow && !st.session) {
+      var p = shadowPoint(geo, st.shadow);
+      var len = geo.waterWidth * (SHADOW_LEN[st.shadow.type] || 0.1);
+      drawFishShadow(g, p.x, p.y, len, swimAcc);
+      show = true;
+    }
+
+    // ② 浮漂 (抛竿后)
+    if (st && st.session) {
+      var bp = shadowPoint(geo, bobber || { x: 0.5, y: 0.49 });
+      bobberPoint = bp;
+      drawBobber(g, bp.x, bp.y, st.phase === 'biting', nowMs);
+      show = true;
+    }
+
+    // ③ 咬钩提示 (钉在浮漂上方 —— 池顶经常在镜头外, 钉池顶等于看不见)
+    var biteAt = st && st.session ? Number(st.session.biteAt) || 0 : 0;
+    var inWindow = biteAt > 0 && nowMs >= biteAt && nowMs <= biteAt + windowMs();
+    if (inWindow && bobberPoint) {
+      prompt.setVisible(true);
+      prompt.setPosition(bobberPoint.x, bobberPoint.y - 26);
+      prompt.setScale(1 + 0.07 * Math.sin(nowMs / 85));
+      show = true;
+    } else {
+      prompt.setVisible(false);
+    }
+
+    overlay.container.setVisible(show);
+  }
+
+  // ---------------------------------------------------------------- 场景挂接
+
+  function onRoomReady(sceneRef) {
+    detach();
+    if (!sceneRef || sceneRef.currentRoomId !== 'garden') return;
+    scene = sceneRef;
+    attach();
+  }
+
+  function onRoomCleanup() {
+    detach();
+  }
+
+  function detach() {
+    if (overlay) {
+      try {
+        if (overlay.container && overlay.container.active) overlay.container.destroy();
+      } catch (e) { /* ignore */ }
+      overlay = null;
+    }
+    scene = null;
+    pondState = null;
+    bobber = null;
+    pollAcc = 0;
+    swimAcc = 0;
+  }
+
+  function attach() {
+    if (!scene) return;
+    var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
+    if (!entry) return;               // 花园里没这件家具 (老存档?) → 不管
+    try {
+      var holder = scene.add.container(0, 0).setDepth(pondDepth(entry)).setVisible(false);
+      var g = scene.add.graphics();
+      var prompt = scene.add.text(0, 0, '咬钩了! 快收竿!', {
+        fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
+        fontSize: '30px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        backgroundColor: '#e2603c',
+        padding: { x: 16, y: 8 }
+      }).setOrigin(0.5, 1);
+      holder.add([g, prompt]);
+      overlay = { container: holder, g: g, prompt: prompt };
+    } catch (e) {
+      console.warn('[鱼塘] 场景覆盖层建不起来', e);
+      overlay = null;
+    }
+    // 点鱼池 → 先问我们: 钓鱼在鱼池本体上做, 我们不接才让 RoomScene 弹面板
+    scene.onFurnitureTap = function (furnitureId, worldPoint) {
+      return handleTap(furnitureId, worldPoint);
+    };
+  }
+
+  /**
+   * 点鱼池 —— 命中水面就钓鱼, 点到石头就让 RoomScene 照旧弹面板 (看纪录)。
+   */
+  function handleTap(furnitureId, worldPoint) {
+    if (furnitureId !== POND_ID) return false;
+    if (!scene || !pondState || !worldPoint) return false;
+    var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
+    if (!entry) return false;
+    var geo = pondGeometry(entry);
+    if (!geo || !geo.isWater(worldPoint.x, worldPoint.y)) return false;
+    var st = liveView(pondState);
+    if (st.session) {
+      if (st.phase === 'biting') { doReel(); return true; }
+      if (st.phase === 'waiting') {
+        // 还没咬钩 → 别乱点水面, 只提示 (点坏了鱼, 太冤)
+        sceneNotice('还没咬钩, 等浮漂动');
+        return true;
+      }
+      // 窗口已经过了 → 鱼本来就跑了
+      doReel();
+      return true;
+    }
+    if (st.shadow) { doCast(); return true; }
+    return false;                    // 没鱼影 → 照旧弹面板
+  }
+
+  /** RoomScene 每帧调一次 */
+  function tick(sceneRef, delta) {
+    if (!scene || sceneRef !== scene) return;
+    swimAcc += (Number(delta) || 0) / 1000;
+    var nowMs = Date.now();
+    pollAcc += Number(delta) || 0;
+    var gap = (pondState && pondState.session) ? POLL_BUSY_MS : POLL_IDLE_MS;
+    if (pollAcc >= gap) {
+      pollAcc = 0;
+      pollSceneState();
+    }
+    drawOverlay(nowMs);
+  }
+
+  /** 场景侧读库: 有鱼影就画出来, 没鱼影就补一个 */
+  function pollSceneState() {
+    var store = hostStore();
+    if (!store) return;
+    Promise.resolve(store.getPond(POND_ID)).then(function (st) {
+      if (scene !== (hostScene() || scene)) return;
+      pondState = st;
+      if (!st) return;
+      if (st.session) return;                  // 在钓 → 别补影
+      if (st.shadow) return;                  // 有影 → 不用补
+      if (typeof store.ensureShadow !== 'function') return;
+      Promise.resolve(store.ensureShadow(POND_ID)).then(function (st2) {
+        if (st2) pondState = st2;
+      }).catch(function () { /* ignore */ });
+    }).catch(function () { /* ignore */ });
+  }
+
+  /**
+   * 当前这一刻的鱼塘状态 —— **别直接用存库的 phase**。
+   *
+   * ⚠️ 咬钩窗口只有 1 秒 (用户 2026-12-23 定的), 而轮询是 400ms 一次 ——
+   *    存库的 phase 最多过期 400ms。拿它判「咬钩了没」会要命:
+   *    玩家明明在窗口里点了收竿, 模块却还以为是「还在等」→ 判成收早了, 鱼白跑。
+   *    所以按 biteAt (绝对时间戳) 现场算, 不依赖轮询快慢。
+   */
+  function liveView(st) {
+    var v = {
+      phase: 'idle',
+      biteInMs: 0,
+      windowLeftMs: 0,
+      shadow: (st && st.shadow) || null,
+      session: (st && st.session) || null,
+      biggest: (st && st.biggest) || null,
+      total: Number(st && st.total) || 0
+    };
+    if (!v.session) return v;
+    var biteAt = Number(v.session.biteAt) || 0;
+    var now = Date.now();
+    if (now < biteAt) {
+      v.phase = 'waiting';
+      v.biteInMs = biteAt - now;
+    } else if (now <= biteAt + windowMs()) {
+      v.phase = 'biting';
+      v.windowLeftMs = (biteAt + windowMs()) - now;
+    } else {
+      v.phase = 'missed';
+    }
+    return v;
+  }
+
+  // ---------------------------------------------------------------- 渲染 (面板)
 
   function render(st) {
     ensureDom();
@@ -285,21 +564,9 @@
       body.innerHTML = '<div class="fp2-tip"><b>鱼塘没连上</b><br>回 330 主界面再打开小屋就能用了。</div>';
       return;
     }
+    st = liveView(st);
 
-    // ① 水面
-    var water = document.createElement('div');
-    water.className = 'fp2-water' + (st.session ? ' fp2-casting' : '');
-    if (st.shadow && !st.session) {
-      water.appendChild(makeShadowEl(st.shadow));
-      els.badge.textContent = '有鱼影';
-    } else if (st.session) {
-      els.badge.textContent = st.phase === 'biting' ? '咬钩了！' : (st.phase === 'missed' ? '鱼跑了' : '等咬钩');
-    } else {
-      els.badge.textContent = '看看水面';
-    }
-    body.appendChild(water);
-
-    // ② 状态 / 进度
+    // ① 状态 / 进度 (面板只报数值 —— 钓鱼在鱼池本体上做)
     var sec = document.createElement('div');
     sec.className = 'fp2-sec';
     var status = document.createElement('div');
@@ -313,27 +580,32 @@
 
     if (st.phase === 'waiting') {
       var cfg = (cat.FISHING.shadows || []).filter(function (s) { return s.key === st.session.shadowType; })[0] || {};
-      title.textContent = '浮漂立住了，别急';
-      sub.textContent = '鱼影是' + (cfg.name || '鱼') + '，还要等 ' + fmtMs(st.biteInMs) + '。'
-        + '咬钩会有提示，那时候再收竿。';
+      title.textContent = '浮漂立住了, 别急';
+      sub.textContent = '鱼影是' + (cfg.name || '鱼') + ', 还要等 ' + fmtMs(st.biteInMs)
+        + '。咬钩了池子上会冒提示, 那时点水面收竿。';
       bar.innerHTML = '<i style="width:' + progressPct(st) + '%"></i>';
+      els.badge.textContent = '等咬钩';
     } else if (st.phase === 'biting') {
-      title.textContent = '咬钩了！快收竿';
-      sub.textContent = '只剩 ' + Math.ceil(st.windowLeftMs / 1000) + ' 秒 —— 现在点收竿！';
+      title.textContent = '咬钩了! 快收竿';
+      sub.textContent = '只剩 ' + Math.ceil(st.windowLeftMs / 1000) + ' 秒 —— 现在点水面收竿!';
       bar.className = 'fp2-bar bite';
-      bar.innerHTML = '<i style="width:' + Math.max(0, Math.min(100, (st.windowLeftMs / (cat.FISHING.biteWindowMs || 3000)) * 100)).toFixed(0) + '%"></i>';
+      bar.innerHTML = '<i style="width:' + Math.max(0, Math.min(100, (st.windowLeftMs / windowMs()) * 100)).toFixed(0) + '%"></i>';
+      els.badge.textContent = '咬钩了!';
     } else if (st.phase === 'missed') {
       title.textContent = '鱼跑了…';
       sub.textContent = '收竿晚了。再等等下一条。';
       bar.innerHTML = '<i style="width:0%"></i>';
+      els.badge.textContent = '鱼跑了';
     } else if (st.shadow) {
       title.textContent = '水面有动静';
-      sub.textContent = '看见那个影子了吗？点它抛竿。影子越大，鱼越值钱，但要等越久。';
+      sub.textContent = '池子里有个鱼影 —— 到池边点水面抛竿。影子越大, 鱼越值钱, 但要等越久。';
       bar.innerHTML = '<i style="width:0%"></i>';
+      els.badge.textContent = '有鱼影';
     } else {
       title.textContent = '水面很平静';
-      sub.textContent = '鱼影还没冒出来，稍等几秒。';
+      sub.textContent = '鱼影还没冒出来, 稍等几秒。';
       bar.innerHTML = '<i style="width:0%"></i>';
+      els.badge.textContent = '看看水面';
     }
     status.appendChild(title);
     status.appendChild(sub);
@@ -341,17 +613,17 @@
     sec.appendChild(status);
     body.appendChild(sec);
 
-    // ③ 主按钮
+    // ② 主按钮 (备用通道: 面板上也能抛/收, 但主战场是鱼池本体)
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'fp2-action';
     if (st.phase === 'biting') {
-      btn.textContent = '收 竿！';
+      btn.textContent = '收竿!';
       btn.classList.add('bite');
       btn.disabled = busy;
       btn.addEventListener('click', function () { doReel(); });
     } else if (st.phase === 'waiting') {
-      btn.textContent = '收竿（会吓跑）';
+      btn.textContent = '收竿';
       btn.disabled = busy;
       btn.addEventListener('click', function () { doReel(); });
     } else if (st.shadow) {
@@ -364,29 +636,29 @@
     }
     body.appendChild(btn);
 
-    // ④ 玩法说明 (用户要求: 不给说明会懵逼)
+    // ③ 玩法说明 (用户要求: 不给说明会懵逼)
     var tip = document.createElement('p');
     tip.className = 'fp2-tip';
     tip.innerHTML = '<b>怎么玩</b><br>'
-      + '· 水面会冒出鱼影，<b>点鱼影</b>抛竿<br>'
-      + '· 等浮漂有动静 —— 那时按「<b>收竿</b>」<br>'
-      + '· 咬钩后只有 <b>3 秒</b>，早了晚了鱼都跑<br>'
-      + '· 影子越大鱼越大：小影 20~40 秒，特大影要 3~6 分钟<br>'
-      + '· 夜里才出鲶鱼和金枪鱼，中午才出鲷鱼';
+      + '· 去<b>鱼池</b>边点水面抛竿 (这个面板只看数值和纪录)<br>'
+      + '· 等浮漂有动静 —— 池子上会冒「咬钩了!」<br>'
+      + '· 咬钩后只有 <b>1 秒</b>, 慢了鱼就跑了<br>'
+      + '· 影子越大鱼越大: 小影 20~40 秒, 特大影要 3~6 分钟<br>'
+      + '· 夜里才出鲶鱼和金枪鱼, 中午才出鲷鱼';
     body.appendChild(tip);
 
-    // ⑤ 本塘纪录
+    // ④ 本塘纪录
     var rec = document.createElement('div');
     rec.className = 'fp2-rec';
     var big = st.biggest;
-    rec.innerHTML = '🏆 本塘纪录：'
+    rec.innerHTML = '🏆 本塘纪录:'
       + (big ? '<b>' + escapeHtml(fishName(big.itemKey)) + '</b> ' + big.size + 'cm'
         + '（' + (big.by === 'ai' ? 'AI 钓的' : '你钓的') + '）'
         + '<br>一共钓到 <b>' + st.total + '</b> 条'
-        : '还没有，去钓一条吧');
+        : '还没有, 去钓一条吧');
     body.appendChild(rec);
 
-    // ⑥ 最近渔获
+    // ⑤ 最近渔获
     if (store && typeof store.listFishLog === 'function') {
       store.listFishLog(POND_ID, 5).then(function (rows) {
         if (!els || els.root.hidden) return;
@@ -438,54 +710,56 @@
 
   function doCast() {
     var store = hostStore();
-    if (!store || busy) return;
+    if (!store || busy) return false;
     busy = true;
+    // 记住鱼影的位置 → 浮漂落在那儿
+    if (pondState && pondState.shadow) {
+      bobber = { x: pondState.shadow.x, y: pondState.shadow.y };
+    }
     Promise.resolve(store.castLine(POND_ID)).then(function (r) {
       busy = false;
       if (r && r.ok) {
-        notice('抛竿了，盯住浮漂');
-        ripple();
-        return load();
+        sceneNotice('抛竿了, 盯着浮漂');
+        if (isOpen()) notice('抛竿了, 盯着浮漂');
+        return refresh();
       }
-      notice(r && r.reason === 'already_casting' ? '已经抛竿了' : '抛不了竿');
-      return load();
+      var why = r && r.reason === 'already_casting' ? '已经抛竿了' : '抛不了竿';
+      sceneNotice(why);
+      if (isOpen()) notice(why);
+      return refresh();
     }).catch(function (err) {
       busy = false;
       console.warn('[鱼塘] 抛竿失败', err);
-      notice('抛竿失败');
+      sceneNotice('抛竿失败');
     });
+    return true;
   }
 
   function doReel() {
     var store = hostStore();
-    if (!store || busy) return;
+    if (!store || busy) return false;
     busy = true;
     Promise.resolve(store.reelIn(POND_ID, 'user')).then(function (r) {
       busy = false;
+      bobber = null;
       if (r && r.ok) {
         var f = r.fish || {};
-        notice('钓到 ' + (f.name || '鱼') + (f.size ? ' ' + f.size + 'cm' : ''));
+        var msg = '钓到 ' + (f.name || '鱼') + (f.size ? ' ' + f.size + 'cm' : '');
+        sceneNotice(msg);
+        if (isOpen()) notice(msg);
         if (f.showOff) showCard(f);
-        return load();
+        return refresh();
       }
-      var why = { too_early: '收早了，鱼吓跑了', too_late: '收晚了，鱼跑了', not_casting: '还没抛竿' }[r && r.reason] || '没钓到';
-      notice(why);
-      return load();
+      var why = { too_early: '收早了, 鱼吓跑了', too_late: '收晚了, 鱼跑了', not_casting: '还没抛竿' }[r && r.reason] || '没钓到';
+      sceneNotice(why);
+      if (isOpen()) notice(why);
+      return refresh();
     }).catch(function (err) {
       busy = false;
       console.warn('[鱼塘] 收竿失败', err);
-      notice('收竿失败');
+      sceneNotice('收竿失败');
     });
-  }
-
-  function ripple() {
-    if (!els) return;
-    var water = els.body.querySelector('.fp2-water');
-    if (!water) return;
-    var r = document.createElement('div');
-    r.className = 'fp2-ripple go';
-    water.appendChild(r);
-    setTimeout(function () { if (r.parentNode) r.parentNode.removeChild(r); }, 1200);
+    return true;
   }
 
   /** 钓到大鱼 → 弹卡片 (用户要「满城炫耀」) */
@@ -505,20 +779,34 @@
     try {
       var scene = global.__roomScene;
       if (scene && typeof scene.publishNotice === 'function') {
-        scene.publishNotice('钓到一条 ' + (f.size || '') + 'cm 的' + (f.name || '鱼') + '！');
+        scene.publishNotice('钓到一条 ' + (f.size || '') + 'cm 的' + (f.name || '鱼') + '!');
       }
     } catch (e) { /* ignore */ }
   }
 
   // ---------------------------------------------------------------- 数据
 
+  function refresh() {
+    var store = hostStore();
+    if (!store) return Promise.resolve(null);
+    return Promise.resolve(store.getPond(POND_ID)).then(function (st) {
+      pondState = st;
+      if (isOpen()) render(st);
+      return st;
+    }).catch(function (err) {
+      console.warn('[鱼塘] 读不到', err);
+      return null;
+    });
+  }
+
   function load() {
     ensureDom();
     var store = hostStore();
     if (!store) { render(null); return Promise.resolve(); }
     return Promise.resolve(store.ensureShadow(POND_ID)).then(function (st) {
+      pondState = st;
       render(st);
-      lastPhase = st ? st.phase : '';
+      lastPhase = liveView(st).phase;
     }).catch(function (err) {
       console.warn('[鱼塘] 读不到', err);
       render(null);
@@ -534,34 +822,38 @@
       if (!store) return;
       Promise.resolve(store.getPond(POND_ID)).then(function (st) {
         if (!st || !els || els.root.hidden) return;
+        pondState = st;
+        var view = liveView(st);
         // 阶段变了 → 重画; 等待中只更新进度条
-        if (st.phase !== lastPhase) {
-          lastPhase = st.phase;
-          render(st);
-          if (st.phase === 'biting') notice('咬钩了！快收竿');
+        if (view.phase !== lastPhase) {
+          lastPhase = view.phase;
+          render(view);
+          if (view.phase === 'biting') {
+            notice('咬钩了! 快收竿');
+            sceneNotice('咬钩了! 快收竿');
+          }
         } else {
-          updateProgress(st);
+          updateProgress(view);
         }
       }).catch(function () { /* ignore */ });
-    }, 500);
+    }, 400);
   }
 
   function updateProgress(st) {
     if (!els) return;
+    st = liveView(st);
     var bar = els.body.querySelector('.fp2-bar');
     if (!bar) return;
     if (st.phase === 'waiting') {
       var i = bar.querySelector('i');
       if (i) i.style.width = progressPct(st).toFixed(1) + '%';
       var sub = els.body.querySelector('.fp2-status-sub');
-      if (sub) sub.textContent = '还要等 ' + fmtMs(st.biteInMs) + '。咬钩会有提示，那时候再收竿。';
+      if (sub) sub.textContent = '还要等 ' + fmtMs(st.biteInMs) + '。咬钩了池子上会冒提示, 那时点水面收竿。';
     } else if (st.phase === 'biting') {
       var i2 = bar.querySelector('i');
-      var cat = hostCatalog();
-      var win = (cat && cat.FISHING && cat.FISHING.biteWindowMs) || 3000;
-      if (i2) i2.style.width = Math.max(0, Math.min(100, (st.windowLeftMs / win) * 100)).toFixed(0) + '%';
+      if (i2) i2.style.width = Math.max(0, Math.min(100, (st.windowLeftMs / windowMs()) * 100)).toFixed(0) + '%';
       var sub2 = els.body.querySelector('.fp2-status-sub');
-      if (sub2) sub2.textContent = '只剩 ' + Math.ceil(st.windowLeftMs / 1000) + ' 秒 —— 现在点收竿！';
+      if (sub2) sub2.textContent = '只剩 ' + Math.ceil(st.windowLeftMs / 1000) + ' 秒 —— 现在点水面收竿!';
     }
   }
 
@@ -608,8 +900,8 @@
         var who = (detail.actor && detail.actor.state && detail.actor.state.displayName) || '他';
         var msg;
         if (r && r.ok && r.hit && r.fish) msg = '钓到一条 ' + r.fish.size + 'cm 的' + r.fish.name;
-        else if (r && r.ok && !r.hit) msg = '抛了一竿，鱼跑了';
-        else if (r && r.reason === 'cooldown') msg = '刚钓过，等一会儿';
+        else if (r && r.ok && !r.hit) msg = '抛了一竿, 鱼跑了';
+        else if (r && r.reason === 'cooldown') msg = '刚钓过, 等一会儿';
         else msg = '没钓成';
         detail.scene.publishNotice(who + msg);
       }
@@ -617,6 +909,7 @@
         detail.scene.restoreActorFootAnchor(detail.actor);
       }
       if (isOpen()) load();
+      else refresh();
     }).catch(function (err) { console.warn('[鱼塘] AI 钓鱼失败', err); });
   }
 
@@ -625,11 +918,44 @@
     close: close,
     isOpen: isOpen,
     reload: load,
+    onRoomReady: onRoomReady,
+    onRoomCleanup: onRoomCleanup,
     onFurnitureAction: onFurnitureAction,
+    tick: tick,
     status: function () {
       var store = hostStore();
       if (!store) return Promise.resolve(null);
       return Promise.resolve(store.getPond(POND_ID));
+    },
+    /** 给探针 / 调试用 */
+    _debug: {
+      tap: handleTap,
+      cast: doCast,
+      reel: doReel,
+      state: function () {
+        return {
+          room: scene ? scene.currentRoomId : null,
+          overlay: !!overlay,
+          visible: !!(overlay && overlay.container.visible),
+          promptVisible: !!(overlay && overlay.prompt && overlay.prompt.visible),
+          windowMs: windowMs(),
+          state: pondState ? {
+            phase: pondState.phase,
+            shadow: pondState.shadow ? pondState.shadow.type : null,
+            hasSession: !!pondState.session,
+            biteInMs: pondState.biteInMs,
+            windowLeftMs: pondState.windowLeftMs
+          } : null
+        };
+      },
+      /** 鱼池水面的世界坐标 (探针核对鱼影落点用) */
+      geometry: function () {
+        if (!scene) return null;
+        var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
+        var geo = entry ? pondGeometry(entry) : null;
+        if (!geo) return null;
+        return { center: geo.center, waterWidth: geo.waterWidth, top: geo.top };
+      }
     }
   };
 })(typeof window !== 'undefined' ? window : this);
