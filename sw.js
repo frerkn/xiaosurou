@@ -5219,7 +5219,17 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
 //   验: probe_fishpond_scene.mjs 30/30 (新增 shadow_life_3min / respawn_20to40s)。
 
-const CACHE_VERSION = 'v0.2.330.0';
+// v0.2.331.0 (2026-12-23 晚) —— 面板上不写脱钩概率
+//   【用户原话】「那个面板里面脱钩概率就不要写了」
+//   · 面板「怎么玩」里那行「收准了也偶尔会脱钩: 小影 70% / 中影 60% / 大影 50% / 特大影 20%」删掉。
+//   · 状态文案里「影子越大, 鱼越值钱, 也越容易脱钩」也去掉, 只留「影子越大, 鱼越值钱」。
+//   · 概率本身不变 (代码里照旧 70/60/50/20), 脱钩时那句「脱钩了…」也保留
+//     (用户上一轮明确要这个提示)。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.6->0.2.7。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
+//   验: probe_fishpond_scene.mjs 30/30。
+
+const CACHE_VERSION = 'v0.2.331.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
