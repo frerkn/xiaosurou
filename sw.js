@@ -5229,7 +5229,25 @@
 //   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
 //   验: probe_fishpond_scene.mjs 30/30。
 
-const CACHE_VERSION = 'v0.2.331.0';
+// v0.2.332.0 (2026-12-23 晚) —— 抛竿点击范围缩小 (点石头不再抛竿)
+//   【用户原话】「点岸边的石头（左边那个大石头也会抛竿）而不是出面板,
+//                你把抛竿的点击范围缩小一点, 稍微比石头范围小一圈, 不然老是误点」
+//   · 之前判定「点的是不是水面」用的是 back.png 里水面【外接矩形】算出来的椭圆 ——
+//     那个椭圆边上把岸边的石头 (尤其左边那块大石头) 也圈进去了 → 点石头也抛竿。
+//   · 改成【运行时把鱼池贴图的像素读出来, 按颜色挑出真正的水】做一张掩膜:
+//     石头 / 草 / 泥土都不在掩膜里 → 点它们 handleTap 返回 false,
+//     RoomScene 照旧弹面板 (看纪录), 不会误抛竿。
+//   · 掩膜再内缩一圈 (MASK_INSET=2 掩膜像素 = 8 贴图像素) ——「比石头范围小一圈」。
+//   · 掩膜建不起来时退回「缩小到 0.85 的椭圆」, 不至于整个点不了。
+//   · 贴图本身没改 → 不用改 furniture-manifest.json。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.7->0.3.0;
+//            room-host.js 0.4.19->0.4.20 (SANDBOX_URL ?v= 0.1.2->0.1.3);
+//            index.html 里 room-host.js ?v= 0.4.19->0.4.20。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   验: probe_pond_castarea.mjs 23/23 (新增: 掩膜建起来 / 石头点不到 / 点水面能抛竿);
+//       probe_fishpond_scene.mjs 30/30。
+
+const CACHE_VERSION = 'v0.2.332.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

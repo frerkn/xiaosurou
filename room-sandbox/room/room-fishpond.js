@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.7)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.3.0)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -20,6 +20,14 @@
  *      → FISHING.biteWindowMs 3000 → 1000 (modules/garden-catalog.js)
  *   D. 「那个鱼影看着太扯淡了, 能不能搞真实一点, 那种淡淡的黑影」
  *      → 鱼影改成水面上一团淡黑的鱼形影子 (椭圆身 + 摆动的尾), 不再用蓝灰渐变。
+ *   E. 「点岸边的石头（左边那个大石头也会抛竿）而不是出面板,
+ *      你把抛竿的点击范围缩小一点, 稍微比石头范围小一圈, 不然老是误点」
+ *      → 之前用【水面椭圆】判点击 —— 但那个椭圆是按水面【外接矩形】算的,
+ *        边上把岸边的石头 (尤其左边那块大石头) 也圈进去了 → 点石头也抛竿。
+ *      → 改成【运行时把贴图像素读出来, 按颜色挑出真正的水】做一张掩膜:
+ *        石头 / 草 / 泥土都不在掩膜里 → 点它们自然弹面板, 不会误抛竿;
+ *        掩膜再【内缩一圈】(MASK_INSET), 贴着水边那一圈模糊像素也不算。
+ *      → 掩膜建不起来 (图片读不出来) 时, 退回「缩小一圈的椭圆」, 不至于整个点不了。
  *
  * 【鱼影画在哪 —— 别写死坐标】
  *   鱼池贴图 back.png (900x1323) 里水面是个椭圆, 实测 (python 量像素, 见
@@ -27,6 +35,7 @@
  *   —— 都是【贴图比例】。
  *   世界坐标 = sprite.x + (u - originX) * texW * scaleX (Phaser 的 origin 也是比例)。
  *   所以鱼池挪了 / 缩放了, 鱼影每帧从 sprite 重算, 不会跑偏。
+ *   ⚠️ 这组椭圆现在只用来算【鱼影游动的范围】; 点哪儿算「水面」走【水面掩膜】(见 E)。
  *
  * 数据: GardenDB.ponds 表 (modules/garden-store.js)
  * 家具: garden-fish-pond-1 (花园里, 种子里 openPanel:"fishpond")
@@ -56,6 +65,21 @@
 
   /** 水面几何 (back.png 实测, 贴图比例) */
   var WATER = { cx: 0.5233, cy: 0.5026, rx: 0.3856, ry: 0.4331 };
+  /**
+   * 【可抛竿区域】= 贴图里真正的水 (掩膜), 不是那个外接椭圆。
+   *   椭圆边上把岸边的石头也圈进去了 (用户 2026-12-23 报「点大石头也会抛竿」),
+   *   所以改成运行时读贴图像素、按颜色挑出青蓝色的水:
+   *   石头/草/泥土都不在内 → 点它们走 RoomScene 的老路 (弹面板)。
+   */
+  var MASK_STEP = 4;        // 掩膜降采样倍率 (贴图 4px 取 1px) —— 掩膜越小越快
+  var MASK_INSET = 2;       // 内缩圈数 (掩膜像素) —— 「比石头范围小一圈」
+  var MASK_CLOSE = 2;       // 闭运算半径 (补水面高光打出来的洞)
+  var MASK_FALLBACK = 0.85; // 掩膜没建起来时, 椭圆缩到 0.85 当可抛竿范围
+  /** 鱼池贴图 (掩膜建不起来时的兜底路径, 和 furniture-manifest.json 里那条一致) */
+  var POND_TEXTURE_URL = 'room/assets/room-v2/game/furniture/fish-pond/back.png?v=pond2';
+  var waterMask = null;     // { w, h, data, cast, key }
+  var maskBuilding = false;
+  var maskTried = {};       // 试过但没建成的 key → 不再重试 (免得每帧重试)
   /** 鱼影长度 (相对水面【整宽】) */
   var SHADOW_LEN = { small: 0.095, mid: 0.14, big: 0.20, huge: 0.30 };
   /** 场景轮询节奏: 没在钓时慢一点, 在钓时快一点 */
@@ -274,12 +298,189 @@
     return (fp.y + fp.height) * 16 + 2;
   }
 
+  // ---------------------------------------------------------------- 水面掩膜
+
+  /**
+   * 这个像素是不是水 (青蓝色)。
+   *   判据和 python 量水面用的同一套 (见 _reports/pond_mask.py):
+   *   色相 150~205 (青蓝) + 饱和度不太低 + 明度够 → 水; 石头(灰)/草(绿)/土(褐) 都不是。
+   */
+  function isWaterPixel(r, g, b, a) {
+    if (a < 200) return false;
+    var mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    var mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    var d = mx - mn;
+    if (d <= 0) return false;
+    if (d / mx < 0.12) return false;     // 太灰 → 石头
+    if (mx < 72) return false;           // 太暗 → 阴影/缝
+    var hue;
+    if (mx === r) hue = 60 * (((g - b) / d) % 6);
+    else if (mx === g) hue = 60 * ((b - r) / d + 2);
+    else hue = 60 * ((r - g) / d + 4);
+    if (hue < 0) hue += 360;
+    return hue >= 150 && hue <= 205;
+  }
+
+  /** 涨 (方形半径 r) */
+  function dilateMask(src, w, h, r) {
+    var out = new Uint8Array(w * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        if (!src[y * w + x]) continue;
+        var x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+        var y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r);
+        for (var yy = y0; yy <= y1; yy++) {
+          for (var xx = x0; xx <= x1; xx++) out[yy * w + xx] = 1;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** 缩 (方形半径 r) —— 周围一圈都是 1 才留 1 */
+  function erodeMask(src, w, h, r) {
+    var out = new Uint8Array(w * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        if (!src[y * w + x]) continue;
+        var x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+        var y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r);
+        var ok = 1;
+        for (var yy = y0; yy <= y1 && ok; yy++) {
+          for (var xx = x0; xx <= x1; xx++) {
+            if (!src[yy * w + xx]) { ok = 0; break; }
+          }
+        }
+        out[y * w + x] = ok;
+      }
+    }
+    return out;
+  }
+
+  /** 闭运算 (先涨后缩) —— 把水面高光打出来的洞补上 */
+  function closeMask(src, w, h, r) {
+    return erodeMask(dilateMask(src, w, h, r), w, h, r);
+  }
+
+  /** 贴图像素 → 掩膜 (降采样 + 闭运算) */
+  function buildMaskData(pixels, w, h) {
+    var mw = Math.max(1, Math.ceil(w / MASK_STEP));
+    var mh = Math.max(1, Math.ceil(h / MASK_STEP));
+    var raw = new Uint8Array(mw * mh);
+    for (var my = 0; my < mh; my++) {
+      var y0 = my * MASK_STEP;
+      var y1 = Math.min(h, y0 + MASK_STEP);
+      for (var mx = 0; mx < mw; mx++) {
+        var x0 = mx * MASK_STEP;
+        var x1 = Math.min(w, x0 + MASK_STEP);
+        var hit = 0;
+        for (var y = y0; y < y1 && !hit; y++) {
+          for (var x = x0; x < x1; x++) {
+            var i = (y * w + x) * 4;
+            if (isWaterPixel(pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3])) {
+              hit = 1;
+              break;
+            }
+          }
+        }
+        raw[my * mw + mx] = hit;
+      }
+    }
+    var data = closeMask(raw, mw, mh, MASK_CLOSE);
+    // 可抛竿区域 = 水面再内缩一圈
+    var cast = erodeMask(data, mw, mh, MASK_INSET);
+    return { w: mw, h: mh, data: data, cast: cast };
+  }
+
+  /** 掩膜取样 (u/v 是贴图比例 0~1) */
+  function maskHit(data, w, h, u, v) {
+    var x = Math.floor(u * w);
+    var y = Math.floor(v * h);
+    if (x < 0 || y < 0 || x >= w || y >= h) return false;
+    return data[y * w + x] === 1;
+  }
+
+  /**
+   * 建水面掩膜 (一次性的)。
+   *   优先用 Phaser 已经加载好的那张图 (不用再发一次请求);
+   *   拿不到就自己 load 一遍; 都不行就退回椭圆 (maskTried 记住, 不再每帧重试)。
+   *
+   *   ⚠️ Phaser 4 (项目用的是 4.2.1) 的 texture.source 是【数组】,
+   *      真正的图在 source[0].image (HTMLImageElement);
+   *      Phaser 3 才是单个对象。两种都兼容一下。
+   */
+  function ensureWaterMask(entry) {
+    var sprite = entry && entry.sprite;
+    if (!sprite || !sprite.texture) return;
+    var frame = sprite.frame;
+    if (!frame || !frame.width || !frame.height) return;
+
+    var raw = sprite.texture.source;
+    var list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+    var src = null;
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      if (!s) continue;
+      if (s.width === frame.width && s.height === frame.height) { src = s; break; }
+      if (!src) src = s;
+    }
+    if (!src) return;
+
+    var key = (sprite.texture.key || '') + ':' + (frame.name || '') + ':' + frame.width + 'x' + frame.height;
+    if (waterMask && waterMask.key === key) return;
+    if (maskBuilding || maskTried[key]) return;
+
+    function build(drawable) {
+      maskBuilding = false;
+      try {
+        var fw = frame.width, fh = frame.height;
+        var cv = document.createElement('canvas');
+        cv.width = fw; cv.height = fh;
+        var ctx = cv.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(drawable, frame.x, frame.y, fw, fh, 0, 0, fw, fh);
+        var px = ctx.getImageData(0, 0, fw, fh).data;
+        var m = buildMaskData(px, fw, fh);
+        m.key = key;
+        waterMask = m;
+      } catch (e) {
+        console.warn('[鱼塘] 水面掩膜建不起来, 退回椭圆判定', e);
+        waterMask = null;
+        maskTried[key] = true;
+      }
+    }
+
+    // ① Phaser 已经加载好的那张图
+    var candidates = [];
+    if (src.canvas && src.canvas.width && src.canvas.height) candidates.push(src.canvas);
+    if (src.image && src.image.width && src.image.height) candidates.push(src.image);
+    for (var c = 0; c < candidates.length; c++) {
+      var cv0 = candidates[c];
+      if (!cv0) continue;
+      // 图得比这一帧还大, 否则 drawImage 取不到东西
+      if (cv0.width < frame.width || cv0.height < frame.height) continue;
+      maskBuilding = true;
+      build(cv0);
+      return;
+    }
+
+    // ② 自己 load 一遍 (Phaser 4 的 source.src 是空的 → 走这里)
+    var url = src.src || POND_TEXTURE_URL;
+    if (!url) { maskTried[key] = true; return; }
+    maskBuilding = true;
+    var img = new Image();
+    img.onload = function () { build(img); };
+    img.onerror = function () { maskBuilding = false; maskTried[key] = true; };
+    img.src = url;
+  }
+
   /**
    * 鱼池的水面在世界里长什么样 (每帧从 sprite 重算, 鱼池挪了/缩放了也不跑偏)。
    */
   function pondGeometry(entry) {
     var sprite = entry && entry.sprite;
     if (!sprite) return null;
+    // 掩膜没建好就建 (正常只建一次; 换了贴图会自动重建)
+    try { ensureWaterMask(entry); } catch (e) { /* ignore */ }
     var texW = (sprite.frame && sprite.frame.width) || 0;
     var texH = (sprite.frame && sprite.frame.height) || 0;
     if (!texW || !texH) return null;
@@ -297,18 +498,53 @@
     var c = toWorld(WATER.cx, WATER.cy);
     var rw = WATER.rx * texW * sx;   // 水平半径 (带符号, 镜像时也判得对)
     var rh = WATER.ry * texH * sy;
+    var spanX = texW * sx;
+    var spanY = texH * sy;
+
+    /** 世界坐标 → 贴图比例 (u/v) */
+    function toUV(wx, wy) {
+      return {
+        u: ox + (spanX ? (wx - sprite.x) / spanX : 0),
+        v: oy + (spanY ? (wy - sprite.y) / spanY : 0)
+      };
+    }
+    /** 椭圆兜底 (掩膜没建起来时用) */
+    function ellipseHit(wx, wy, k) {
+      var dx = (wx - c.x) / rw;
+      var dy = (wy - c.y) / rh;
+      return (dx * dx + dy * dy) <= k * k;
+    }
+
     return {
       toWorld: toWorld,
+      toUV: toUV,
       center: c,
       waterWidth: Math.abs(rw) * 2,
       top: sprite.y - Math.abs(texH * sy),
       // 水面半轴 (世界像素, 绝对值) —— 鱼影在池里游动时按这个算
       rx: Math.abs(rw),
       ry: Math.abs(rh),
+      /**
+       * 是不是【水】—— 按掩膜判 (石头/草/泥土都不算)。
+       * 掩膜还没建起来时退回椭圆。
+       */
       isWater: function (wx, wy) {
-        var dx = (wx - c.x) / rw;
-        var dy = (wy - c.y) / rh;
-        return (dx * dx + dy * dy) <= 1;
+        if (waterMask) {
+          var uv = toUV(wx, wy);
+          return maskHit(waterMask.data, waterMask.w, waterMask.h, uv.u, uv.v);
+        }
+        return ellipseHit(wx, wy, 1);
+      },
+      /**
+       * 能不能【抛竿】—— 水面再内缩一圈 (比石头范围小一圈)。
+       * 点岸边石头时这里是 false → handleTap 返回 false → RoomScene 照旧弹面板。
+       */
+      isCastArea: function (wx, wy) {
+        if (waterMask) {
+          var uv = toUV(wx, wy);
+          return maskHit(waterMask.cast, waterMask.w, waterMask.h, uv.u, uv.v);
+        }
+        return ellipseHit(wx, wy, MASK_FALLBACK);
       }
     };
   }
@@ -584,6 +820,8 @@
     if (!scene) return;
     var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
     if (!entry) return;               // 花园里没这件家具 (老存档?) → 不管
+    // 建水面掩膜 (点哪儿算「水面」全靠它) —— 读贴图像素, 只做一次
+    try { ensureWaterMask(entry); } catch (e) { console.warn('[鱼塘] 水面掩膜起不来', e); }
     try {
       var holder = scene.add.container(0, 0).setDepth(pondDepth(entry)).setVisible(false);
       var g = scene.add.graphics();
@@ -602,7 +840,9 @@
   }
 
   /**
-   * 点鱼池 —— 命中水面就钓鱼, 点到石头就让 RoomScene 照旧弹面板 (看纪录)。
+   * 点鱼池 —— 点到【水】就钓鱼, 点到石头/岸边就让 RoomScene 照旧弹面板 (看纪录)。
+   *   2026-12-23 用户: 「点岸边的石头（左边那个大石头也会抛竿）而不是出面板」
+   *   → 可抛竿区域改用【水面掩膜】(比水面内缩一圈), 石头点了不抛竿, 走弹面板。
    */
   function handleTap(furnitureId, worldPoint) {
     if (furnitureId !== POND_ID) return false;
@@ -610,9 +850,11 @@
     var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
     if (!entry) return false;
     var geo = pondGeometry(entry);
-    if (!geo || !geo.isWater(worldPoint.x, worldPoint.y)) return false;
+    if (!geo) return false;
     var st = liveView(pondState);
     if (st.session) {
+      // 已经在钓 → 点水面就收竿 (点石头 → 弹面板)
+      if (!geo.isWater(worldPoint.x, worldPoint.y)) return false;
       if (st.phase === 'biting') { doReel(); return true; }
       if (st.phase === 'waiting') {
         // 还没咬钩 → 别乱点水面, 只提示 (点坏了鱼, 太冤)
@@ -623,6 +865,8 @@
       doReel();
       return true;
     }
+    // 没在钓 → 只有【可抛竿区域】(水面内缩一圈)才算抛竿, 点岸边石头 → 弹面板
+    if (!geo.isCastArea(worldPoint.x, worldPoint.y)) return false;
     if (st.shadow) { doCast(); return true; }
     return false;                    // 没鱼影 → 照旧弹面板
   }
@@ -1126,6 +1370,39 @@
         var geo = entry ? pondGeometry(entry) : null;
         if (!geo) return null;
         return { center: geo.center, waterWidth: geo.waterWidth, rx: geo.rx, ry: geo.ry, top: geo.top };
+      },
+      /** 贴图比例 (u/v) → 世界坐标 (探针点某个贴图像素用) */
+      toWorld: function (u, v) {
+        var entry = scene && scene.furniture ? scene.furniture.get(POND_ID) : null;
+        var geo = entry ? pondGeometry(entry) : null;
+        if (!geo) return null;
+        return geo.toWorld(u, v);
+      },
+      /** 某个世界坐标是不是水 / 能不能抛竿 (探针用) */
+      hitTest: function (wx, wy) {
+        var entry = scene && scene.furniture ? scene.furniture.get(POND_ID) : null;
+        var geo = entry ? pondGeometry(entry) : null;
+        if (!geo) return null;
+        return {
+          water: geo.isWater(wx, wy),
+          cast: geo.isCastArea(wx, wy),
+          maskReady: !!waterMask
+        };
+      },
+      /** 水面掩膜状态 (探针用) */
+      maskInfo: function () {
+        if (!waterMask) return { ready: false };
+        return { ready: true, w: waterMask.w, h: waterMask.h, key: waterMask.key };
+      },
+      /** 掩膜像素统计 (水多少 / 可抛竿多少) */
+      maskStats: function () {
+        if (!waterMask) return { ready: false };
+        var wp = 0, cp = 0;
+        for (var i = 0; i < waterMask.data.length; i++) {
+          if (waterMask.data[i]) wp++;
+          if (waterMask.cast[i]) cp++;
+        }
+        return { ready: true, waterPx: wp, castPx: cp, w: waterMask.w, h: waterMask.h };
       },
       /** 鱼影此刻游到哪了 (世界坐标) —— 探针验「影子真的会动」用 */
       shadowPos: function () {
