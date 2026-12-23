@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.3)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.4)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -192,7 +192,7 @@
     '#room-fishpond .fp2-lotus-btn.on{background:linear-gradient(90deg,#ffb877,#f0713f);border-color:#ffd0a8;color:#fff;box-shadow:0 3px 9px rgba(220,120,60,.34);}',
     '#room-fishpond .fp2-lotus-btn[disabled]{opacity:.45;box-shadow:none;cursor:default;}',
     // —— 场景里的「种碗中」条 (不开面板也能退出种植) ——
-    '#room-fishpond-lotus-bar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:81;display:none;align-items:center;gap:10px;padding:7px 8px 7px 16px;border-radius:999px;background:rgba(26,50,60,.92);color:#fff;font-size:12.5px;font-weight:700;white-space:nowrap;box-shadow:0 8px 22px rgba(16,44,54,.45);font-family:ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;}',
+    '#room-fishpond-lotus-bar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:20;display:none;align-items:center;gap:10px;padding:7px 8px 7px 16px;border-radius:999px;background:rgba(26,50,60,.92);color:#fff;font-size:12.5px;font-weight:700;white-space:nowrap;box-shadow:0 8px 22px rgba(16,44,54,.45);font-family:ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;}',
     '#room-fishpond-lotus-bar.on{display:flex;}',
     '#room-fishpond-lotus-bar button{padding:5px 14px;border-radius:999px;border:0;background:linear-gradient(90deg,#ffb877,#f0713f);color:#fff;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 2px 6px rgba(220,120,60,.4);}',
     '#room-fishpond .fp2-picks{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;}',
@@ -306,7 +306,11 @@
     lotusDone.addEventListener('click', function () { setLotusMode(false); });
     lotusBar.appendChild(lotusBarTxt);
     lotusBar.appendChild(lotusDone);
-    document.body.appendChild(lotusBar);
+    // 挂在 #room-game (画布容器, position:relative) 里, 贴【画面内】底部。
+    //   ⚠️ 别 fixed 到 body 底部 —— 那会压住底下的相机滑块 / 建造模式 / 聊天输入框
+    //   (用户 2026-12-23 提的效果问题: 退出条挡住聊天框就没法打字了)。
+    var barHost = document.getElementById('room-game') || document.body;
+    barHost.appendChild(lotusBar);
 
     els = {
       root: root, panel: panel, body: body,

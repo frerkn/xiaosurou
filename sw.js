@@ -5320,8 +5320,19 @@
 //        probe_pond_castarea 23/23、probe_pond_click_e2e 8/8、
 //        probe_pond_fish_stays 22/22、probe_fishpond_scene 30/30、
 //        probe_fishpond 37/37、probe_fish_face PASS、check_pond_play 6/6。
+//
+// ── v0.2.339.0: 「种碗中」退出条挪进画布里, 别压住底部聊天框 ──
+//   截图验收时发现: 退出条原来是 fixed 到 body 底部 → 正好压在相机滑块 /
+//   建造模式 / 聊天输入框那一行 (手机上直接挡住打字框)。用户反馈过
+//   「别做多余的东西挡路」, 这里改成挂进 #room-game (画布容器,
+//   position:relative) 里, absolute 贴【画面内】底部, 不碰页面底部 UI。
+//   ?v= bump: room-fishpond 0.5.3->0.5.4、room-host 0.4.25->0.4.26
+//            (SANDBOX_URL 0.1.8->0.1.9)。
+//   ⚠️ CACHE_VERSION 必须 bump: room-fishpond.js / room-host.js /
+//     room-sandbox/index.html 都在预缓存清单里。
+//   验: probe_lotus.mjs 39/39 + 截图 shot_lotus_bar.mjs (退出条在画布内底部)。
 
-const CACHE_VERSION = 'v0.2.338.0';
+const CACHE_VERSION = 'v0.2.339.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
