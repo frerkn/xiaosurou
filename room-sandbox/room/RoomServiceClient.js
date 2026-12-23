@@ -291,6 +291,41 @@ async function readVaseStatus() {
 }
 
 /**
+ * 鱼塘现状 (2026-12-23)
+ *   AI 要知道「现在什么时段 / 水面有没有鱼影 / 能不能钓」。
+ */
+async function readFishPondStatus() {
+  try {
+    const w = (typeof window !== "undefined") ? window : globalThis;
+    let host = w;
+    try {
+      if (w.parent && w.parent !== w && w.parent.GardenStore) host = w.parent;
+    } catch (e) { /* 跨域就用自己的 */ }
+    const store = host.GardenStore;
+    if (!store || typeof store.getPond !== "function") return null;
+    const st = await store.getPond("garden-fish-pond-1");
+    const catalog = host.GardenCatalog || w.GardenCatalog;
+    const hour = new Date().getHours();
+    const live = (catalog && Array.isArray(catalog.FISH))
+      ? catalog.FISH.filter((f) => catalog.fishTimeOk(f.time, hour)).map((f) => f.name)
+      : [];
+    return {
+      shadow: st.shadow ? { type: st.shadow.type, typeName: st.shadow.typeName, fishKey: st.shadow.fishKey } : null,
+      phase: st.phase,
+      biteInMs: st.biteInMs,
+      windowLeftMs: st.windowLeftMs,
+      total: st.total,
+      biggest: st.biggest,
+      hour: hour,
+      liveFish: live
+    };
+  } catch (e) {
+    console.warn("[小屋] 鱼塘读不到", e);
+    return null;
+  }
+}
+
+/**
  * 堆肥箱现状 (2026-12-22 S6)
  *   AI 要知道「有几份厨余 / 能不能投料 / 能不能取肥」，
  *   不然它做了一堆菜也不知道能换肥。
@@ -939,6 +974,7 @@ export class RoomServiceClient {
     const cookStatus = await readCookStatus();
     const vaseStatus = await readVaseStatus();
     const compostStatus = await readCompostStatus();
+    const fishPondStatus = await readFishPondStatus();
     for (const bundleRoom of bundleRooms) {
       const roomId = bundleRoom.roomId;
       const initial = scene.cache?.json?.get(`room-${roomId}-initial`);
@@ -988,7 +1024,7 @@ export class RoomServiceClient {
     // 2026-12-20 S3: 库存挂在 houseMap 顶层, 宿主拼提示词时用
     // 2026-12-22 S5: 花瓶 + 现在能插的花 + 花瓶里现在插着什么
     // 2026-12-23: 花种清单 (有哪些花可以种) —— 花箱空着的时候 AI 也得知道
-    return { rooms, cook: cookStatus, vase: vaseStatus, compost: compostStatus, flowerCatalog };
+    return { rooms, cook: cookStatus, vase: vaseStatus, compost: compostStatus, flowerCatalog, fishPond: fishPondStatus };
   }
 
   /**

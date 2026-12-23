@@ -386,6 +386,24 @@
     return lines.join('\n');
   }
 
+  /** 鱼塘 → 给 AI 看的一段 (2026-12-23) */
+  function formatFishPondStatus(fp) {
+    if (!fp) return '';
+    const lines = ['【鱼塘】(花园里 garden-fish-pond-1)'];
+    const h = Number.isFinite(Number(fp.hour)) ? Number(fp.hour) : new Date().getHours();
+    const period = (h >= 5 && h < 9) ? '清晨' : (h >= 9 && h < 11) ? '上午'
+      : (h >= 11 && h < 15) ? '中午' : (h >= 15 && h < 18) ? '下午' : '夜里';
+    lines.push('- 现在是' + period + '（' + h + ' 点），这个时段能钓：'
+      + ((fp.liveFish && fp.liveFish.length) ? fp.liveFish.join('、') : '（没有鱼）'));
+    if (fp.shadow) lines.push('- 水面上有个' + (fp.shadow.typeName || '鱼影') + '，可以抛竿。');
+    else if (fp.phase === 'waiting') lines.push('- 你抛的那竿还在等咬钩（约 ' + Math.ceil((fp.biteInMs || 0) / 1000) + ' 秒）。');
+    else if (fp.phase === 'biting') lines.push('- 咬钩了！只剩 ' + Math.ceil((fp.windowLeftMs || 0) / 1000) + ' 秒，快用 fish 收竿。');
+    else lines.push('- 水面暂时没有鱼影。');
+    lines.push('- 鱼影越大越稀有：小影鲫鱼 / 中影鲤鱼·鲶鱼 / 大影鲈鱼·鲷鱼 / 特大影金枪鱼。');
+    lines.push('- 你钓鱼不看卡时机，按影子稀有度掷成功率（小影 50%，特大影 10%），每个塘 5 分钟一竿。');
+    return lines.join('\n');
+  }
+
   /** 堆肥箱 → 给 AI 看的一段 (2026-12-22 S6 堆肥) */
   function formatCompostStatus(cp) {
     if (!cp) return '';
@@ -891,6 +909,8 @@ ${(p && p.compostText) || ''}
 
 ${(p && p.flowerText) || ''}
 
+${(p && p.fishText) || ''}
+
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
 1. **必须挑一件事做, 只能挑一个**: 要么挑一个房间 + 那间房里一件东西的交互,
    要么（宠物饿了的时候）去喂宠物。
@@ -976,7 +996,8 @@ ${(p && p.flowerText) || ''}
       cookText: formatCookStatus(window.gardenRoomCookStatus ? window.gardenRoomCookStatus() : null),
       vaseText: formatVaseStatus(window.gardenRoomVaseStatus ? window.gardenRoomVaseStatus() : null),
       compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null),
-      flowerText: formatFlowerCatalog(window.gardenRoomFlowerCatalog ? window.gardenRoomFlowerCatalog() : null)
+      flowerText: formatFlowerCatalog(window.gardenRoomFlowerCatalog ? window.gardenRoomFlowerCatalog() : null),
+      fishText: formatFishPondStatus(window.gardenRoomFishPondStatus ? window.gardenRoomFishPondStatus() : null)
     });
 
     const messages = [

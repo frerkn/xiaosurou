@@ -212,6 +212,118 @@
     { key: 'fish_tuna',     name: '金枪鱼', cat: 'fish', shadow: 'huge',  time: 'night',   aiRate: 0.30, sizeMin: 60, sizeMax: 120, desc: '特大影子，夜里才有' },
   ];
 
+  // ============================================================
+  // 2.5 钓鱼 (2026-12-23)
+  // ============================================================
+  //
+  // 【用户拍板】
+  //   「人类用户就看影子下杆，AI 直接等够时间看概率？那这个钓到鱼的概率不能太大了，
+  //     普通鱼也只能有 50 概率才行」+「人类钓直接看收杆技巧，收得准就有，收不准就没有」
+  //   → 人类：卡 3 秒咬钩窗口，收准了必中（不看概率）。
+  //   → AI：同样的等待时间，按影子的稀有度掷成功率（普通鱼也只有 50%）。
+  //   +「那个 5-10 秒的等待时间也太短了，至少 20 秒起」
+  //   → 全部等待区间整体拉长：小影 20~40 秒，特大影 3~6 分钟。
+  //
+  // 【玩法】(学动物森友会: 看鱼影 → 抛竿 → 等咬钩 → 立刻收竿)
+  //   ① 水面每 5~10 秒冒一个鱼影, 同时最多 2 个
+  //   ② 影子大小决定鱼种池, 也决定「要等多久才咬钩」
+  //   ③ 咬钩后 3 秒内点收竿 → 中; 早了/晚了 → 鱼跑
+  //   ④ 稀有鱼/大鱼 → 弹卡片 + 房间播报 + 记「本塘纪录」(用户要「满城炫耀」)
+  const FISHING = {
+    /** 鱼影四档: 刷新权重 / 咬钩等待区间(毫秒) / AI 成功率 */
+    shadows: [
+      { key: 'small', name: '小影',   weight: 45, wait: [20000, 40000],   aiRate: 0.50 },
+      { key: 'mid',   name: '中影',   weight: 32, wait: [40000, 90000],   aiRate: 0.35 },
+      { key: 'big',   name: '大影',   weight: 17, wait: [90000, 180000],  aiRate: 0.22 },
+      { key: 'huge',  name: '特大影', weight: 6,  wait: [180000, 360000], aiRate: 0.10 }
+    ],
+    /** 咬钩后多久内必须收竿 (人类靠这个, 不是概率) */
+    biteWindowMs: 3000,
+    /** 鱼影多久没人理就游走 */
+    shadowLifeMs: 30000,
+    /** 水面同时最多几个鱼影 */
+    maxShadows: 2,
+    /** 补一个鱼影的间隔 */
+    respawnMs: [5000, 10000],
+    /** AI 每个池塘多久能钓一竿 (防止它无限刷) */
+    aiCooldownMs: 5 * 60000
+  };
+
+  /** 某个小时的鱼种是否出没 */
+  function fishTimeOk(time, hour) {
+    var h = Number(hour);
+    if (Number.isNaN(h)) h = new Date().getHours();
+    switch (time) {
+      case 'morning': return h >= 5 && h < 9;
+      case 'noon': return h >= 11 && h < 15;
+      case 'night': return h >= 18 || h < 5;
+      case 'day':
+      default: return h >= 9 && h < 18;
+    }
+  }
+
+  /** 按影子档位 + 当前时段挑一条鱼 (返回 FISH 里的一条) */
+  function pickFishByShadow(shadowKey, hour) {
+    var pool = FISH.filter(function (f) { return f.shadow === shadowKey; });
+    if (!pool.length) return null;
+    var live = pool.filter(function (f) { return fishTimeOk(f.time, hour); });
+    var list = live.length ? live : pool;     // 这个时段没有 → 用同档的保底
+    // 权重用 aiRate (越大越常见)
+    var total = list.reduce(function (a, f) { return a + (Number(f.aiRate) || 0.5); }, 0) || 1;
+    var r = Math.random() * total;
+    for (var i = 0; i < list.length; i += 1) {
+      r -= (Number(list[i].aiRate) || 0.5);
+      if (r <= 0) return list[i];
+    }
+    return list[list.length - 1];
+  }
+
+  /** 掷一个鱼影 (档位 + 鱼种 + 位置) */
+  function rollShadow(now) {
+    var total = FISHING.shadows.reduce(function (a, s) { return a + s.weight; }, 0) || 1;
+    var r = Math.random() * total;
+    var pick = FISHING.shadows[FISHING.shadows.length - 1];
+    for (var i = 0; i < FISHING.shadows.length; i += 1) {
+      r -= FISHING.shadows[i].weight;
+      if (r <= 0) { pick = FISHING.shadows[i]; break; }
+    }
+    var fish = pickFishByShadow(pick.key);
+    if (!fish) return null;
+    var t = now || Date.now();
+    return {
+      type: pick.key,
+      typeName: pick.name,
+      fishKey: fish.key,
+      // 水面位置用百分比 (面板按容器大小换算)
+      x: 0.18 + Math.random() * 0.64,
+      y: 0.28 + Math.random() * 0.42,
+      spawnAt: t
+    };
+  }
+
+  /** 这一档鱼影要等多少毫秒才咬钩 */
+  function biteDelayMs(shadowKey) {
+    var s = FISHING.shadows.filter(function (x) { return x.key === shadowKey; })[0];
+    var range = (s && s.wait) || [20000, 40000];
+    return Math.round(range[0] + Math.random() * (range[1] - range[0]));
+  }
+
+  /** 这条鱼能长多大 (cm) —— 偏向中小个体, 大的是少数 */
+  function rollFishSize(fishKey) {
+    var f = ITEMS[fishKey];
+    if (!f) return 0;
+    var lo = Number(f.sizeMin) || 1;
+    var hi = Number(f.sizeMax) || lo;
+    var biased = Math.pow(Math.random(), 1.8);
+    return Math.round((lo + (hi - lo) * biased) * 10) / 10;
+  }
+
+  /** 这条鱼算不算「值得炫耀」(大影/特大影) */
+  function isShowOffFish(fishKey) {
+    var f = ITEMS[fishKey];
+    return !!(f && (f.shadow === 'big' || f.shadow === 'huge'));
+  }
+
   /**
    * 厨房常备 —— **不占库存、不扣数量**，只是菜谱里可以写的东西。
    * 没有这一层, 菜谱只能是「水果拼盘」那种不像菜的组合（没油没盐没蛋做不了番茄炒蛋）。
@@ -776,6 +888,7 @@
 
   const api = {
     CROPS, FISH, PANTRY, FERT, FERT_BY_KEY, RECIPES, BOUQUETS, ITEMS, CAT_NAME,
+    FISHING, fishTimeOk, pickFishByShadow, rollShadow, biteDelayMs, rollFishSize, isShowOffFish,
     STAGE_KEYS, STAGE_KEYS_VEG, STAGE_KEYS_FLOWER, STAGE_NAMES,
     REGROW_RATIO, FERT_BONUS, FERT_MAX_PER_ROUND, FERT_MAX_PER_STAGE, FERT_INITIAL_GIFT,
     FERT_GIFT_KEY, PLOT_SLOTS,

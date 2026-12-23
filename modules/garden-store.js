@@ -28,7 +28,7 @@
   'use strict';
 
   var DB_NAME = 'GardenDB';
-  var DB_VERSION = 3;   // 2026-12-22: 新增 compost 表 (堆肥箱) —— 必须升版本才会建表
+  var DB_VERSION = 4;   // 2026-12-23: 新增 ponds 表 (鱼塘) —— 必须升版本才会建表
 
   // 表结构: 一次声明齐 (改动走 version(N).stores({...全部...}), 不能只写增量)
   var TABLES = {
@@ -52,7 +52,9 @@
     // 插花成品
     arrangements: '++id, key, createdAt',
     // 堆肥箱 (2026-12-22): 一条记录, 记住攒了几份厨余 / 哪次投料在发酵
-    compost: '&id, updatedAt'
+    compost: '&id, updatedAt',
+    // 鱼塘 (2026-12-23): 一条记录一个塘, 记住鱼影 / 正在钓的那一竿 / 本塘纪录
+    ponds: '&id, updatedAt'
   };
 
   var CAT_ORDER = ['veg', 'fruit', 'flower', 'fish', 'dish', 'arr'];
@@ -596,6 +598,246 @@
     return { ok: true, state: await getCompost(), items: granted };
   }
 
+  // ---------------------------------------------------------------- 鱼塘 (2026-12-23)
+
+  /**
+   * 鱼塘现状。
+   *
+   * 记录形状 (ponds 表, 一条一个塘):
+   *   { id, updatedAt,
+   *     shadow: { type, typeName, fishKey, x, y, spawnAt } | null,   // 水面上的鱼影
+   *     session: { fishKey, shadowType, castAt, biteAt, phase } | null, // 正在钓的那一竿
+   *     lastAiAt: 0,                                                 // AI 上次钓的时刻
+   *     biggest: { itemKey, size, at, by } | null,                    // 本塘最大的一条
+   *     total: 0 }                                                    // 一共钓到几条
+   */
+  async function getPond(pondId) {
+    var id = pondId || 'garden-fish-pond-1';
+    var row = await withDb(function (d) { return d.ponds.get(id); });
+    var rec = row || { id: id, updatedAt: 0 };
+    var now = Date.now();
+    var cat = catalog();
+    var fishing = (cat && cat.FISHING) || { shadowLifeMs: 30000, maxShadows: 2, respawnMs: [5000, 10000] };
+
+    // ① 鱼影过期 → 游走
+    var shadow = rec.shadow || null;
+    if (shadow && now - (Number(shadow.spawnAt) || 0) > fishing.shadowLifeMs) shadow = null;
+
+    // ② 正在钓的那一竿: 判断现在处于「等咬钩 / 咬钩窗口 / 已经错过」
+    var session = rec.session || null;
+    var phase = 'idle';
+    var biteInMs = 0;
+    var windowLeftMs = 0;
+    if (session) {
+      var biteAt = Number(session.biteAt) || 0;
+      if (now < biteAt) {
+        phase = 'waiting';
+        biteInMs = biteAt - now;
+      } else if (now <= biteAt + (fishing.biteWindowMs || 3000)) {
+        phase = 'biting';
+        windowLeftMs = (biteAt + (fishing.biteWindowMs || 3000)) - now;
+      } else {
+        phase = 'missed';
+      }
+    }
+
+    return {
+      id: id,
+      shadow: shadow,
+      session: session,
+      phase: phase,
+      biteInMs: biteInMs,
+      windowLeftMs: windowLeftMs,
+      lastAiAt: Number(rec.lastAiAt) || 0,
+      biggest: rec.biggest || null,
+      total: Number(rec.total) || 0,
+      updatedAt: Number(rec.updatedAt) || 0
+    };
+  }
+
+  /** 补一个鱼影 (水面最多 maxShadows 个; 没有就掷一个) */
+  async function ensureShadow(pondId) {
+    var id = pondId || 'garden-fish-pond-1';
+    var cat = catalog();
+    var fishing = (cat && cat.FISHING) || { maxShadows: 2, respawnMs: [5000, 10000] };
+    var st = await getPond(id);
+    if (st.shadow) return st;
+    var now = Date.now();
+    var sh = (cat && cat.rollShadow) ? cat.rollShadow(now) : null;
+    if (!sh) return st;
+    await withDb(async function (d) {
+      var row = await d.ponds.get(id);
+      var rec = row || { id: id };
+      rec.shadow = sh;
+      rec.updatedAt = now;
+      await d.ponds.put(rec);
+    });
+    return getPond(id);
+  }
+
+  /**
+   * 抛竿 —— 把鱼影变成「正在钓的那一竿」。
+   * @returns {Promise<{ok:boolean, reason?:string, state?:object}>}
+   */
+  async function castLine(pondId) {
+    var id = pondId || 'garden-fish-pond-1';
+    var cat = catalog();
+    var st = await getPond(id);
+    if (st.session) return { ok: false, reason: 'already_casting', state: st };
+    if (!st.shadow) return { ok: false, reason: 'no_shadow', state: st };
+    var now = Date.now();
+    var delay = (cat && cat.biteDelayMs) ? cat.biteDelayMs(st.shadow.type) : 20000;
+    var session = {
+      fishKey: st.shadow.fishKey,
+      shadowType: st.shadow.type,
+      castAt: now,
+      biteAt: now + delay,
+      phase: 'waiting'
+    };
+    await withDb(async function (d) {
+      var row = await d.ponds.get(id);
+      var rec = row || { id: id };
+      rec.session = session;
+      rec.shadow = null;          // 抛竿后鱼影消失 (鱼被钩住了)
+      rec.updatedAt = now;
+      await d.ponds.put(rec);
+    });
+    return { ok: true, state: await getPond(id) };
+  }
+
+  /**
+   * 收竿 —— 【人类靠这个】: 咬钩后 3 秒内收才算中, 早了/晚了鱼跑。
+   * @returns {Promise<{ok:boolean, reason?:string, fish?:object, state?:object}>}
+   */
+  async function reelIn(pondId, by) {
+    var id = pondId || 'garden-fish-pond-1';
+    var cat = catalog();
+    var st = await getPond(id);
+    if (!st.session) return { ok: false, reason: 'not_casting', state: st };
+    if (st.phase === 'waiting') {
+      // 收早了 → 吓跑
+      await withDb(async function (d) {
+        var row = await d.ponds.get(id);
+        var rec = row || { id: id };
+        rec.session = null;
+        rec.updatedAt = Date.now();
+        await d.ponds.put(rec);
+      });
+      return { ok: false, reason: 'too_early', state: await getPond(id) };
+    }
+    if (st.phase === 'missed') {
+      await withDb(async function (d) {
+        var row = await d.ponds.get(id);
+        var rec = row || { id: id };
+        rec.session = null;
+        rec.updatedAt = Date.now();
+        await d.ponds.put(rec);
+      });
+      return { ok: false, reason: 'too_late', state: await getPond(id) };
+    }
+    // 咬钩窗口内 → 中鱼
+    var fish = (cat && cat.ITEMS) ? cat.ITEMS[st.session.fishKey] : null;
+    var size = (cat && cat.rollFishSize) ? cat.rollFishSize(st.session.fishKey) : 0;
+    var who = by || 'user';
+    var now = Date.now();
+    var showOff = (cat && cat.isShowOffFish) ? cat.isShowOffFish(st.session.fishKey) : false;
+    var record = null;
+    await withDb(async function (d) {
+      var row = await d.ponds.get(id);
+      var rec = row || { id: id };
+      var total = (Number(rec.total) || 0) + 1;
+      var biggest = rec.biggest || null;
+      if (!biggest || size > (Number(biggest.size) || 0)) {
+        biggest = { itemKey: st.session.fishKey, size: size, at: now, by: who };
+        record = biggest;
+      }
+      rec.session = null;
+      rec.total = total;
+      rec.biggest = biggest;
+      rec.updatedAt = now;
+      await d.ponds.put(rec);
+    });
+    await addItem(st.session.fishKey, 1);
+    // 记一条钓鱼日志
+    await withDb(async function (d) {
+      await d.fishLog.put({ itemKey: st.session.fishKey, size: size, caughtAt: now, by: who });
+    });
+    return {
+      ok: true,
+      fish: { itemKey: st.session.fishKey, name: fish ? fish.name : st.session.fishKey,
+        size: size, showOff: showOff },
+      record: record,
+      state: await getPond(id)
+    };
+  }
+
+  /**
+   * AI 钓鱼 —— 它不会卡 3 秒窗口, 所以按影子稀有度掷成功率。
+   *   【用户 2026-12-23】「普通鱼也只能有 50 概率才行」→ 小影 50%, 越大越难。
+   *   每个塘有冷却, 防止它无限刷。
+   */
+  async function aiFish(pondId) {
+    var id = pondId || 'garden-fish-pond-1';
+    var cat = catalog();
+    var fishing = (cat && cat.FISHING) || { aiCooldownMs: 5 * 60000 };
+    var st = await getPond(id);
+    var now = Date.now();
+    if (st.session) return { ok: false, reason: 'already_casting', state: st };
+    if (now - (Number(st.lastAiAt) || 0) < (fishing.aiCooldownMs || 0)) {
+      return { ok: false, reason: 'cooldown', state: st };
+    }
+    var sh = st.shadow;
+    if (!sh) {
+      // 没有鱼影 → 先补一个再钓 (AI 自己找鱼影)
+      st = await ensureShadow(id);
+      sh = st.shadow;
+    }
+    if (!sh) return { ok: false, reason: 'no_shadow', state: st };
+    var cfg = (fishing.shadows || []).filter(function (s) { return s.key === sh.type; })[0];
+    var rate = (cfg && typeof cfg.aiRate === 'number') ? cfg.aiRate : 0.5;
+    var hit = Math.random() < rate;
+    var fish = (cat && cat.ITEMS) ? cat.ITEMS[sh.fishKey] : null;
+    var size = (cat && cat.rollFishSize) ? cat.rollFishSize(sh.fishKey) : 0;
+    var showOff = (cat && cat.isShowOffFish) ? cat.isShowOffFish(sh.fishKey) : false;
+    await withDb(async function (d) {
+      var row = await d.ponds.get(id);
+      var rec = row || { id: id };
+      rec.shadow = null;
+      rec.lastAiAt = now;
+      rec.updatedAt = now;
+      if (hit) {
+        rec.total = (Number(rec.total) || 0) + 1;
+        if (!rec.biggest || size > (Number(rec.biggest.size) || 0)) {
+          rec.biggest = { itemKey: sh.fishKey, size: size, at: now, by: 'ai' };
+        }
+      }
+      await d.ponds.put(rec);
+    });
+    if (hit) {
+      await addItem(sh.fishKey, 1);
+      await withDb(async function (d) {
+        await d.fishLog.put({ itemKey: sh.fishKey, size: size, caughtAt: now, by: 'ai' });
+      });
+    }
+    return {
+      ok: true,
+      hit: hit,
+      fish: hit ? { itemKey: sh.fishKey, name: fish ? fish.name : sh.fishKey, size: size, showOff: showOff } : null,
+      state: await getPond(id)
+    };
+  }
+
+  /**
+   * 最近的钓鱼记录 (面板「最近钓到」用)。
+   */
+  async function listFishLog(limit) {
+    var n = Math.max(1, Number(limit) || 5);
+    var rows = await withDb(function (d) { return d.fishLog.toArray(); });
+    if (!rows || !rows.length) return [];
+    rows.sort(function (a, b) { return (Number(b.caughtAt) || 0) - (Number(a.caughtAt) || 0); });
+    return rows.slice(0, n);
+  }
+
   // ---------------------------------------------------------------- 作物 / 地块 / meta
 
   /**
@@ -874,6 +1116,35 @@
     startCompost: startCompost,
     collectCompost: collectCompost,
     migrateLegacyFert: migrateLegacyFertNow,
+    // 2026-12-23 鱼塘
+    getPond: getPond,
+    ensureShadow: ensureShadow,
+    castLine: castLine,
+    reelIn: reelIn,
+    aiFish: aiFish,
+    listFishLog: listFishLog,
+    /** 探针用: 直接改鱼塘记录 (造鱼影 / 快进咬钩时间) */
+    _debugSetPond: function (id, patch) {
+      return withDb(async function (d) {
+        var row = await d.ponds.get(id);
+        var rec = row || { id: id };
+        Object.keys(patch || {}).forEach(function (k) { rec[k] = patch[k]; });
+        rec.updatedAt = Date.now();
+        await d.ponds.put(rec);
+        return rec;
+      });
+    },
+    /** 探针用: 把当前这一竿的咬钩时间往前/往后拨几秒 */
+    _debugAdvanceBite: function (id, seconds) {
+      return withDb(async function (d) {
+        var row = await d.ponds.get(id);
+        if (!row || !row.session) return null;
+        row.session.biteAt = Date.now() + (Number(seconds) || 0) * 1000;
+        row.updatedAt = Date.now();
+        await d.ponds.put(row);
+        return row.session.biteAt;
+      });
+    },
     /**
      * 调试钩子 (探针用, 不参与正式逻辑)。
      *   hours: 把当前这炉的 startedAt 往前拨几小时 —— 免得等 12 小时才能验「取肥」。

@@ -252,6 +252,38 @@
   }
 
   /**
+   * 鱼塘 → 给 AI 看的一段 (2026-12-23)
+   *   AI 要能自己决定「现在该不该去钓鱼」，以及知不知道现在能钓到什么。
+   */
+  function formatFishPondStatus(fp) {
+    if (!fp) return '';
+    var lines = ['# 鱼塘（花园里，garden-fish-pond-1）'];
+    var hour = Number(fp.hour);
+    var h = (Number.isFinite(hour) ? hour : new Date().getHours());
+    var period = (h >= 5 && h < 9) ? '清晨' : (h >= 9 && h < 11) ? '上午'
+      : (h >= 11 && h < 15) ? '中午' : (h >= 15 && h < 18) ? '下午' : '夜里';
+    lines.push('- 现在是' + period + '（' + h + ' 点）。这个时段能钓到：'
+      + ((fp.liveFish && fp.liveFish.length) ? fp.liveFish.join('、') : '（这个时段没有鱼）'));
+    if (fp.shadow) {
+      lines.push('- 水面上现在有个' + (fp.shadow.typeName || '鱼影')
+        + '（' + (fp.shadow.fishKey || '') + '）。');
+    } else if (fp.phase === 'waiting') {
+      lines.push('- 你抛的那一竿还在等咬钩（约 ' + Math.ceil((fp.biteInMs || 0) / 1000) + ' 秒）。');
+    } else if (fp.phase === 'biting') {
+      lines.push('- 咬钩了！只剩 ' + Math.ceil((fp.windowLeftMs || 0) / 1000) + ' 秒，快用 fish 收竿。');
+    } else {
+      lines.push('- 水面暂时没有鱼影，过几秒再看。');
+    }
+    lines.push('- 鱼影越大越稀有也越难：小影=鲫鱼，中影=鲤鱼/鲶鱼，大影=鲈鱼/鲷鱼，特大影=金枪鱼。');
+    lines.push('- 鲶鱼和金枪鱼只在夜里出，鲈鱼清晨/傍晚，鲷鱼中午。');
+    if (fp.biggest) {
+      lines.push('- 本塘最大纪录：' + (fp.biggest.size || '?') + 'cm（' + (fp.biggest.by === 'ai' ? '你钓的' : '用户钓的') + '），一共 ' + (fp.total || 0) + ' 条。');
+    }
+    lines.push('- 钓鱼用 interaction "fish"；AI 不看卡时机，按鱼影稀有度掷成功率（小影 50%，特大影只有 10%），每个塘 5 分钟一竿。');
+    return lines.join('\n');
+  }
+
+  /**
    * 堆肥箱 → 给 AI 看的一段 (2026-12-22 S6, 2026-12-23 重做)
    *   AI 得知道「有几份厨余、能不能取肥」，不然它做了一堆菜也不知道能换肥。
    *   2026-12-23: 加了暴击 / 保底 / 概率表, 而且 AI 自己也能去投料取肥。
@@ -340,6 +372,8 @@
   var cachedCookStatus = null;
   var cachedVaseStatus = null;
   var cachedCompostStatus = null;
+  /** 2026-12-23: 鱼塘现状 (houseMap 顶层带回来的) */
+  var cachedFishPondStatus = null;
   /** 2026-12-23: 花箱可种的花品种清单 (houseMap 顶层带回来的) */
   var cachedFlowerCatalog = null;
 
@@ -981,6 +1015,13 @@
       lines.push(compostHint);
     }
 
+    // ---- ③.8b 鱼塘 (2026-12-23) ----
+    var fishHint = formatFishPondStatus(cachedFishPondStatus);
+    if (fishHint) {
+      lines.push('');
+      lines.push(fishHint);
+    }
+
     // ---- ③.9 花箱能种的花品种 (2026-12-23) ----
     //   花箱空着的时候也要列 —— 否则 AI 根本不知道能种什么, 用户问「种什么好」它答不上来。
     var flowerHint = formatFlowerCatalog(cachedFlowerCatalog);
@@ -1136,6 +1177,8 @@
             cachedVaseStatus = hm.state.vase || null;
             // 2026-12-22 S6: 堆肥箱
             cachedCompostStatus = hm.state.compost || null;
+            // 2026-12-23: 鱼塘现状
+            cachedFishPondStatus = hm.state.fishPond || null;
             // 2026-12-23: 花箱可种的花品种 (花箱空着也列出来)
             cachedFlowerCatalog = hm.state.flowerCatalog || null;
           }
@@ -2221,6 +2264,8 @@
       cachedVaseStatus = r.state.vase || null;
       // 2026-12-22 S6: 堆肥箱
       cachedCompostStatus = r.state.compost || null;
+      // 2026-12-23: 鱼塘现状
+      cachedFishPondStatus = r.state.fishPond || null;
       // 2026-12-23: 花箱可种的花品种
       cachedFlowerCatalog = r.state.flowerCatalog || null;
     }
@@ -2245,6 +2290,11 @@
   /** 花箱可种的花品种 (2026-12-23) —— 自主生活那条线用 */
   global.gardenRoomFlowerCatalog = function () {
     return cachedFlowerCatalog;
+  };
+
+  /** 鱼塘现状 (2026-12-23) */
+  global.gardenRoomFishPondStatus = function () {
+    return cachedFishPondStatus;
   };
 
   /**

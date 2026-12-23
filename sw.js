@@ -5058,7 +5058,35 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件 + garden-store/garden-catalog/RoomScene 都在预缓存清单里。
 //   验: _reports/probe_fert_v2.mjs。
 
-const CACHE_VERSION = 'v0.2.322.0';
+// v0.2.323.0 (2026-12-23) —— 鱼塘 (钓鱼)
+//   【用户原话】
+//     「要不咱们把鱼塘做了再推？」
+//     「有没有什么钓鱼游戏可以参考规则的？」
+//     「AB式AI能玩吗？几秒钓一条鱼也太简单了，都这样钓鱼佬就不至于钓到大鱼满城炫耀了」
+//     「人类用户就看影子下杆，AI 直接等够时间看概率？那这个钓到鱼的概率不能太大了，
+//       普通鱼也只能有 50 概率才行」+「人类钓直接看收杆技巧，收得准就有，收不准就没有」
+//     「那个 5-10 秒的等待时间也太短了，至少 20 秒起」
+//     「面板里最好给人类用户写个玩法说明，不然会懵逼的」
+//     「鱼池的图呢？我都没看见鱼池怎么调」→ 已放好 (garden-fish-pond-1, 用户调完的 1802,1321, scale 0.56)
+//   【玩法】(学动物森友会: 看鱼影 → 抛竿 → 等咬钩 → 3 秒内收竿)
+//     · 水面每 5~10 秒冒鱼影, 同时最多 2 个
+//     · 影子四档: 小影(鲫鱼, 20~40 秒) / 中影(鲤鱼·鲶鱼, 40~90 秒) /
+//       大影(鲈鱼·鲷鱼, 90~180 秒) / 特大影(金枪鱼, 3~6 分钟)
+//     · 咬钩后 3 秒窗口, 收早/收晚鱼跑 —— 人类靠时机, 不看概率
+//     · AI 按影子稀有度掷成功率: 50% / 35% / 22% / 10%, 每塘 5 分钟一竿
+//     · 时段生效: 鲶鱼·金枪鱼夜里, 鲈鱼清晨/傍晚, 鲷鱼中午
+//     · 大影/特大影 → 弹卡片 + 房间播报 + 本塘纪录 (用户要「满城炫耀」)
+//   【鱼影怎么画】不用美术素材 —— 面板里纯 DOM 画 (椭圆鱼身 + 三角尾巴 + 摆动动画),
+//     四种影子只有大小/时长不同。以后想换风格只改 CSS。
+//   【数据】GardenDB 升 v4 新增 ponds 表; fishLog 记每次渔获。
+//   ?v= bump: index.html room-host 0.4.16->0.4.17、room-proactive 0.3.4->0.3.5;
+//            room-sandbox/index.html 新增 room-fishpond.js 0.1.1;
+//            room/main.js RoomScene pose107->pose108、RoomServiceClient store15->store16;
+//            RoomScene initial-state.json v=71->72 (鱼池/花箱/秋千/花瓶新摆位)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件 + garden-store/garden-catalog/RoomScene 都在预缓存清单里。
+//   验: _reports/probe_fishpond.mjs。
+
+const CACHE_VERSION = 'v0.2.323.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

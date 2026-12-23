@@ -128,12 +128,12 @@
     {
       "id": "garden-flower-box-h1",
       "position": {
-        "x": 1136,
-        "y": 576
+        "x": 1242,
+        "y": 593
       },
       "footprint": {
-        "x": 64,
-        "y": 28,
+        "x": 71,
+        "y": 29,
         "width": 15,
         "height": 8
       },
@@ -185,12 +185,12 @@
     {
       "id": "garden-flower-box-h2",
       "position": {
-        "x": 1428,
-        "y": 581
+        "x": 1532,
+        "y": 591
       },
       "footprint": {
-        "x": 82,
-        "y": 29,
+        "x": 89,
+        "y": 30,
         "width": 15,
         "height": 8
       },
@@ -299,11 +299,11 @@
     {
       "id": "garden-flower-box-h3",
       "position": {
-        "x": 1715,
+        "x": 1826,
         "y": 585
       },
       "footprint": {
-        "x": 100,
+        "x": 107,
         "y": 29,
         "width": 15,
         "height": 8
@@ -383,7 +383,10 @@
         }
       ],
       "interactiveLayer": "back",
-      "interactions": ["compost_add", "compost_collect"],
+      "interactions": [
+        "compost_add",
+        "compost_collect"
+      ],
       "textureState": "idle",
       "openPanel": "compost",
       "actionScale": 1,
@@ -404,11 +407,11 @@
     {
       "id": "garden-swing-1",
       "position": {
-        "x": 829,
-        "y": 613
+        "x": 864,
+        "y": 608
       },
       "footprint": {
-        "x": 37,
+        "x": 39,
         "y": 35,
         "width": 32,
         "height": 3
@@ -499,6 +502,44 @@
         "width": 32,
         "height": 3
       }
+    },
+    {
+      "id": "garden-fish-pond-1",
+      "position": {
+        "x": 1802,
+        "y": 1321
+      },
+      "footprint": {
+        "x": 97,
+        "y": 36,
+        "width": 32,
+        "height": 46
+      },
+      "asset": "fish-pond",
+      "type": "furniture",
+      "label": "鱼池",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-fish-pond-back",
+          "role": "back",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 0.56,
+            "scaleX": 0.56,
+            "scaleY": 0.56
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "interactions": [
+        "fish"
+      ],
+      "textureState": "idle",
+      "openPanel": "fishpond",
+      "actionScale": 1,
+      "blocking": true
     }
   ],
   "doors": [

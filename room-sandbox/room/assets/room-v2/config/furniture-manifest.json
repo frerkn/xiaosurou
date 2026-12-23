@@ -44,11 +44,8 @@
     "v2-washbasin-back": "room/assets/room-v2/game/furniture/washbasin/back.png",
     "v2-bath-rug-back": "room/assets/room-v2/game/furniture/bath-rug/back.png",
     "v2-flower-pot-back": "room/assets/room-v2/game/furniture/flower-pot/back.png",
-
     "v2-study-desk-back": "room/assets/room-v2/game/furniture/study-desk/back.webp",
-
     "v2-fridge-back": "room/assets/room-v2/game/furniture/fridge/back.png?v=fridge7",
-
     "v2-veg-plot-idle": "room/assets/room-v2/game/furniture/veg-plot/idle.png?v=plot3",
     "v2-veg-plot-tilled": "room/assets/room-v2/game/furniture/veg-plot/tilled.png?v=plot3",
     "v2-veg-sprout": "room/assets/room-v2/game/furniture/veg-plot/sprout.png?v=plot3",
@@ -90,6 +87,7 @@
     "v2-flower-bloom-delphinium": "room/assets/room-v2/game/furniture/flower-box/bloom-delphinium.png?v=fp2",
     "v2-flower-bloom-freesia": "room/assets/room-v2/game/furniture/flower-box/bloom-freesia.png?v=fp2",
     "v2-flower-bloom-dusty_miller": "room/assets/room-v2/game/furniture/flower-box/bloom-dusty_miller.png?v=fp2",
-    "v2-flower-bloom-eucalyptus": "room/assets/room-v2/game/furniture/flower-box/bloom-eucalyptus.png?v=fp2"
+    "v2-flower-bloom-eucalyptus": "room/assets/room-v2/game/furniture/flower-box/bloom-eucalyptus.png?v=fp2",
+    "v2-fish-pond-back": "room/assets/room-v2/game/furniture/fish-pond/back.png?v=pond2"
   }
 }

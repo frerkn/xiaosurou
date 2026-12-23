@@ -1,5 +1,5 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose107";
-import { RoomServiceClient } from "./RoomServiceClient.js?v=store15";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose108";
+import { RoomServiceClient } from "./RoomServiceClient.js?v=store16";
 
 const Phaser = globalThis.Phaser;
 const loading = document.getElementById("room-loading");
