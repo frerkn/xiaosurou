@@ -5247,7 +5247,26 @@
 //   验: probe_pond_castarea.mjs 23/23 (新增: 掩膜建起来 / 石头点不到 / 点水面能抛竿);
 //       probe_fishpond_scene.mjs 30/30。
 
-const CACHE_VERSION = 'v0.2.332.0';
+// v0.2.333.0 (2026-12-23 晚) —— 鱼影不再游到岸边的石头上
+//   【用户原话】「鱼也经常游到石头上还在游」
+//   · 鱼影游动的范围还是老椭圆 (比真水面宽) → 鱼游到岸边的石头上。
+//   · 改成用【水面掩膜的离岸距离】(倒角距离变换) 来约束:
+//     鱼身中心必须离岸 >= 余量 (身子 + 外圈淡影 + 尾巴都得在水里),
+//     撞岸就退回来 + 换个方向 (贴着岸滑过去, 不会原地打转)。
+//   · 出生点落在石头上 (老坐标) → 出生时拉回水里。
+//   · 余量有上限 (39 掩膜像素): 池子就那么大, 特大影整条塞进去只剩一条细缝,
+//     它会一直撞岸 → 给个上限让它还能游得开 (尾巴偶尔擦到岸, 约 3% 的时间)。
+//   · 贴图本身没改 → 不用改 furniture-manifest.json。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.3.0->0.4.0;
+//            room-host.js 0.4.20->0.4.21 (SANDBOX_URL ?v= 0.1.3->0.1.4);
+//            index.html 里 room-host.js ?v= 0.4.20->0.4.21。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   验: probe_pond_fish_stays.mjs 24/24 (四档鱼各连游 3 分钟, 身子/头全程在水里),
+//       probe_fish_face.mjs PASS (角度跨度 116 度, 方向变化 5/11 —— 不再原地打转),
+//       probe_pond_castarea.mjs 23/23、probe_fishpond_scene.mjs 30/30、
+//       probe_fishpond.mjs 37/37、check_pond_play.mjs 6/6。
+
+const CACHE_VERSION = 'v0.2.333.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

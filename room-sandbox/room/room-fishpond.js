@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.3.0)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.4.0)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -28,6 +28,12 @@
  *        石头 / 草 / 泥土都不在掩膜里 → 点它们自然弹面板, 不会误抛竿;
  *        掩膜再【内缩一圈】(MASK_INSET), 贴着水边那一圈模糊像素也不算。
  *      → 掩膜建不起来 (图片读不出来) 时, 退回「缩小一圈的椭圆」, 不至于整个点不了。
+ *   F. 「鱼也经常游到石头上还在游」
+ *      → 鱼影游动的范围还是老椭圆 (比真水面宽) → 鱼游到岸边的石头上。
+ *      → 用同一张掩膜算【离岸距离】(倒角距离变换):
+ *        鱼身中心必须离岸 >= 1.05 倍身长 (身子 + 外圈淡影 + 尾巴都得在水里),
+ *        撞岸就退回来 + 掉头; 出生点落在石头上就拉到水里。
+ *        (实测: 池子最深处 76 掩膜像素, 四档鱼都放得下 —— 特大影也有 3000 多个格子可游)
  *
  * 【鱼影画在哪 —— 别写死坐标】
  *   鱼池贴图 back.png (900x1323) 里水面是个椭圆, 实测 (python 量像素, 见
@@ -74,6 +80,7 @@
   var MASK_STEP = 4;        // 掩膜降采样倍率 (贴图 4px 取 1px) —— 掩膜越小越快
   var MASK_INSET = 2;       // 内缩圈数 (掩膜像素) —— 「比石头范围小一圈」
   var MASK_CLOSE = 2;       // 闭运算半径 (补水面高光打出来的洞)
+  var MASK_DIST_INF = 4096; // 距离变换的「无穷大」(×16 定点 → 256 掩膜像素, 够用了)
   var MASK_FALLBACK = 0.85; // 掩膜没建起来时, 椭圆缩到 0.85 当可抛竿范围
   /** 鱼池贴图 (掩膜建不起来时的兜底路径, 和 furniture-manifest.json 里那条一致) */
   var POND_TEXTURE_URL = 'room/assets/room-v2/game/furniture/fish-pond/back.png?v=pond2';
@@ -362,7 +369,7 @@
     return erodeMask(dilateMask(src, w, h, r), w, h, r);
   }
 
-  /** 贴图像素 → 掩膜 (降采样 + 闭运算) */
+  /** 贴图像素 → 掩膜 (降采样 + 闭运算 + 离岸距离) */
   function buildMaskData(pixels, w, h) {
     var mw = Math.max(1, Math.ceil(w / MASK_STEP));
     var mh = Math.max(1, Math.ceil(h / MASK_STEP));
@@ -389,7 +396,59 @@
     var data = closeMask(raw, mw, mh, MASK_CLOSE);
     // 可抛竿区域 = 水面再内缩一圈
     var cast = erodeMask(data, mw, mh, MASK_INSET);
-    return { w: mw, h: mh, data: data, cast: cast };
+    // 离岸距离 (鱼影靠它保证整条鱼待在水里)
+    var dist = maskDistance(data, mw, mh);
+    var best = { x: 0.5, y: 0.5, d: 0 };
+    for (var k = 0; k < dist.length; k++) {
+      if (dist[k] > best.d && dist[k] < MASK_DIST_INF) {
+        best.d = dist[k];
+        best.x = ((k % mw) + 0.5) / mw;
+        best.y = (Math.floor(k / mw) + 0.5) / mh;
+      }
+    }
+    return { w: mw, h: mh, data: data, cast: cast, dist: dist, best: best, texW: w, texH: h };
+  }
+
+  /**
+   * 倒角距离变换: 每个水面像素【离岸多远】(×16 定点, 单位=掩膜像素)。
+   *   石头/草那一侧算 0, 往水里每进一格加 1 (斜着加 1.414)。
+   *   鱼影要整条待在水里 → 就靠这个数当「安全半径」。
+   */
+  function maskDistance(data, w, h) {
+    var INF = MASK_DIST_INF;
+    var A = 16;      // 1.0
+    var B = 23;      // 1.4142
+    var d = new Uint16Array(w * h);
+    for (var i = 0; i < d.length; i++) d[i] = data[i] ? INF : 0;
+    // 正向: 上/左
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var v = d[y * w + x];
+        if (!v) continue;
+        if (x > 0) v = Math.min(v, d[y * w + x - 1] + A);
+        if (y > 0) {
+          v = Math.min(v, d[(y - 1) * w + x] + A);
+          if (x > 0) v = Math.min(v, d[(y - 1) * w + x - 1] + B);
+          if (x < w - 1) v = Math.min(v, d[(y - 1) * w + x + 1] + B);
+        }
+        d[y * w + x] = v;
+      }
+    }
+    // 反向: 下/右
+    for (var y2 = h - 1; y2 >= 0; y2--) {
+      for (var x2 = w - 1; x2 >= 0; x2--) {
+        var v2 = d[y2 * w + x2];
+        if (!v2) continue;
+        if (x2 < w - 1) v2 = Math.min(v2, d[y2 * w + x2 + 1] + A);
+        if (y2 < h - 1) {
+          v2 = Math.min(v2, d[(y2 + 1) * w + x2] + A);
+          if (x2 < w - 1) v2 = Math.min(v2, d[(y2 + 1) * w + x2 + 1] + B);
+          if (x2 > 0) v2 = Math.min(v2, d[(y2 + 1) * w + x2 - 1] + B);
+        }
+        d[y2 * w + x2] = v2;
+      }
+    }
+    return d;
   }
 
   /** 掩膜取样 (u/v 是贴图比例 0~1) */
@@ -585,7 +644,8 @@
    */
   var SWIM_MIN_SPEED = 0.085;      // 归一化单位/秒 (水面半径 = 1)
   var SWIM_MAX_SPEED = 0.150;
-  var SWIM_EDGE = 0.92;            // 最远能游到哪 (留一点边, 不游到石头上)
+  var SWIM_EDGE = 0.92;            // 最远能游到哪 (没掩膜时的兜底)
+  var SWIM_MARGIN_MAX = 39;        // 离岸余量上限 (掩膜像素) —— 池子就那么大, 别把鱼关死
   var TURN_MIN_MS = 3500;
   var TURN_MAX_MS = 9000;
 
@@ -595,10 +655,78 @@
     return [sh && sh.spawnAt, sh && sh.type, sh && sh.x, sh && sh.y].join('|');
   }
 
+  /**
+   * 这条鱼要离岸多远 (掩膜像素) —— 身子 + 外圈淡影 + 尾巴都得在水里。
+   *   鱼画出来: 中心往前 0.5*len (身子), 往后 0.9*len (尾巴), 外圈淡影 0.775*len。
+   *   → 原则上取 0.9*len, 但池子就那么大 —— 特大影整条塞进去只剩一条细缝,
+   *     它会一直撞岸、老改方向 (看着像原地打转) → 给个上限, 让它还能游得开。
+   */
+  function swimMargin(sh) {
+    if (!waterMask) return 0;
+    var lenTex = 2 * WATER.rx * waterMask.texW * (SHADOW_LEN[sh && sh.type] || 0.1);
+    var m = (lenTex * 0.9) / MASK_STEP + 2;
+    return Math.min(m, SWIM_MARGIN_MAX);
+  }
+
+  /** 这个位置 (椭圆归一化坐标) 离岸够不够远 */
+  function swimSpotOK(u, v, margin) {
+    if (!waterMask) return true;
+    var tx = WATER.cx + u * WATER.rx;
+    var ty = WATER.cy + v * WATER.ry;
+    var mx = Math.floor(tx * waterMask.w);
+    var my = Math.floor(ty * waterMask.h);
+    if (mx < 0 || my < 0 || mx >= waterMask.w || my >= waterMask.h) return false;
+    return waterMask.dist[my * waterMask.w + mx] >= margin * 16;
+  }
+
+  /** 照这个方向走一步, 会不会踩到岸 */
+  function dirStepOK(s, dir, dt, margin) {
+    var du = Math.cos(dir) * s.speed * dt;
+    var dv = Math.sin(dir) * s.speed * dt * 0.85;
+    return swimSpotOK(s.u + du, s.v + dv, margin);
+  }
+
+  /**
+   * 撞岸了 → 换个方向 (像鱼碰到岸边掉头)。
+   *   先【顺着原来的方向偏一点】(贴着岸滑过去), 再试掉头, 最后才随机。
+   *   (一撞就完全随机 → 鱼会原地打转, 看着像一根横线在抖)
+   */
+  function pickFreeDir(s, dt, margin) {
+    var tries = [
+      s.dir + 0.6, s.dir - 0.6, s.dir + 1.2, s.dir - 1.2,
+      s.dir + Math.PI + (Math.random() - 0.5) * 1.2
+    ];
+    for (var i = 0; i < 6; i += 1) tries.push(Math.random() * Math.PI * 2);
+    for (var j = 0; j < tries.length; j += 1) {
+      if (dirStepOK(s, tries[j], dt, margin)) return tries[j];
+    }
+    return s.dir;        // 都走不通 → 先原地不动
+  }
+
+  /**
+   * 把位置拉到水里 —— 往「最深的水点」方向找最近的一个合法点。
+   *   (库里那个位置可能是老坐标, 落在岸边的石头上)
+   */
+  function snapToWater(u, v, margin) {
+    if (!waterMask) return { u: u, v: v };
+    if (swimSpotOK(u, v, margin)) return { u: u, v: v };
+    var b = waterMask.best;
+    var bu = (b.x - WATER.cx) / WATER.rx;
+    var bv = (b.y - WATER.cy) / WATER.ry;
+    for (var t = 0; t <= 1.0001; t += 0.04) {
+      var tu = u + (bu - u) * t;
+      var tv = v + (bv - v) * t;
+      if (swimSpotOK(tu, tv, margin)) return { u: tu, v: tv };
+    }
+    return { u: bu, v: bv };
+  }
+
   function swimStateFor(sh) {
     var key = swimKeyOf(sh);
     if (swim && swim.key === key) return swim;
     var base = shadowUV0(sh);
+    // 库里那个位置可能是老坐标 (落在石头上) → 先拉到水里
+    if (waterMask) base = snapToWater(base.u, base.v, swimMargin(sh));
     swim = {
       key: key,
       u: base.u,
@@ -623,17 +751,45 @@
       s.turnAt = s.lastNow + TURN_MIN_MS + Math.random() * (TURN_MAX_MS - TURN_MIN_MS);
     }
     s.lastNow = nowMs;
-    s.u += Math.cos(s.dir) * s.speed * dt;
-    s.v += Math.sin(s.dir) * s.speed * dt * 0.85;
-    // 撞到水面边 → 夹回来 + 掉头 (带一点随机, 不会每次都是正后方)
-    var r = Math.sqrt(s.u * s.u + s.v * s.v);
+    var du = Math.cos(s.dir) * s.speed * dt;
+    var dv = Math.sin(s.dir) * s.speed * dt * 0.85;
+    var nu = s.u + du;
+    var nv = s.v + dv;
+    if (waterMask) {
+      // 整条鱼都得在水里 → 撞岸就退回来 + 掉头 (用户: 「鱼也经常游到石头上还在游」)
+      var m = swimMargin(sh);
+      if (!swimSpotOK(s.u, s.v, m)) {
+        // 当前位置本身就不合法 (掩膜比鱼影晚建好时会有) → 先拉回来
+        var snapped = snapToWater(s.u, s.v, m);
+        s.u = snapped.u; s.v = snapped.v;
+      }
+      if (swimSpotOK(nu, nv, m)) {
+        s.u = nu; s.v = nv;
+      } else {
+        // 二分: 这一步最远能走到哪 (贴着石头也别踩上去)
+        var lo = 0, hi = 1, bestT = 0;
+        for (var i = 0; i < 12; i += 1) {
+          var mid = (lo + hi) / 2;
+          if (swimSpotOK(s.u + du * mid, s.v + dv * mid, m)) { bestT = mid; lo = mid; }
+          else hi = mid;
+        }
+        s.u += du * bestT;
+        s.v += dv * bestT;
+        // 撞岸 → 换个方向 (别只是原路掉头, 那看着像一根横线在平移)
+        s.dir = pickFreeDir(s, dt, m);
+        s.turnAt = nowMs + TURN_MIN_MS + Math.random() * 3000;
+      }
+      return s;
+    }
+    // 没掩膜 → 老规矩: 椭圆边缘夹回来 + 掉头
+    var r = Math.sqrt(nu * nu + nv * nv);
     if (r > SWIM_EDGE) {
       var k = SWIM_EDGE / r;
-      s.u *= k;
-      s.v *= k;
+      nu *= k; nv *= k;
       s.dir = s.dir + Math.PI + (Math.random() - 0.5) * 0.9;
       s.turnAt = nowMs + TURN_MIN_MS + Math.random() * 3000;
     }
+    s.u = nu; s.v = nv;
     return s;
   }
 
@@ -1413,6 +1569,39 @@
         var s = swimStateFor(pondState.shadow);
         var p = uvToWorld(geo, s);
         return { x: p.x, y: p.y, u: s.u, v: s.v, dir: s.dir };
+      },
+      /**
+       * 鱼影此刻的位置 +【身子/头/尾/淡影外圈】分别在不在水里。
+       *   探针验「鱼不会游到石头上」用 (用户 2026-12-23: 「鱼也经常游到石头上还在游」)
+       */
+      fishPos: function () {
+        if (!scene || !pondState || !pondState.shadow) return null;
+        var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
+        var geo = entry ? pondGeometry(entry) : null;
+        if (!geo) return null;
+        var sh = pondState.shadow;
+        var s = swimStateFor(sh);
+        var p = uvToWorld(geo, s);
+        var len = geo.waterWidth * (SHADOW_LEN[sh.type] || 0.1);
+        // 世界方向 (水面是竖椭圆, u/v 尺度不同, 不能直接拿 dir 当角度)
+        var wdx = Math.cos(s.dir) * geo.rx;
+        var wdy = Math.sin(s.dir) * geo.ry;
+        var wl = Math.sqrt(wdx * wdx + wdy * wdy) || 1;
+        wdx /= wl; wdy /= wl;
+        function at(k) {
+          return { x: p.x + wdx * len * k, y: p.y + wdy * len * k };
+        }
+        var head = at(0.5);        // 身子前缘
+        var halo = at(0.775);      // 外圈淡影
+        var tail = at(-0.9);       // 尾巴尖
+        return {
+          x: p.x, y: p.y, u: s.u, v: s.v, dir: s.dir,
+          len: len, margin: swimMargin(sh),
+          bodyWater: geo.isWater(p.x, p.y),
+          headWater: geo.isWater(head.x, head.y),
+          haloWater: geo.isWater(halo.x, halo.y),
+          tailWater: geo.isWater(tail.x, tail.y)
+        };
       },
       /**
        * 探针用: 手动推进游动 n 秒 (不依赖帧率, 免得 headless 下 rAF 太慢)。
