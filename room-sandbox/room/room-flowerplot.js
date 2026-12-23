@@ -86,10 +86,15 @@
     return orient === 'v' ? (config.targetSizeV || [600, 900]) : (config.targetSizeH || [1200, 600]);
   }
 
+  /**
+   * 底图: 只有【没翻过土】才用 idle, 其它状态一律用 tilled (土色深、翻过的)。
+   * ⚠️ 以前写的是 `state === PLOT_TILLED ? 'tilled' : 'idle'`, 而种上苗之后地块状态是
+   *    'sown' —— 于是幼苗被画在【未翻土】的浅色底图上, 看着像种在干土里 (用户 2026-12-23 实测)。
+   */
   function bottomAlias(box, state) {
     var orient = box.orient;
     var map = (config.bottoms || {})[orient] || {};
-    return map[state === PLOT_TILLED ? 'tilled' : 'idle'] || map.idle;
+    return (state === PLOT_IDLE || !state ? map.idle : map.tilled) || map.idle;
   }
 
   function plotScale(box) {

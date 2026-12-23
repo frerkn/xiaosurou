@@ -353,6 +353,34 @@
     return lines.join('\n');
   }
 
+  /**
+   * 花箱能种的花品种 → 给 AI 看的一段 (2026-12-23)
+   *   【用户原话】「今天种花发现 AI 不知道有哪些品种的花种可以种,
+   *     想询问他的意见种什么也不行」
+   *   花箱空着的时候以前一个字都不提 → AI 完全不知道能种什么。
+   */
+  function formatFlowerCatalog(flower) {
+    if (!flower || !Array.isArray(flower.varieties) || !flower.varieties.length) return '';
+    const lines = ['【花园的花箱】能种这些花'];
+    lines.push('- 可种品种（' + flower.varieties.length + ' 种，括号里是开花要多久 / 每坑几朵 / 能收几次）：');
+    lines.push(flower.varieties.map(function (v) {
+      const h = Number(v.growHours) || 0;
+      const hs = h < 24 ? (h + ' 小时') : ((h / 24).toFixed(1) + ' 天');
+      return (v.name || v.key) + '（' + v.key + '，约 ' + hs + ' / 每坑 ' + (Number(v.yield) || 1)
+        + ' 朵 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
+    }).join('、'));
+    const boxes = Array.isArray(flower.boxes) ? flower.boxes : [];
+    if (boxes.length) {
+      const STATE_CN = { idle: '还没翻土', tilled: '翻好土了、空着', sown: '已经种上了' };
+      lines.push('- 四个花箱现在：' + boxes.map(function (b) {
+        return (b.label || b.id) + ' ' + (STATE_CN[b.state] || b.state);
+      }).join('；') + '。');
+    }
+    lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水/施肥/收花。');
+    lines.push('- 用户问「种点什么好」时，就照上面这份品种单给建议。');
+    return lines.join('\n');
+  }
+
   /** 堆肥箱 → 给 AI 看的一段 (2026-12-22 S6 堆肥) */
   function formatCompostStatus(cp) {
     if (!cp) return '';
@@ -842,6 +870,8 @@ ${(p && p.vaseText) || ''}
 
 ${(p && p.compostText) || ''}
 
+${(p && p.flowerText) || ''}
+
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
 1. **必须挑一件事做, 只能挑一个**: 要么挑一个房间 + 那间房里一件东西的交互,
    要么（宠物饿了的时候）去喂宠物。
@@ -926,7 +956,8 @@ ${(p && p.compostText) || ''}
       petText: formatPetNestStatus(petInfo),
       cookText: formatCookStatus(window.gardenRoomCookStatus ? window.gardenRoomCookStatus() : null),
       vaseText: formatVaseStatus(window.gardenRoomVaseStatus ? window.gardenRoomVaseStatus() : null),
-      compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null)
+      compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null),
+      flowerText: formatFlowerCatalog(window.gardenRoomFlowerCatalog ? window.gardenRoomFlowerCatalog() : null)
     });
 
     const messages = [

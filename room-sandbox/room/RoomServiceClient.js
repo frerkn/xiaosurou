@@ -89,6 +89,13 @@ const VEG_PLOT_ID = "garden-veg-plot-1";
 /** 2026-12-21 S4: 三个花箱 (2 横 1 竖), 各自独立 */
 // 3 横 + 1 竖 (2026-12-22 用户要三个横的)
 const FLOWER_BOX_IDS = ["garden-flower-box-h1", "garden-flower-box-h2", "garden-flower-box-h3", "garden-flower-box-v1"];
+/** 花箱 id -> 人话名字 (跟花箱面板的标题一致) */
+const FLOWER_BOX_LABELS = {
+  "garden-flower-box-h1": "花箱·横一",
+  "garden-flower-box-h2": "花箱·横二",
+  "garden-flower-box-h3": "花箱·横三",
+  "garden-flower-box-v1": "花箱·竖",
+};
 // 2026-12-22 S5: 客厅茶几上的花瓶 (种子里 openPanel:"vase")
 const VASE_ID = "home-vase-1";
 
@@ -188,6 +195,57 @@ async function readFlowerBoxStatus() {
     out[id] = st;
   });
   return out;
+}
+
+/**
+ * 花箱可种的花品种 (2026-12-23) —— 给 AI 看的「有哪些花可以种」。
+ *
+ * 【为什么要有】用户实测:「今天种花发现 AI 不知道有哪些品种的花种可以种,
+ *   想询问他的意见种什么也不行」。以前提示词里只有「花箱能浇水/施肥/收」,
+ *   花箱空着的时候连提都不提 → AI 完全不知道能种玫瑰、洋桔梗、飞燕草……
+ *   → 这里从品种库 (GardenCatalog.CROPS) 把花卉品种捞出来挂到 houseMap 顶层。
+ *   跟 gardenRoomCookStatus / gardenRoomVaseStatus 一个路子。
+ */
+async function readFlowerCatalog() {
+  try {
+    const w = (typeof window !== "undefined") ? window : globalThis;
+    let host = w;
+    try {
+      if (w.parent && w.parent !== w && w.parent.GardenCatalog) host = w.parent;
+    } catch (e) { /* ignore */ }
+    const catalog = host.GardenCatalog;
+    if (!catalog || !Array.isArray(catalog.CROPS)) return null;
+    const varieties = catalog.CROPS
+      .filter((c) => c && c.cat === "flower")
+      .map((c) => ({
+        key: c.key,
+        name: c.name,
+        growHours: Number(c.growHours) || 0,
+        yield: Number(c.yield) || 1,
+        regrow: Number(c.regrow) || 1,
+      }));
+    if (!varieties.length) return null;
+    // 四个箱子各自现在什么状态 (未翻土 / 已翻土 / 已种) —— AI 才知道该种哪个
+    const store = host.GardenStore;
+    const boxes = [];
+    if (store && typeof store.getPlot === "function") {
+      for (const id of FLOWER_BOX_IDS) {
+        try {
+          const [plot, crops] = await Promise.all([store.getPlot(id), store.listCrops(id)]);
+          boxes.push({
+            id,
+            label: FLOWER_BOX_LABELS[id] || id,
+            state: (plot && plot.state) || "idle",
+            hasCrop: !!(crops && crops.length),
+          });
+        } catch (e) { /* 单个箱子读不到就跳过 */ }
+      }
+    }
+    return { varieties, boxes, slotsPerBox: 2 };
+  } catch (e) {
+    console.warn("[小屋] 花种清单读不到", e);
+    return null;
+  }
 }
 
 /**
@@ -868,6 +926,7 @@ export class RoomServiceClient {
     const rooms = [];
     const vegStatus = await readVegPlotStatus();
     const flowerStatus = await readFlowerBoxStatus();
+    const flowerCatalog = await readFlowerCatalog();
     const cookStatus = await readCookStatus();
     const vaseStatus = await readVaseStatus();
     const compostStatus = await readCompostStatus();
@@ -919,7 +978,8 @@ export class RoomServiceClient {
     }
     // 2026-12-20 S3: 库存挂在 houseMap 顶层, 宿主拼提示词时用
     // 2026-12-22 S5: 花瓶 + 现在能插的花 + 花瓶里现在插着什么
-    return { rooms, cook: cookStatus, vase: vaseStatus, compost: compostStatus };
+    // 2026-12-23: 花种清单 (有哪些花可以种) —— 花箱空着的时候 AI 也得知道
+    return { rooms, cook: cookStatus, vase: vaseStatus, compost: compostStatus, flowerCatalog };
   }
 
   /**

@@ -149,6 +149,41 @@
     return '';
   }
 
+  /** 小时数说成人话 (品种单里用): 90 -> "3.8 天", 18 -> "18 小时" */
+  function fmtHours(h) {
+    var n = Number(h) || 0;
+    if (n < 24) return n + ' 小时';
+    return (n / 24).toFixed(1) + ' 天';
+  }
+
+  /**
+   * 花箱能种的花品种 + 四个箱子现在什么状态 → 给 AI 看的一段 (2026-12-23)
+   *
+   * 【用户原话】「今天种花发现 AI 不知道有哪些品种的花种可以种,
+   *   想询问他的意见种什么也不行」
+   *   → 以前提示词里只在花箱【有作物】时才提一句现状, 花箱空着的时候 AI 完全不知道
+   *     能种玫瑰/洋桔梗/飞燕草…… 现在把品种库整份列出来, 空的箱子也照常列。
+   */
+  function formatFlowerCatalog(flower) {
+    if (!flower || !Array.isArray(flower.varieties) || !flower.varieties.length) return '';
+    var lines = ['# 花园的花箱（能种这些花）'];
+    lines.push('- 可种品种（' + flower.varieties.length + ' 种，括号里是种到开花要多久 / 每坑几朵 / 能收几次）：');
+    lines.push('  ' + flower.varieties.map(function (v) {
+      return (v.name || v.key) + '（' + v.key + '，约 ' + fmtHours(v.growHours) + ' / 每坑 ' + (Number(v.yield) || 1)
+        + ' 朵 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
+    }).join('、'));
+    var boxes = Array.isArray(flower.boxes) ? flower.boxes : [];
+    if (boxes.length) {
+      var STATE_CN = { idle: '还没翻土', tilled: '翻好土了、空着', sown: '已经种上了' };
+      lines.push('- 四个花箱现在：' + boxes.map(function (b) {
+        return (b.label || b.id) + ' ' + (STATE_CN[b.state] || b.state);
+      }).join('；') + '。');
+    }
+    lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水（water）、施肥（fertilize）、收花（harvest）。');
+    lines.push('- 用户问「种点什么好」时，就照上面这份品种单给建议（可以按开花快慢、能不能连收几次来推荐）。');
+    return lines.join('\n');
+  }
+
   /**
    * 冰箱库存 + 现在能做的菜 → 给 AI 看的一段 (2026-12-20 S3 做菜)
    *
@@ -284,6 +319,8 @@
   var cachedCookStatus = null;
   var cachedVaseStatus = null;
   var cachedCompostStatus = null;
+  /** 2026-12-23: 花箱可种的花品种清单 (houseMap 顶层带回来的) */
+  var cachedFlowerCatalog = null;
 
   // ---------------------------------------------------------------- 宿主静默
 
@@ -923,6 +960,14 @@
       lines.push(compostHint);
     }
 
+    // ---- ③.9 花箱能种的花品种 (2026-12-23) ----
+    //   花箱空着的时候也要列 —— 否则 AI 根本不知道能种什么, 用户问「种什么好」它答不上来。
+    var flowerHint = formatFlowerCatalog(cachedFlowerCatalog);
+    if (flowerHint) {
+      lines.push('');
+      lines.push(flowerHint);
+    }
+
     // ---- ④ 当前房间的门 ----
     if (describe.doors && describe.doors.length) {
       lines.push('- 能走的门：');
@@ -1070,6 +1115,8 @@
             cachedVaseStatus = hm.state.vase || null;
             // 2026-12-22 S6: 堆肥箱
             cachedCompostStatus = hm.state.compost || null;
+            // 2026-12-23: 花箱可种的花品种 (花箱空着也列出来)
+            cachedFlowerCatalog = hm.state.flowerCatalog || null;
           }
         } catch (e) { /* ignore */ }
       }
@@ -2153,6 +2200,8 @@
       cachedVaseStatus = r.state.vase || null;
       // 2026-12-22 S6: 堆肥箱
       cachedCompostStatus = r.state.compost || null;
+      // 2026-12-23: 花箱可种的花品种
+      cachedFlowerCatalog = r.state.flowerCatalog || null;
     }
     return cachedHouseMap;
   };
@@ -2170,6 +2219,11 @@
   /** 堆肥箱 (2026-12-22 S6 堆肥) */
   global.gardenRoomCompostStatus = function () {
     return cachedCompostStatus;
+  };
+
+  /** 花箱可种的花品种 (2026-12-23) —— 自主生活那条线用 */
+  global.gardenRoomFlowerCatalog = function () {
+    return cachedFlowerCatalog;
   };
 
   /**

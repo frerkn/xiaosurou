@@ -5001,7 +5001,34 @@
 //      (room-flowerplot.js 本身不在预缓存清单里，靠 index.html 里的 ?v= 走网络拿新的。)
 //   验: 手工 (打开花箱面板, 把花卉列表拉到最下面等 10 秒, 位置不变)。
 
-const CACHE_VERSION = 'v0.2.320.0';
+// v0.2.321.0 (2026-12-23) —— 花箱三件事 (AI 知道能种什么花 / 幼苗底图换成翻土 / 换幼苗贴图)
+//   【用户原话】
+//     「今天种花发现 AI 不知道有哪些品种的花种可以种, 想询问他的意见种什么也不行」
+//     「种花的花箱贴图你用错了, 明明已经翻了土的花箱里的图颜色深些,
+//       结果你在种上幼苗的花箱用了未翻土花箱素材, 导致幼苗像是种在干涸的土地上」
+//     「我把幼苗图重新 P 了一下, 把下面的土去掉了 … 你重新换一下图」
+//     「种花幼苗要用这两张图: 已翻土花箱横向 / 已翻土花箱竖向」
+//   【做了什么】
+//   ① 幼苗阶段底图用错: room-flowerplot.bottomAlias 以前写 `state === PLOT_TILLED ? 'tilled' : 'idle'`,
+//      而种上苗之后地块状态是 'sown' → 一律落到 idle (浅色未翻土)。现在只有 idle 才用 idle,
+//      其它状态 (tilled / sown) 一律用 tilled —— 也就是用户说的「已翻土花箱」那两张。
+//   ② 换幼苗贴图: 新素材 花苗幼苗.png (1536x1024, 用户已把土去掉) → 按 alpha>16 裁到
+//      (513,185)-(1063,780) = 550x595 → 等比缩到 170 高 → 放进 220x220 透明画布底边对齐,
+//      跟 small-leaf / big-leaf 同一套尺寸 (它们内容高都是 200, 旧幼苗含土 200)。
+//      manifest: v2-flower-seedling ?v=fp1 -> fp3。
+//   ③ AI 知道能种什么花: RoomServiceClient.readFlowerCatalog() 从 GardenCatalog.CROPS 捞全部
+//      花卉品种 (key/名称/开花时长/每坑几朵/可收几次) + 四个花箱各自状态 (idle/tilled/sown),
+//      挂到 houseMap 顶层 flowerCatalog; room-host / room-proactive 各加一段
+//      「花园的花箱(能种这些花)」, 花箱空着也照常列 (以前只在有作物时才提一句现状)。
+//      ⚠️ 种花仍然只有用户能在面板里点; AI 能浇水/施肥/收花 (onFurnitureAction 没加 plant)。
+//   ?v= bump: index.html room-host 0.4.14->0.4.15、room-proactive 0.3.2->0.3.3;
+//            room-sandbox/index.html room-flowerplot 0.2.3->0.2.4;
+//            room/main.js RoomServiceClient store13->store14。
+//   ⚠️ CACHE_VERSION 必须 bump: room-host / room-proactive / RoomServiceClient / room-flowerplot /
+//      furniture-manifest.json / index.html 都在预缓存清单里。
+//   验: _reports/probe_veg_flow.mjs (菜畦流程 11/11) + _reports/probe_flowerbox_bottom.mjs (花箱底图/花种清单)。
+
+const CACHE_VERSION = 'v0.2.321.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
