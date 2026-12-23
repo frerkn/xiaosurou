@@ -5266,7 +5266,29 @@
 //       probe_pond_castarea.mjs 23/23、probe_fishpond_scene.mjs 30/30、
 //       probe_fishpond.mjs 37/37、check_pond_play.mjs 6/6。
 
-const CACHE_VERSION = 'v0.2.333.0';
+// v0.2.334.0 (2026-12-23 晚) —— 鱼池可以种碗莲了
+//   【用户】「我想再在鱼池里种点碗莲」→ 用户画了 5 个品种 (绛云映日/金凤秀色/秦淮彩灯/
+//   水墨丹青/人面桃花) + 幼叶/中叶两张共用图。
+//   · 入口: 面板里「种碗莲」按钮 → 选品种 → 点水面种下 (岸边种不上)。
+//     再点按钮取消; 不种的时候点水面还是抛竿。
+//   · 生长: 3 段 (幼叶 24h → 中叶 24h → 开花 24h, 共 72 小时), 靠 plantedAt 现场算,
+//     关页面照长。幼叶/中叶所有品种共用贴图, 只有开花图按品种。
+//   · 最多 5 朵 (用户: 「那个池子放五朵的坑位没问题」)。
+//   · 位置存【水面椭圆归一化坐标】, 鱼池挪了/缩放了不会跑偏; 跟已有碗莲太近会拦。
+//   · 碗莲画在鱼影【上面】(它浮在水面, 鱼在水下游) —— 不挡钓鱼。
+//   · 开花了能「摘花」, 没开能「拔掉」(种错位置可以改)。
+//   · 新增 lotus 表 (GardenDB v5) + LOTUS 品种表 (garden-catalog)。
+//   · 贴图: room/assets/room-v2/game/furniture/lotus/*.png (8 张), 已登记 manifest。
+//     贴图按【植物主体宽度】归一化 (幼叶 120 / 中叶 160 / 开花 200 像素) ——
+//     贴图宽度里大部分是透明的 (幼叶只有 31% 是植物), 按贴图宽度缩放会太小。
+//   · 品种 6 个: 绛云映日 / 金凤秀色 / 秦淮彩灯 / 水墨丹青 / 人面桃花 / 故园旧梦
+//     (故园旧梦 = 用户亲手刨土烫土种出来过、后来被人偷走、现在连品种都没有了的那个)。
+//   ?v= bump: room-fishpond.js 0.4.0->0.5.1、garden-catalog 0.5.5->0.6.1、
+//            garden-store 0.6.5->0.7.0、room-host 0.4.21->0.4.23 (SANDBOX_URL 0.1.4->0.1.6)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   验: probe_lotus.mjs 28/28。
+
+const CACHE_VERSION = 'v0.2.336.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

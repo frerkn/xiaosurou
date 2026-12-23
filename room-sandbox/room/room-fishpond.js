@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.4.0)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.1)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -68,6 +68,14 @@
   var pollAcc = 0;
   var respawnNotBefore = 0;   // 没鱼影时, 到这个时刻才补下一条 (让一条鱼游久一点)
   var hadShadow = false;      // 上一帧水面有没有鱼影 (用来判断「上一条刚走」)
+
+  // ---- 碗莲 (2026-12-23 用户画了 5 个品种) ----
+  var lotusList = [];         // 当前池子里的碗莲 (含阶段), 从库里读
+  var lotusSprites = null;    // lotusId -> Phaser image
+  var lotusLayer = null;      // Phaser container (碗莲画在鱼影上面 —— 它浮在水面)
+  var lotusMode = false;      // 是否在「种碗莲」模式 (点水面 = 种, 不是抛竿)
+  var lotusPick = '';         // 种植模式下选中的品种 key
+  var lotusDirty = true;      // 碗莲有变化 → 下一帧重画
 
   /** 水面几何 (back.png 实测, 贴图比例) */
   var WATER = { cx: 0.5233, cy: 0.5026, rx: 0.3856, ry: 0.4331 };
@@ -177,7 +185,22 @@
 
     // —— 场景里的提示条 (不开面板也能看见) ——
     '#room-fishpond-scene-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:80;max-width:72%;padding:9px 17px;border-radius:999px;background:rgba(26,50,60,.9);color:#fff;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transition:opacity .2s;box-shadow:0 8px 20px rgba(16,44,54,.4);font-family:ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;}',
-    '#room-fishpond-scene-toast.fp2-show{opacity:1;}'
+    '#room-fishpond-scene-toast.fp2-show{opacity:1;}',
+
+    // —— 碗莲 (2026-12-23) ——
+    '#room-fishpond .fp2-lotus-btn{display:block;width:100%;padding:10px;margin:0 0 8px;border-radius:999px;border:2px solid #bfe0c8;background:linear-gradient(180deg,#f4fff4,#e2f5e2);color:#3f7f5a;font-size:13px;font-weight:800;letter-spacing:.05em;box-shadow:0 2px 7px rgba(90,150,110,.2);cursor:pointer;font-family:inherit;}',
+    '#room-fishpond .fp2-lotus-btn.on{background:linear-gradient(90deg,#ffb877,#f0713f);border-color:#ffd0a8;color:#fff;box-shadow:0 3px 9px rgba(220,120,60,.34);}',
+    '#room-fishpond .fp2-lotus-btn[disabled]{opacity:.45;box-shadow:none;cursor:default;}',
+    '#room-fishpond .fp2-picks{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;}',
+    '#room-fishpond .fp2-pick{flex:1 1 46%;padding:8px 6px;border-radius:13px;border:2px solid #cfe6ee;background:linear-gradient(180deg,#fff,#f2fbff);color:#3f7f92;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;line-height:1.35;}',
+    '#room-fishpond .fp2-pick small{display:block;font-size:9.5px;font-weight:400;color:#8fb0bc;margin-top:2px;}',
+    '#room-fishpond .fp2-pick.on{border-color:#6fb9cf;background:linear-gradient(180deg,#e8f8ff,#cdeefb);box-shadow:0 0 0 2px rgba(111,185,207,.3);}',
+    '#room-fishpond .fp2-lotus-row{display:flex;align-items:center;gap:7px;padding:6px 2px;border-bottom:1px dashed rgba(180,214,222,.5);}',
+    '#room-fishpond .fp2-lotus-row:last-child{border-bottom:0;}',
+    '#room-fishpond .fp2-lotus-name{flex:1 1 auto;min-width:0;font-size:11.5px;font-weight:800;color:#4f7f8e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+    '#room-fishpond .fp2-lotus-state{font-size:10px;color:#8fb0bc;white-space:nowrap;}',
+    '#room-fishpond .fp2-lotus-state.ripe{color:#c9863f;font-weight:800;}',
+    '#room-fishpond .fp2-lotus-pick{padding:4px 9px;border-radius:999px;border:1.5px solid #e2b8b0;background:linear-gradient(180deg,#fff,#fdf0ee);color:#b06a5e;font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;white-space:nowrap;}',
   ].join('\n');
 
   function ensureStyle() {
@@ -192,6 +215,7 @@
     if (kind === 'sparkle') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z"/></svg>';
     if (kind === 'close') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
     if (kind === 'fish') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c3-4 7-6 11-6 3 0 5 2 7 6-2 4-4 6-7 6-4 0-8-2-11-6zm2 0c2 2.6 5 4 8 4 2 0 3.5-1 4.5-2.4L19 12l-1.5-1.6C16.5 11.8 15 11 13 11c-3 0-6 1.4-8 4z"/></svg>';
+    if (kind === 'flower') return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1.6 0 2.7 1.2 2.7 2.6 1.4-.4 2.9.4 3.3 1.8.4 1.4-.4 2.9-1.8 3.3 1.4.4 2.2 1.9 1.8 3.3-.4 1.4-1.9 2.2-3.3 1.8 0 1.4-1.1 2.6-2.7 2.6s-2.7-1.2-2.7-2.6c-1.4.4-2.9-.4-3.3-1.8-.4-1.4.4-2.9 1.8-3.3-1.4-.4-2.2-1.9-1.8-3.3.4-1.4 1.9-2.2 3.3-1.8C9.3 4.2 10.4 3 12 3zm0 5.2a3.8 3.8 0 100 7.6 3.8 3.8 0 000-7.6z"/></svg>';
     return '';
   }
 
@@ -905,6 +929,63 @@
     g.fillEllipse(x, by - size * 0.26, size, size * 0.55);
   }
 
+  /**
+ * 碗莲贴图缩放。
+ *   贴图处理时已经按【植物主体宽度】归一化 (幼叶 120 / 中叶 160 / 开花 200 像素)
+ *   —— 贴图宽度里大部分是透明的 (幼叶只有 31% 是植物), 按贴图宽度缩放会太小。
+ *   → 统一 scale 就有 幼叶 < 中叶 < 开花 的视觉大小 (约 52 / 69 / 86 世界像素)。
+ */
+var LOTUS_SCALE = 0.43;
+/** 鱼池在种子里的缩放 (碗莲按这个当基准, 鱼池缩放了碗莲跟着缩) */
+var POND_BASE_SCALE = 0.56;
+
+  /**
+   * 画碗莲 (浮在水面, 盖在鱼影上面 —— 鱼在水下游)。
+   *   位置用【水面椭圆归一化坐标】存库, 每帧从 sprite 重算世界坐标
+   *   —— 鱼池挪了/缩放了不会跑偏 (跟鱼影同一套做法)。
+   */
+  function drawLotusLayer() {
+    if (!lotusLayer || !lotusSprites || !scene) return;
+    var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
+    if (!entry) { lotusLayer.setVisible(false); return; }
+    var geo = pondGeometry(entry);
+    if (!geo) { lotusLayer.setVisible(false); return; }
+
+    var k = Math.abs(entry.sprite.scaleX || POND_BASE_SCALE) / POND_BASE_SCALE;
+    var alive = {};
+    for (var i = 0; i < lotusList.length; i++) {
+      var row = lotusList[i];
+      var id = String(row.id);
+      alive[id] = true;
+
+      var texKey = row.texture ? ('furniture-' + row.texture) : '';
+      if (!texKey || !scene.textures.exists(texKey)) continue;
+
+      var sp = lotusSprites.get(id);
+      if (!sp) {
+        sp = scene.add.image(0, 0, texKey);
+        sp.setOrigin(0.5, 0.5);
+        lotusLayer.add(sp);
+        lotusSprites.set(id, sp);
+      } else if (!sp.texture || sp.texture.key !== texKey) {
+        sp.setTexture(texKey);
+      }
+
+      var p = uvToWorld(geo, { u: row.u, v: row.v });
+      sp.setPosition(p.x, p.y);
+      sp.setScale(LOTUS_SCALE * k);
+    }
+
+    // 清掉已经摘走的
+    lotusSprites.forEach(function (sp, id) {
+      if (alive[id]) return;
+      try { sp.destroy(); } catch (e) { /* ignore */ }
+      lotusSprites.delete(id);
+    });
+
+    lotusLayer.setVisible(lotusList.length > 0);
+  }
+
   /** 每帧重画覆盖层 */
   function drawOverlay(nowMs, dtSec) {
     if (!overlay || !scene) return;
@@ -941,6 +1022,7 @@
     //    「鱼跑了」这类结果提示走 toast, 不是这里的提示条。
 
     overlay.container.setVisible(show);
+    drawLotusLayer();
   }
 
   // ---------------------------------------------------------------- 场景挂接
@@ -963,6 +1045,19 @@
       } catch (e) { /* ignore */ }
       overlay = null;
     }
+    if (lotusLayer) {
+      try {
+        if (lotusLayer.active) lotusLayer.destroy();
+      } catch (e) { /* ignore */ }
+      lotusLayer = null;
+    }
+    if (lotusSprites) {
+      lotusSprites.clear();
+      lotusSprites = null;
+    }
+    lotusList = [];
+    lotusMode = false;
+    lotusPick = '';
     scene = null;
     pondState = null;
     bobber = null;
@@ -988,6 +1083,16 @@
     } catch (e) {
       console.warn('[鱼塘] 场景覆盖层建不起来', e);
       overlay = null;
+    }
+    // 碗莲图层 (比鱼影高一层 —— 它浮在水面, 鱼在水下)
+    try {
+      lotusLayer = scene.add.container(0, 0).setDepth(pondDepth(entry) + 1).setVisible(false);
+      lotusSprites = new Map();
+      lotusDirty = true;
+    } catch (e) {
+      console.warn('[鱼塘] 碗莲图层建不起来', e);
+      lotusLayer = null;
+      lotusSprites = null;
     }
     // 点鱼池 → 先问我们: 钓鱼在鱼池本体上做, 我们不接才让 RoomScene 弹面板
     scene.onFurnitureTap = function (furnitureId, worldPoint) {
@@ -1021,10 +1126,93 @@
       doReel();
       return true;
     }
-    // 没在钓 → 只有【可抛竿区域】(水面内缩一圈)才算抛竿, 点岸边石头 → 弹面板
+    // 没在钓 → 种植模式优先 (点水面 = 种, 不是抛竿)
+    if (lotusMode) {
+      if (!geo.isCastArea(worldPoint.x, worldPoint.y)) {
+        sceneNotice('要种在水里, 岸边种不上');
+        return true;
+      }
+      doPlantAt(worldPoint);
+      return true;
+    }
+    // 只有【可抛竿区域】(水面内缩一圈)才算抛竿, 点岸边石头 → 弹面板
     if (!geo.isCastArea(worldPoint.x, worldPoint.y)) return false;
     if (st.shadow) { doCast(); return true; }
     return false;                    // 没鱼影 → 照旧弹面板
+  }
+
+  /**
+   * 在这个位置种一朵碗莲。
+   *   位置存【水面椭圆归一化坐标】(-1..1), 换房/缩放都不会跑偏。
+   */
+  function doPlantAt(worldPoint) {
+    var store = hostStore();
+    var cat = hostCatalog();
+    if (!store || !cat) return;
+    if (!lotusPick) { sceneNotice('先选个品种'); return; }
+    if (lotusList.length >= (cat.LOTUS_MAX || 5)) {
+      sceneNotice('池子满了, 先摘掉一朵');
+      return;
+    }
+    var entry = scene && scene.furniture ? scene.furniture.get(POND_ID) : null;
+    var geo = entry ? pondGeometry(entry) : null;
+    if (!geo) return;
+    // 防御: 调用方可能绕过 UI 直接调 (探针 / 别的模块) —— 岸边一律不许种
+    if (!geo.isCastArea(worldPoint.x, worldPoint.y)) {
+      sceneNotice('要种在水里, 岸边种不上');
+      return;
+    }
+    var uv = geo.toUV(worldPoint.x, worldPoint.y);
+    var u = (uv.u - WATER.cx) / WATER.rx;
+    var v = (uv.v - WATER.cy) / WATER.ry;
+    // 别跟已有的挤在一起 (重叠了不好看)
+    for (var i = 0; i < lotusList.length; i++) {
+      var dx = lotusList[i].u - u;
+      var dy = lotusList[i].v - v;
+      if (Math.sqrt(dx * dx + dy * dy) < 0.42) {
+        sceneNotice('跟旁边那朵太近了');
+        return;
+      }
+    }
+    busy = true;
+    Promise.resolve(store.plantLotus(POND_ID, { itemKey: lotusPick, u: u, v: v }))
+      .then(function (r) {
+        busy = false;
+        if (!r || !r.ok) {
+          sceneNotice(r && r.reason === 'full' ? '池子满了, 先摘掉一朵' : '种不上');
+          return;
+        }
+        lotusList = r.state || [];
+        lotusDirty = true;
+        sceneNotice('种下了, 一天后长叶');
+        refresh();
+      })
+      .catch(function (err) {
+        busy = false;
+        console.warn('[鱼塘] 种碗莲失败', err);
+        sceneNotice('种不上');
+      });
+  }
+
+  /** 摘走一朵 (开花了叫「摘花」, 没开叫「拔掉」) */
+  function doRemoveLotus(lotusId) {
+    var store = hostStore();
+    if (!store) return;
+    busy = true;
+    Promise.resolve(store.removeLotus(POND_ID, lotusId))
+      .then(function (r) {
+        busy = false;
+        if (!r || !r.ok) { notice('没摘掉'); return; }
+        lotusList = r.state || [];
+        lotusDirty = true;
+        notice('摘走了');
+        refresh();
+      })
+      .catch(function (err) {
+        busy = false;
+        console.warn('[鱼塘] 摘碗莲失败', err);
+        notice('没摘掉');
+      });
   }
 
   /** RoomScene 每帧调一次 */
@@ -1200,6 +1388,85 @@
     }
     body.appendChild(btn);
 
+    // ②b 碗莲 (2026-12-23 用户画了 5 个品种 + 幼叶/中叶两张共用图)
+    var lotusSec = document.createElement('div');
+    lotusSec.className = 'fp2-sec';
+    var lhead = document.createElement('div');
+    lhead.className = 'fp2-sec-head';
+    lhead.innerHTML = '<span class="fp2-sec-ico">' + svgIcon('flower') + '</span>'
+      + '<span class="fp2-sec-name">碗莲</span>'
+      + '<span class="fp2-sec-count">' + lotusList.length + ' / ' + (cat.LOTUS_MAX || 5) + '</span>';
+    lotusSec.appendChild(lhead);
+
+    var lbtn = document.createElement('button');
+    lbtn.type = 'button';
+    lbtn.className = 'fp2-lotus-btn' + (lotusMode ? ' on' : '');
+    if (lotusMode) {
+      lbtn.textContent = '取消种植';
+    } else if (lotusList.length >= (cat.LOTUS_MAX || 5)) {
+      lbtn.textContent = '池子满了';
+      lbtn.disabled = true;
+    } else {
+      lbtn.textContent = '种碗莲';
+    }
+    lbtn.addEventListener('click', function () {
+      if (lotusMode) { setLotusMode(false); return; }
+      if (!lotusPick) lotusPick = (cat.LOTUS[0] || {}).key || '';
+      setLotusMode(true);
+    });
+    lotusSec.appendChild(lbtn);
+
+    if (lotusMode) {
+      var picks = document.createElement('div');
+      picks.className = 'fp2-picks';
+      (cat.LOTUS || []).forEach(function (l) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fp2-pick' + (lotusPick === l.key ? ' on' : '');
+        b.innerHTML = escapeHtml(l.name) + '<small>' + escapeHtml(l.desc || '') + '</small>';
+        b.addEventListener('click', function () {
+          lotusPick = l.key;
+          render(liveView(pondState));
+        });
+        picks.appendChild(b);
+      });
+      lotusSec.appendChild(picks);
+      var pickHint = document.createElement('p');
+      pickHint.className = 'fp2-tip';
+      pickHint.innerHTML = '选好品种 → <b>点水面种下</b> (岸边种不上)';
+      lotusSec.appendChild(pickHint);
+    }
+
+    if (lotusList.length) {
+      lotusList.forEach(function (row) {
+        var r = document.createElement('div');
+        r.className = 'fp2-lotus-row';
+        var nm = document.createElement('span');
+        nm.className = 'fp2-lotus-name';
+        nm.textContent = row.name;
+        var st = document.createElement('span');
+        st.className = 'fp2-lotus-state' + (row.bloom ? ' ripe' : '');
+        st.textContent = row.bloom ? '开花了'
+          : (row.stageKey === 'sprout' ? '幼叶 · ' : '长叶 · ') + Math.ceil(row.remainHours) + ' 小时';
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'fp2-lotus-pick';
+        del.textContent = row.bloom ? '摘花' : '拔掉';
+        del.disabled = busy;
+        del.addEventListener('click', function () { doRemoveLotus(row.id); });
+        r.appendChild(nm);
+        r.appendChild(st);
+        r.appendChild(del);
+        lotusSec.appendChild(r);
+      });
+    } else if (!lotusMode) {
+      var empty = document.createElement('p');
+      empty.className = 'fp2-tip';
+      empty.textContent = '池子里还没种碗莲。';
+      lotusSec.appendChild(empty);
+    }
+    body.appendChild(lotusSec);
+
     // ③ 玩法说明 (用户要求: 不给说明会懵逼)
     var tip = document.createElement('p');
     tip.className = 'fp2-tip';
@@ -1356,11 +1623,35 @@
 
   // ---------------------------------------------------------------- 数据
 
+  /** 读碗莲列表 (场景要画, 面板要显示状态) */
+  function loadLotus() {
+    var store = hostStore();
+    if (!store || typeof store.listLotus !== 'function') return Promise.resolve();
+    return Promise.resolve(store.listLotus(POND_ID)).then(function (rows) {
+      lotusList = rows || [];
+      lotusDirty = true;
+    }).catch(function (err) {
+      console.warn('[鱼塘] 读不到碗莲', err);
+    });
+  }
+
+  /** 开 / 关「种碗莲」模式 */
+  function setLotusMode(on) {
+    lotusMode = !!on;
+    if (els) {
+      var hint = els.root.querySelector('.fp2-hint');
+      if (hint) hint.textContent = lotusMode ? '点水面种碗莲 · 再点按钮取消' : '在池边点水面钓鱼 · 面板看纪录';
+    }
+    if (isOpen()) render(liveView(pondState));
+  }
+
   function refresh() {
     var store = hostStore();
     if (!store) return Promise.resolve(null);
     return Promise.resolve(store.getPond(POND_ID)).then(function (st) {
       pondState = st;
+      return loadLotus().then(function () { return st; });
+    }).then(function (st) {
       if (isOpen()) render(st);
       return st;
     }).catch(function (err) {
@@ -1375,8 +1666,10 @@
     if (!store) { render(null); return Promise.resolve(); }
     return Promise.resolve(store.ensureShadow(POND_ID)).then(function (st) {
       pondState = st;
-      render(st);
-      lastPhase = liveView(st).phase;
+      return loadLotus();
+    }).then(function () {
+      render(pondState);
+      lastPhase = liveView(pondState).phase;
     }).catch(function (err) {
       console.warn('[鱼塘] 读不到', err);
       render(null);
@@ -1386,10 +1679,18 @@
   /** 轮询: 咬钩窗口是实时的, 得一直刷新 */
   function startPoll() {
     if (pollTimer) return;
+    var lotusTick = 0;
     pollTimer = setInterval(function () {
       if (!isOpen()) return;
       var store = hostStore();
       if (!store) return;
+      // 碗莲低频刷新 (每 ~30 秒一次) —— 面板开着的时候阶段也要跟着变
+      lotusTick += 1;
+      if (lotusTick % 75 === 0) {
+        loadLotus().then(function () {
+          if (isOpen()) render(liveView(pondState));
+        });
+      }
       Promise.resolve(store.getPond(POND_ID)).then(function (st) {
         if (!st || !els || els.root.hidden) return;
         pondState = st;
@@ -1560,6 +1861,71 @@
         }
         return { ready: true, waterPx: wp, castPx: cp, w: waterMask.w, h: waterMask.h };
       },
+      /** 碗莲: 场景里画出来的 (id → 世界坐标 + 阶段 + 贴图) */
+      lotusScene: function () {
+        if (!lotusList.length) return [];
+        var entry = scene && scene.furniture ? scene.furniture.get(POND_ID) : null;
+        var geo = entry ? pondGeometry(entry) : null;
+        if (!geo) return [];
+        return lotusList.map(function (row) {
+          var p = uvToWorld(geo, { u: row.u, v: row.v });
+          var sp = lotusSprites ? lotusSprites.get(String(row.id)) : null;
+          return {
+            id: row.id, itemKey: row.itemKey, name: row.name,
+            u: row.u, v: row.v, stageKey: row.stageKey, bloom: row.bloom,
+            x: p.x, y: p.y,
+            drawn: !!(sp && sp.active && sp.visible && sp.scaleX > 0),
+            scaleX: sp ? sp.scaleX : 0,
+            displayWidth: sp ? sp.displayWidth : 0,
+            frameWidth: (sp && sp.frame) ? sp.frame.width : 0,
+            texKey: sp && sp.texture ? sp.texture.key : null
+          };
+        });
+      },
+      /** 碗莲: 面板状态 */
+      lotusPanel: function () {
+        return { mode: lotusMode, pick: lotusPick, count: lotusList.length };
+      },
+      /** 碗莲: 图层内部状态 (诊断用) */
+      lotusLayerInfo: function () {
+        var first = null;
+        if (lotusSprites && lotusSprites.size) {
+          var sp = lotusSprites.values().next().value;
+          var m = null;
+          try { m = sp.getWorldTransformMatrix(); } catch (e) { /* ignore */ }
+          first = {
+            scaleX: sp.scaleX, scaleY: sp.scaleY,
+            displayWidth: sp.displayWidth, frameWidth: sp.frame ? sp.frame.width : null,
+            worldA: m ? m.a : null, worldD: m ? m.d : null,
+            x: sp.x, y: sp.y
+          };
+        }
+        return {
+          hasLayer: !!lotusLayer,
+          layerActive: lotusLayer ? !!lotusLayer.active : null,
+          layerVisible: lotusLayer ? !!lotusLayer.visible : null,
+          layerDepth: lotusLayer ? lotusLayer.depth : null,
+          layerScale: lotusLayer ? [lotusLayer.scaleX, lotusLayer.scaleY] : null,
+          layerChildren: (lotusLayer && lotusLayer.list) ? lotusLayer.list.length : 0,
+          spriteCount: lotusSprites ? lotusSprites.size : 0,
+          lotusCount: lotusList.length,
+          firstSprite: first,
+          inScene: !!(lotusLayer && scene && scene.children && scene.children.list
+            && scene.children.list.indexOf(lotusLayer) >= 0)
+        };
+      },
+      /** 探针用: 重新读一遍碗莲 (库被外部改了之后) */
+      refreshLotus: function () { return loadLotus(); },
+      /** 探针用: 直接切种植模式 / 选品种 */
+      setLotusMode: function (on, itemKey) {
+        if (itemKey) lotusPick = itemKey;
+        setLotusMode(on);
+        return { mode: lotusMode, pick: lotusPick };
+      },
+      /** 探针用: 在这个世界坐标种一朵 (不经过点击) */
+      plantAt: function (wx, wy) { doPlantAt({ x: wx, y: wy }); },
+      /** 探针用: 摘一朵 */
+      removeLotus: function (id) { doRemoveLotus(id); },
       /** 鱼影此刻游到哪了 (世界坐标) —— 探针验「影子真的会动」用 */
       shadowPos: function () {
         if (!scene || !pondState || !pondState.shadow) return null;

@@ -28,7 +28,7 @@
   'use strict';
 
   var DB_NAME = 'GardenDB';
-  var DB_VERSION = 4;   // 2026-12-23: 新增 ponds 表 (鱼塘) —— 必须升版本才会建表
+  var DB_VERSION = 5;   // 2026-12-23: 新增 lotus 表 (鱼池碗莲) —— 必须升版本才会建表
 
   // 表结构: 一次声明齐 (改动走 version(N).stores({...全部...}), 不能只写增量)
   var TABLES = {
@@ -54,7 +54,10 @@
     // 堆肥箱 (2026-12-22): 一条记录, 记住攒了几份厨余 / 哪次投料在发酵
     compost: '&id, updatedAt',
     // 鱼塘 (2026-12-23): 一条记录一个塘, 记住鱼影 / 正在钓的那一竿 / 本塘纪录
-    ponds: '&id, updatedAt'
+    ponds: '&id, updatedAt',
+    // 鱼池碗莲 (2026-12-23): 一行 = 一朵, u/v 是水面椭圆归一化坐标 (-1..1)
+    //   stageKey 不存 —— 靠 plantedAt + LOTUS_STAGE_HOURS 现场算 (关页面照长)
+    lotus: '++id, pondId, itemKey, plantedAt'
   };
 
   var CAT_ORDER = ['veg', 'fruit', 'flower', 'fish', 'dish', 'arr'];
@@ -858,6 +861,92 @@
     return rows.slice(0, n);
   }
 
+  // ---------------------------------------------------------------- 碗莲 (鱼池)
+
+  /**
+   * 列出鱼池里的碗莲 (含现在长到哪一段)。
+   *   按种下的时间排 (先种的在前)。
+   *   ⚠️ 阶段不存库 —— 靠 plantedAt + LOTUS_STAGE_HOURS 现场算, 关页面照长。
+   */
+  async function listLotus(pondId) {
+    var id = pondId || 'garden-fish-pond-1';
+    var cat = catalog();
+    var rows = await withDb(function (d) {
+      return d.lotus.where('pondId').equals(id).toArray();
+    });
+    if (!rows || !rows.length) return [];
+    var now = Date.now();
+    rows.sort(function (a, b) { return (Number(a.plantedAt) || 0) - (Number(b.plantedAt) || 0); });
+    return rows.map(function (r) {
+      var st = (cat && typeof cat.lotusStageOf === 'function')
+        ? cat.lotusStageOf(r, now)
+        : { stageKey: 'bloom', stageIndex: 2, bloom: true, progress: 1, remainHours: 0 };
+      var def = (cat && cat.LOTUS) ? cat.LOTUS.filter(function (l) { return l.key === r.itemKey; })[0] : null;
+      return {
+        id: r.id,
+        itemKey: r.itemKey,
+        name: def ? def.name : r.itemKey,
+        u: Number(r.u) || 0,
+        v: Number(r.v) || 0,
+        plantedAt: Number(r.plantedAt) || 0,
+        stageKey: st.stageKey,
+        stageIndex: st.stageIndex,
+        progress: st.progress,
+        bloom: !!st.bloom,
+        remainHours: st.remainHours,
+        texture: (cat && typeof cat.lotusTextureOf === 'function')
+          ? cat.lotusTextureOf(r.itemKey, st.stageKey) : null,
+      };
+    });
+  }
+
+  /**
+   * 种一朵碗莲。
+   *   u/v = 水面椭圆归一化坐标 (圆心 = 原点, 半径 1; |uv| <= 1 才算在水里)。
+   *   最多 LOTUS_MAX 朵 (用户 2026-12-23: 「那个池子放五朵的坑位没问题」)。
+   */
+  async function plantLotus(pondId, opts) {
+    var id = pondId || 'garden-fish-pond-1';
+    var o = opts || {};
+    var cat = catalog();
+    if (!cat || !cat.LOTUS) return { ok: false, reason: 'no_catalog' };
+    var def = cat.LOTUS.filter(function (l) { return l.key === o.itemKey; })[0];
+    if (!def) return { ok: false, reason: 'bad_item' };
+    var rows = await listLotus(id);
+    if (rows.length >= (cat.LOTUS_MAX || 5)) return { ok: false, reason: 'full', state: rows };
+    var u = Number(o.u);
+    var v = Number(o.v);
+    if (!isFinite(u) || !isFinite(v)) return { ok: false, reason: 'bad_pos' };
+    var now = Date.now();
+    var rec = {
+      pondId: id,
+      itemKey: def.key,
+      u: u,
+      v: v,
+      plantedAt: now,
+      createdAt: now,
+    };
+    var newId = await withDb(function (d) { return d.lotus.add(rec); });
+    rec.id = newId;
+    return { ok: true, lotus: rec, state: await listLotus(id) };
+  }
+
+  /**
+   * 摘走一朵 (用户: 「开花后可以摘」)。
+   *   没开花的也能拔 (种错位置了得能改), 只是文案不一样。
+   */
+  async function removeLotus(pondId, lotusId) {
+    var id = Number(lotusId);
+    if (!isFinite(id)) return { ok: false, reason: 'bad_id' };
+    var row = await withDb(function (d) { return d.lotus.get(id); });
+    if (!row) return { ok: false, reason: 'not_found' };
+    if (String(row.pondId) !== String(pondId || 'garden-fish-pond-1')) {
+      return { ok: false, reason: 'not_this_pond' };
+    }
+    await withDb(function (d) { return d.lotus.delete(id); });
+    return { ok: true, removed: row, state: await listLotus(pondId) };
+  }
+
   // ---------------------------------------------------------------- 作物 / 地块 / meta
 
   /**
@@ -1143,7 +1232,28 @@
     reelIn: reelIn,
     aiFish: aiFish,
     listFishLog: listFishLog,
+    listLotus: listLotus,
+    plantLotus: plantLotus,
+    removeLotus: removeLotus,
     /** 探针用: 直接改鱼塘记录 (造鱼影 / 快进咬钩时间) */
+    /** 探针用: 把某朵碗莲的种植时间往前拨几小时 (快进生长) */
+    _debugSetLotusPlantedAt: function (lotusId, hoursAgo) {
+      return withDb(async function (d) {
+        var row = await d.lotus.get(Number(lotusId));
+        if (!row) return null;
+        row.plantedAt = Date.now() - (Number(hoursAgo) || 0) * 3600000;
+        await d.lotus.put(row);
+        return row;
+      });
+    },
+    /** 探针用: 清掉某个塘的全部碗莲 */
+    _debugClearLotus: function (pondId) {
+      return withDb(async function (d) {
+        var rows = await d.lotus.where('pondId').equals(pondId || 'garden-fish-pond-1').toArray();
+        await Promise.all(rows.map(function (r) { return d.lotus.delete(r.id); }));
+        return rows.length;
+      });
+    },
     _debugSetPond: function (id, patch) {
       return withDb(async function (d) {
         var row = await d.ponds.get(id);

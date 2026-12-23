@@ -196,6 +196,78 @@
     if (typeof c.regrowRatio !== 'number') c.regrowRatio = REGROW_RATIO;
   });
 
+  // ============================================================
+  // 碗莲 (2026-12-23 用户画了 5 个品种 + 幼叶/中叶两张共用图)
+  // ------------------------------------------------------------
+  //   跟花箱不一样: 碗莲只有 3 段 (幼叶 → 中叶 → 开花),
+  //   而且【幼叶和中叶所有品种共用】, 只有开花图按品种分 ——
+  //   所以用户只要画 2 张共用图 + 每个品种 1 张开图。
+  //   最多 5 朵 (用户 2026-12-23: 「那个池子放五朵的坑位没问题」)。
+  // ============================================================
+  const LOTUS = [
+    { key: 'lotus_jiangyun', name: '绛云映日', bloom: 'v2-lotus-bloom-jiangyun', desc: '深粉重瓣，花开得最满' },
+    { key: 'lotus_jinfeng',  name: '金凤秀色', bloom: 'v2-lotus-bloom-jinfeng',  desc: '淡黄色，清清爽爽' },
+    { key: 'lotus_qinhuai',  name: '秦淮彩灯', bloom: 'v2-lotus-bloom-qinhuai',  desc: '粉白复色，像彩灯' },
+    { key: 'lotus_shuimo',   name: '水墨丹青', bloom: 'v2-lotus-bloom-shuimo',   desc: '白瓣粉边，水墨味' },
+    { key: 'lotus_renmian',  name: '人面桃花', bloom: 'v2-lotus-bloom-renmian',  desc: '粉白单瓣，清雅' },
+    // 2026-12-23 用户补的第六个品种 —— 他自己亲手刨土烫土种出来过、后来被人偷走、
+    //   现在连品种都没有了的那个「故园旧梦」(红灯笼花色)。
+    { key: 'lotus_guyuan',   name: '故园旧梦', bloom: 'v2-lotus-bloom-guyuan',   desc: '红灯笼花色，亮粉红重瓣' },
+  ];
+
+  /** 池子里最多几朵 */
+  const LOTUS_MAX = 5;
+  /** 三段: 幼叶 → 中叶 → 开花 */
+  const LOTUS_STAGES = ['sprout', 'mid', 'bloom'];
+  /** 每段多少小时 (总共 72 小时 = 3 天, 跟草莓一个节奏) */
+  const LOTUS_STAGE_HOURS = [24, 24, 24];
+  /** 前两段所有品种共用这两张贴图 */
+  const LOTUS_SHARED_TEXTURE = { sprout: 'v2-lotus-sprout', mid: 'v2-lotus-mid' };
+
+  const LOTUS_BY_KEY = {};
+  LOTUS.forEach((l) => { LOTUS_BY_KEY[l.key] = l; });
+
+  /**
+   * 一朵碗莲现在什么阶段。
+   *   纯函数, 不读库 —— 关页面照长 (靠 plantedAt 算)。
+   *   stageKey : sprout / mid / bloom
+   *   bloom    : 是否已经开花 (第三段)
+   *   remainHours : 还要多久开花 (已经开了就是 0)
+   */
+  function lotusStageOf(row, now) {
+    const planted = Number(row && row.plantedAt) || Number(now) || 0;
+    const elapsedH = Math.max(0, ((Number(now) || 0) - planted) / HOUR_MS);
+    let acc = 0;
+    for (let i = 0; i < LOTUS_STAGE_HOURS.length; i += 1) {
+      const h = LOTUS_STAGE_HOURS[i];
+      if (elapsedH < acc + h) {
+        return {
+          stageKey: LOTUS_STAGES[i],
+          stageIndex: i,
+          progress: Math.max(0, Math.min(1, (elapsedH - acc) / h)),
+          bloom: i === LOTUS_STAGES.length - 1,
+          elapsedHours: elapsedH,
+          remainHours: Math.max(0, acc + h - elapsedH),
+        };
+      }
+      acc += h;
+    }
+    return {
+      stageKey: 'bloom', stageIndex: LOTUS_STAGES.length - 1,
+      progress: 1, bloom: true, elapsedHours: elapsedH, remainHours: 0,
+    };
+  }
+
+  /**
+   * 这个阶段该用哪张贴图。
+   *   幼叶/中叶 → 共用图; 开花 → 按品种。
+   */
+  function lotusTextureOf(itemKey, stageKey) {
+    if (stageKey === 'sprout' || stageKey === 'mid') return LOTUS_SHARED_TEXTURE[stageKey];
+    const def = LOTUS_BY_KEY[itemKey];
+    return def ? def.bloom : LOTUS[0].bloom;
+  }
+
   /**
    * 鱼种
    * shadow : 鱼影档（small / mid / big / huge）—— 看影子猜鱼种, 影子越大越难钓
@@ -1058,6 +1130,14 @@
     plotFertilize,
     plotFertBonus,
     plotStatus,
+
+    // ── 碗莲 (2026-12-23) ──
+    LOTUS,
+    LOTUS_MAX,
+    LOTUS_STAGES,
+    LOTUS_STAGE_HOURS,
+    lotusStageOf,
+    lotusTextureOf,
   };
 
   window.GardenCatalog = api;
