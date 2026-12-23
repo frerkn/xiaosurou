@@ -9,7 +9,10 @@
 //      （用户原话「不然有的蠢模型会原味儿句句说出来」）
 //   ② 身份只给名字，【不给物种特征】
 //      （用户原话「囚牛…喜欢抱着琴听人唱歌，这都不要给」）
-//   ③ 话题方向是【候选菜单】，明写「挑一个，或者都不选」
+//   ③ 话题【只暗示一句】，不规定说什么
+//      （2026-12-23 用户原话「说什么别规定, 想说什么说什么」+
+//        「可以暗示一句爸爸妈妈刚才聊天聊了什么事, 它可以发表一点意见」
+//        —— 原来是 4 条候选菜单, 那就是雷同的根源, 已废）
 //   ④ 智力随成长阶段涨，但【上限 10 岁人类儿童】
 //   ⑤ API 走【后台活动槽位】（background），没配才回落主 API
 //   ⑥ 巡视到点就说，不让模型自己决定说不说
@@ -247,14 +250,18 @@ section('硬规矩①：提示词里绝对不能出现说话示例');
   const quoteInMenu = R.TOPIC_MENU.filter(t => /["'“”「『]/.test(t));
   check('话题菜单里没有引号（是方向不是台词）', quoteInMenu.length === 0, quoteInMenu.join(' | '));
 
-  // ①e 话题菜单要够长，且每条都要短
-  check('话题菜单至少有 3 个方向', R.TOPIC_MENU.length >= 3, '共 ' + R.TOPIC_MENU.length + ' 个');
-  check('话题菜单每条都短（不是长句示范）',
+  // ①e 话题暗示只有【一条】，且很短
+  //   ⚠️ 2026-12-23 用户拍板: 「说什么别规定, 想说什么说什么」
+  //     → 原来「至少 3 个方向」的断言正好是雷同的根源 (模型就在这几条里挑),
+  //       现在反过来要求「不许列一堆方向」。
+  check('话题暗示只有一条（不许列一堆方向让它挑）',
+    R.TOPIC_MENU.length === 1, '共 ' + R.TOPIC_MENU.length + ' 个');
+  check('话题暗示那条够短（不是长句示范）',
     R.TOPIC_MENU.every(t => t.length <= 30),
     JSON.stringify(R.TOPIC_MENU.map(t => t.length)));
 
-  // ①f 明写「可以都不选」
-  check('提示词明写「挑一个，或者都不选」', /都不选/.test(prompt));
+  // ①f 明写「不是必须说的」
+  check('提示词明写「不是必须说的」', /不是必须说的/.test(prompt));
 }
 
 // ============================================================
@@ -310,7 +317,7 @@ section('硬规矩②：身份只给名字，不给物种特征');
 // ============================================================
 // ③ 硬规矩：话题是候选菜单
 // ============================================================
-section('硬规矩③：话题方向是候选菜单');
+section('硬规矩③：话题只暗示一句，不规定说什么');
 {
   const S = makeSandbox();
   const R = S.sandbox.window.PetSpeech.rules;
@@ -319,8 +326,10 @@ section('硬规矩③：话题方向是候选菜单');
     { event: 'idle', parents: { user: '阿乐', ai: '小雅' } }
   );
   const missing = R.TOPIC_MENU.filter(t => !prompt.includes(t));
-  check('候选菜单的每一条都进了提示词', missing.length === 0, missing.join(' | '));
-  check('提示词里写了「可以选的方向」这种候选语气', /可以选的方向/.test(prompt));
+  check('话题暗示那条进了提示词', missing.length === 0, missing.join(' | '));
+  // ⚠️ 2026-12-23: 不再要求「可以选的方向」这种候选语气 ——
+  //   那是 4 条菜单时代的产物, 现在只有一条暗示 + 明写「自己定」。
+  check('提示词明写「说什么你自己定」', /你自己定/.test(prompt));
 }
 
 // ============================================================
@@ -906,6 +915,101 @@ section('巡视搬家：小屋巡视的心里话不进聊天框，也不冒桌�
   const t4 = await S4.sandbox.window.PetSpeech.patrolTick({ petId: '没有这只', noChat: true, silent: true });
   check('patrolTick: 找不到指定的那只就不说', t4 === null, String(t4));
   check('patrolTick: 找不到时一次 API 都没调', S4.fetchLog.length === 0, '调了 ' + S4.fetchLog.length + ' 次');
+}
+
+// ============================================================
+// ⑮ 2026-12-23: 治「话术每次都非常非常雷同」
+//    用户原话:「那个宠物的后台话术每次都非常非常雷同」
+// ============================================================
+section('别重复：它最近说过的话要变成「废稿清单」');
+{
+  const S = makeSandbox();
+  const R = S.sandbox.window.PetSpeech.rules;
+  const basePet = { name: '渺渺', stage: 3, satiety: 70, traits: {}, appearance: {} };
+
+  // ① 传了废稿 → 提示词里必须有清单 + 明写"已经作废"
+  const p1 = R.buildSpeechPrompt(basePet, {
+    event: '', parents: {},
+    recentPetLines: ['我在花园里呢，我也想去看！']
+  });
+  check('提示词里有「别说过的废话」这一段', /别说过的废话/.test(p1));
+  check('废稿原文进了提示词（它才知道哪些说过了）', p1.includes('我在花园里呢，我也想去看！'));
+  check('提示词明写「已经作废」', /已经作废/.test(p1));
+  check('提示词明写「别再原样说一遍」', /别再原样说一遍/.test(p1));
+
+  // ② 没传 → 不该凭空多这一段
+  const p2 = R.buildSpeechPrompt(basePet, { event: '', parents: {} });
+  check('没有废稿时不出现这一段', !/别说过的废话/.test(p2));
+
+  // ③ 空串 event 不该写出「刚发生什么」（巡视专用 —— 它明明在花园, 不能写"在窝里"）
+  check('event 传空串 → 不写「刚发生什么」', !/刚发生什么/.test(p2));
+  check('event 传空串 → 不写「一个人在窝里待着」', !/一个人在窝里待着/.test(p2));
+
+  // ④ 不传 event → 也不写「刚发生什么」
+  //   ⚠️ 默认值不在 buildSpeechPrompt 里, 在 patrolTick 层 (下面 ⑰ 单独测):
+  //     speakOnWake() 传 event:'idle' → 那条才有「一个人在窝里待着」。
+  const p3 = R.buildSpeechPrompt(basePet, { parents: {} });
+  check('不传 event → 同样不写「刚发生什么」', !/刚发生什么/.test(p3));
+}
+
+// ============================================================
+// ⑯ 2026-12-23: recentPetLines 只捞【它自己】说过的
+// ============================================================
+section('recentPetLines：只捞它自己的废稿，不掺别人的');
+{
+  const chat = {
+    id: 'c1',
+    history: [
+      { role: 'user', content: '碗莲开了' },
+      { role: 'system', type: 'pet_say', senderName: '渺渺', content: '我也想去看' },
+      { role: 'system', type: 'pet_say', senderName: '别的宠物', content: '这句不该被捞' },
+      { role: 'system', type: 'pet_say', senderName: '渺渺', content: '我在花园里呢' },
+      { role: 'assistant', content: '真的吗' }
+    ]
+  };
+  const S = makeSandbox({ chat });
+  const lines = await S.sandbox.window.PetSpeech.recentPetLines(chat, '渺渺', 4);
+  check('捞到它自己说的两条', lines.length === 2, JSON.stringify(lines));
+  check('按时间顺序（旧→新）', lines[0] === '我也想去看' && lines[1] === '我在花园里呢', JSON.stringify(lines));
+  check('不掺别的宠物说的', !lines.some(t => t.includes('不该被捞')));
+  check('不掺普通聊天', !lines.some(t => t.includes('碗莲开了') || t.includes('真的吗')));
+
+  // limit 生效
+  const one = await S.sandbox.window.PetSpeech.recentPetLines(chat, '渺渺', 1);
+  check('limit=1 只留最新那条', one.length === 1 && one[0] === '我在花园里呢', JSON.stringify(one));
+
+  // 不传名字 → 捞全部 pet_say（兜底）
+  const all = await S.sandbox.window.PetSpeech.recentPetLines(chat, '', 4);
+  check('不传名字时兜底捞全部 pet_say', all.length === 3, JSON.stringify(all));
+}
+
+// ============================================================
+// ⑰ 2026-12-23: 那两句「硬命令」必须消失
+//    用户原话:「它明明刚转移到一个地方, 必然要问一句我能去,,,(别的地点)吗?
+//              让它换地方是换地方, 但说什么别规定, 想说什么说什么」
+// ============================================================
+section('话术别被规定：不许再命令它汇报位置');
+{
+  // ⚠️ 先剥掉注释再扫 —— 注释里会引用被删掉的原句（当"为什么删"的说明），
+  //   不剥的话等于自己验自己, 永远 PASS 不了。
+  const stripComments = (src) => src.split('\n')
+    .map(l => l.replace(/\/\/.*$/, ''))
+    .join('\n');
+  const petSrc = stripComments(read('modules/pet-speech.js'));
+  const roomSrc = stripComments(read('modules/room-pet-proactive.js'));
+
+  check('不再命令「回话的时候说清楚: 你现在在哪、能去哪儿」',
+    !/回话的时候说清楚/.test(roomSrc));
+  // 信息【必须留着】—— 用户 2026-12-13 要的「问它能不能去哪它答得出」靠这个,
+  // 删了它就退回「呆呆站在客厅一动不能动」。
+  check('全屋房间清单【保留】（它得知道有别的房间）', /哪间你都能去/.test(roomSrc));
+  check('「让你去哪儿你就去哪儿」保留（换地方还是换地方）', /让你去哪儿你就去哪儿/.test(roomSrc));
+  check('会做的动作清单保留', /你会做的事就这么几样/.test(roomSrc));
+  // 巡视那条不许再传 idle
+  check('巡视不再传 event: \'idle\'', !/event:\s*'idle'/.test(roomSrc));
+  check('巡视传空串（不写「刚发生什么」）', /event:\s*''/.test(roomSrc));
+  // 兜底: patrolTick 里不传 event 仍回落 idle（speakOnWake 靠它）
+  check('patrolTick 里不传 event 仍回落 idle', /o\.event === undefined/.test(petSrc));
 }
 
 // ============================================================

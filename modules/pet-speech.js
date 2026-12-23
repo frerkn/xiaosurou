@@ -182,12 +182,14 @@
     return bits.join('，');
   }
 
-  // ---- 话题方向：候选菜单（用户规矩 ③）----
+  // ---- 话题暗示（用户规矩 ③，2026-12-23 收窄）----
+  //   ⚠️ 以前这里是 4 条并列的「候选菜单」→ 模型每轮都在这 4 条里挑,
+  //     输出高度雷同 (而且几乎总挑第一条)。用户 2026-12-23 原话:
+  //     「让它换地方是换地方, 但说什么别规定, 想说什么说什么」
+  //     「可以暗示一句爸爸妈妈刚才聊天聊了什么事, 它可以发表一点意见」
+  //   → 现在【只留一条暗示】, 别的方向不再列, 让它自己找话说。
   const TOPIC_MENU = [
-    '爸爸妈妈刚才聊的那件事，你的看法',
-    '你自己现在的小心思（饿、困、想玩、想被抱）',
-    '你作为你自己这个小家伙的一些小经历',
-    '你今天注意到的事'
+    '爸爸妈妈刚才聊的那件事，你有想法就说一点'
   ];
 
   // ============================================================
@@ -316,11 +318,29 @@
       L.push('- 别写成解说词（不要说"画面里可以看到…""地上有…"），那不像你说话。');
     }
 
-    // ---- 这次可以聊的方向（候选菜单！明写可以都不选）----
+    // ---- 这次可以说的（只暗示「聊了什么可以发表意见」，不规定说哪句）----
+    //   ⚠️ 2026-12-23 改: 原来这里是 4 条「候选菜单」+「挑一个」，
+    //     模型每轮都在里面挑 → 高度雷同。现在只留一条暗示，且明写"自己定"。
     L.push('');
-    L.push('# 这次可以聊的方向');
-    L.push('下面是一些【可以选的方向】，不是必须说的内容。挑一个，或者都不选，说点别的也行。');
+    L.push('# 这次可以说的');
     for (const t of TOPIC_MENU) L.push('- ' + t);
+    L.push('- 上面只是提一句，不是必须说的 —— 说什么你自己定，说点别的也行。');
+
+    // ---- 别说过的废话（2026-12-23 用户报「每次都非常非常雷同」）----
+    //   用户原话:「那个宠物的后台话术每次都非常非常雷同」
+    //   → 以前【完全没有】内容去重, 只有「距上次说话 N 分钟」的时间门,
+    //     而巡视那条 (room-pet-proactive.js) 还是 always=true 连时间门都跳过
+    //     → 输入几乎一样, 输出必然雷同。
+    //   → 现在把这只最近说过的话捞出来给它看, 明写"已经作废"。
+    //   ⚠️ 这些是它【自己】说过的废稿, 不是「说话示例」—— 用户规矩 ① 禁的是示例句。
+    const recentPet = Array.isArray(c.recentPetLines) ? c.recentPetLines.filter(Boolean) : [];
+    if (recentPet.length) {
+      L.push('');
+      L.push('# 别说过的废话');
+      L.push('- 下面这些是你刚说过的话，已经作废了，别再原样说一遍：');
+      for (const t of recentPet) L.push('  · ' + t);
+      L.push('- 换个点子，或者换个说法，说点新的。');
+    }
 
     // ---- 输出要求 ----
     L.push('');
@@ -648,6 +668,45 @@
     return out.slice(-n);
   }
 
+  /**
+   * 这只宠物【最近自己说过的话】→ 给提示词当「废稿清单」。
+   *
+   * 🔴 2026-12-23 用户原话:「那个宠物的后台话术每次都非常非常雷同」
+   *   → 以前完全没有内容去重, 只有时间门 (巡视还跳过时间门) → 输出必然雷同。
+   *   → 这里从聊天记录里捞 `type==='pet_say'` 的最近几条给它看, 明写"已经作废"。
+   *
+   * ⚠️ 不新增任何存储: 宠物的话本来就由 persistToChat() 落成
+   *    { role:'system', type:'pet_say', senderName: 宠物名 } —— 直接读就是。
+   *
+   * @param {object} chat     会话
+   * @param {string} petName  宠物名 (只捞它自己说的, 别把同伴的话当废稿)
+   * @param {number} limit    最多几条
+   */
+  async function recentPetLines(chat, petName, limit) {
+    const n = Math.max(0, Number(limit || 4));
+    if (!chat || !n) return [];
+    let rows = [];
+    try {
+      if (window.messageStore && typeof window.messageStore.getRecentMessages === 'function') {
+        // 多捞一些再过滤 —— 宠物的话混在聊天里, 捞 4 条可能一条都不是它的。
+        rows = await window.messageStore.getRecentMessages(chat.id, n * 8, () => true);
+      }
+    } catch (e) { /* 忽略 */ }
+    if (!Array.isArray(rows) || !rows.length) {
+      rows = Array.isArray(chat.history) ? chat.history.slice(-n * 8) : [];
+    }
+    const who = String(petName || '');
+    const out = [];
+    for (const m of rows) {
+      if (!m || m.type !== 'pet_say') continue;
+      if (who && m.senderName && String(m.senderName) !== who) continue;
+      const content = textOf(m);
+      if (!content) continue;
+      out.push(content);
+    }
+    return out.slice(-n);
+  }
+
   function textOf(m) {
     if (!m) return '';
     if (typeof m.content === 'string') return m.content.trim();
@@ -752,12 +811,15 @@
       const relationScores = await relationScoresOf(petRow);
       const parents = parentsOf(chat);
       const chatLines = chat ? await recentChatLines(chat, 30) : [];
+      // 2026-12-23: 它最近自己说过的话 —— 塞给提示词当「废稿清单」, 治雷同。
+      const petLines = chat ? await recentPetLines(chat, pet && pet.name, 4) : [];
 
       const prompt = buildSpeechPrompt(pet, Object.assign({
         event: event,
         relationScores: relationScores,
         parents: parents,
         chatLines: chatLines,
+        recentPetLines: petLines,
         hasImage: !!image
       }, o.promptExtras || {}));
 
@@ -1010,7 +1072,12 @@
       due.sort((a, b) => lastSpokeAt(a.id) - lastSpokeAt(b.id));
       const pick = due[0];
 
-      const text = await petSpeak(pick, o.event || 'idle', {
+      // ⚠️ 2026-12-23: event 传空串 = 「这次不写刚发生什么」——
+      //   巡视那条以前固定传 'idle', 而 idle 的话是「一个人在窝里待着」,
+      //   跟它此时在花园/书房对不上 (用户报过)。空串就整行不写。
+      //   不传 (undefined) 才回落 idle —— speakOnWake() 那条还是 idle (它确实在窝里)。
+      const ev = (o.event === undefined || o.event === null) ? 'idle' : o.event;
+      const text = await petSpeak(pick, ev, {
         // 2026-12-12: 小屋巡视把这两项传下来 (不进聊天框 / 不冒桌宠气泡)
         noChat: !!o.noChat,
         silent: !!o.silent,
@@ -1073,6 +1140,8 @@
     // 2026-12-13: 巡视播报那条 (巡去了哪 + 干了什么) 走同一个落库口
     persistToChat,
     recentChatLines,
+    // 2026-12-23: 它最近自己说过的话 (治「话术每次都非常非常雷同」)
+    recentPetLines,
     // 2026-11-25: 「宠物开口了」的广播 —— 影院 / 读书屋这类独立沙盒页靠它同步聊天框
     announceSpoken,
     lastSpokeAt,
