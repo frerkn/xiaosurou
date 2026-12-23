@@ -5398,8 +5398,38 @@
 //   验: probe_fishpond 37/37、probe_fishpond_scene 30/30、probe_lotus 39/39、
 //       probe_pond_castarea 23/23、probe_pond_click_e2e 8/8、
 //       probe_pond_fish_stays 22/22、check_pond_play 6/6 + 面板截图确认没有进度条。
+//
+// ── v0.2.343.0: 钓的鱼能做菜了 (ANY_FISH 两处修复) ──
+//   用户 2026-12-24 问:「钓的鱼能进冰箱做食材做饭嘛?」
+//   查下来是「一半能一半不能」:
+//     ✅ 能进冰箱 —— 收竿 addItem(fishKey) 直接进库存, 冰箱 CAT_ORDER 里就有 fish
+//        (实测能看到「鲤鱼 x2」), 鱼不会坏 (整个库存系统没有保质期机制)。
+//     ❌ 但一道鱼菜都做不出来 —— 菜谱里【早就写好三道鱼菜】
+//        (清蒸鱼 / 鱼汤 / 糖醋鱼), 全被 recipeStatus 的「菜谱里至少要有一样
+//        自己种的 (veg_/fruit_)」这条门槛挡住 → reason:'no_planted'。
+//        鱼是 cat:'fish', isPlantedKey 不认它。ANY_FISH 那段注释还写着
+//        「鱼还没实装, 先按『要有鱼』判」—— 鱼菜谱是提前占位的, 钓鱼做完后
+//        这条规则没跟着改。
+//   用户拍板:「鱼算主料, 直接能做」。
+//
+//   【改动一】ANY_FISH 命中 → plantedUsed.push('ANY_FISH') → 满足「有主料」门槛。
+//     只放宽不收紧: 其它菜本来就有 veg_/fruit_, 判定不变。
+//   【改动二·顺手抓到的真 bug】原来 ANY_FISH 只做【存在性检查】就 continue,
+//     鱼压根没进 needMap → consume 不扣鱼 → 【白吃一条鱼】
+//     (实测: 做完成蒸鱼, 库存里鲫鱼还是 1 条, 菜却 +1)。
+//     现在按实际库存挑具体的鱼进 needMap, 数量不够就跨品种接着扣。
+//
+//   ⚠️ room-fridge.js 的 dishStatus() 本来就没有这道门槛 (只查 missing),
+//     所以改之前是「冰箱显示能做, 真做却失败」两边不一致; 改完一致了。
+//   ⚠️ cookFree() (AI 自由做菜) 本来就能用鱼 (它只要求库存里有这个料)。
+//
+//   ?v= bump: garden-catalog 0.6.2->0.6.3。
+//   ⚠️ CACHE_VERSION 必须 bump: garden-catalog.js 在预缓存清单里。
+//   验: _reports/probe_fish_to_cook.mjs 10/10
+//     (清蒸鱼/鱼汤 ok、糖醋鱼仍缺鲤鱼、做菜扣掉鲫鱼、菜 +1、冰箱鱼栏清空)
+//     + check_eol_all 0 问题、check_syntax 0 问题、no-duplicate-declarations 7/7。
 
-const CACHE_VERSION = 'v0.2.342.0';
+const CACHE_VERSION = 'v0.2.343.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

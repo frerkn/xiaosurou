@@ -1,6 +1,6 @@
 // ============================================================
 // modules/garden-catalog.js
-// 花园小屋二期 · 品种库（单一真相源）  v0.3.0 · 2026-12-20
+// 花园小屋二期 · 品种库（单一真相源）  v0.6.3 · 2026-12-24
 // ============================================================
 //
 // 【为什么要有这个文件】
@@ -1072,10 +1072,23 @@
         const qty = Math.max(0, Number(ing.qty) || 0);
         if (!key || qty <= 0) continue;
 
-        // ANY_FISH → 任意一种鱼都行 (鱼还没实装, 先按「要有鱼」判)
+        // ANY_FISH → 任意一种鱼都行 (2026-12-24 鱼实装了, 钓鱼钓上来就是 fish_* 库存)
+        //   ⚠️ 2026-12-24: 原来这里【只做存在性检查就 continue】→ 鱼压根没进 needMap,
+        //     于是 consume 不扣鱼 → 白吃一条鱼 (实测: 做完成蒸鱼库存里鲫鱼还是 1 条)。
+        //     现在按【实际库存】挑具体的鱼进 needMap, 数量不够就跨品种接着扣。
         if (key === 'ANY_FISH') {
-          const anyFish = list.some((it) => String(it.cat || '') === 'fish' && (Number(it.qty) || 0) > 0);
-          if (!anyFish) out.missing.push('鱼');
+          const fishList = list.filter((it) => String(it.cat || '') === 'fish' && (Number(it.qty) || 0) > 0);
+          if (!fishList.length) { out.missing.push('鱼'); continue; }
+          plantedUsed.push('ANY_FISH');   // 鱼也算「主料」(见下面 out.ok 的说明)
+          let remain = qty;
+          for (let fi = 0; fi < fishList.length && remain > 0; fi += 1) {
+            const take = Math.min(remain, Number(fishList[fi].qty) || 0);
+            if (take <= 0) continue;
+            const fk = fishList[fi].itemKey;
+            needMap[fk] = (needMap[fk] || 0) + take;
+            remain -= take;
+          }
+          if (remain > 0) out.missing.push('鱼');   // 库存里的鱼不够菜谱要的数量
           continue;
         }
         if (isPantryKey(key)) continue;              // ② 调料免费
@@ -1095,6 +1108,11 @@
       }
       out.planted = plantedUsed;
       out.consume = keys.map((k) => ({ itemKey: k, qty: needMap[k] }));
+      // ⚠️ 2026-12-24 用户拍板「鱼算主料, 直接能做」——
+      //   原来这里要求 plantedUsed.length > 0 (菜谱里至少一样【自己种的】veg_/fruit_),
+      //   结果三道鱼菜 (清蒸鱼/鱼汤/糖醋鱼) 永远差这一条 → reason:'no_planted',
+      //   鱼能进冰箱但一道也做不出来。现在 ANY_FISH 命中时也会进 plantedUsed。
+      //   注意: 只放宽不收紧 —— 其它菜本来就有 veg_/fruit_, 判定不变。
       out.ok = out.missing.length === 0 && plantedUsed.length > 0;
       if (!plantedUsed.length) {
         out.reason = 'no_planted';
