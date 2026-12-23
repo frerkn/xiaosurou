@@ -4984,7 +4984,24 @@
 //   ?v= bump: main.js action-pack pose40->pose41。
 //   验: _reports/probe_swing.mjs。
 
-const CACHE_VERSION = 'v0.2.319.0';
+// v0.2.320.0 (2026-12-23) —— 修花箱面板「下拉列表一拉就弹回顶部」
+//   【用户原话】「昨天的种花体系有点问题，我翻完土准备种花，那个花箱弹窗里选择花卉品种的下拉列表
+//     菜单总是拉不到最下面，想种点下面的花，一拉下去就弹回顶部」
+//   【根因】花箱面板的 tick 每 5 秒自动 refresh() → renderPanel() → body.innerHTML = '' 整块重建
+//     → .fp-seeds 这个 max-height:190px 的内滚列表 scrollTop 被清成 0。
+//     另外按住屏幕拖的时候若正好撞上重建, DOM 被换掉 → 手势被打断, 表现为「拉不到底」。
+//   【修法】(只改 room-flowerplot.js, 没动数据/数值/别的面板)
+//     ① renderPanel 重建前 captureScroll() 记下 body + .fp-seeds 的 scrollTop,
+//        drawPanel 画完 restoreScroll() 放回去。
+//     ② ensureDom 里记 panelTouched (pointerdown/up/cancel) —— 手指正按在面板上时跳过自动刷新,
+//        避免重建把正在拖的列表打断。
+//   ?v= bump: room-sandbox/index.html room-flowerplot.js 0.2.2->0.2.3。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/index.html' 在预缓存清单里 (cache-first)，
+//      不 bump 的话浏览器拿到的还是旧的 index.html，?0.2.3 根本不会被请求。
+//      (room-flowerplot.js 本身不在预缓存清单里，靠 index.html 里的 ?v= 走网络拿新的。)
+//   验: 手工 (打开花箱面板, 把花卉列表拉到最下面等 10 秒, 位置不变)。
+
+const CACHE_VERSION = 'v0.2.320.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

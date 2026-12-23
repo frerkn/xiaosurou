@@ -194,7 +194,7 @@
         applyBottom(b, st);
         drawCrops(b, crops, catalog);
       });
-      if (panelOpen) renderPanel();
+      if (panelOpen && !panelTouched) renderPanel();
     }).catch(function (err) { console.warn('[花箱] 读库失败', err); });
   }
 
@@ -443,6 +443,7 @@
   var panelBoxId = null;
   var renderSeq = 0;
   var lastNotice = 0;
+  var panelTouched = false;    // 手指/鼠标正按在面板上：先别自动刷新，否则会把正在拖的列表打断
 
   var CSS = [
     '#room-flowerplot{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
@@ -575,6 +576,11 @@
     document.body.appendChild(root);
 
     els = { root: root, panel: panel, body: body, badge: head.querySelector('#fp-badge'), toast: toast };
+
+    // 按住面板期间不自动刷新：5 秒一次的 tick 若正好重建 DOM，列表会被打断（表现为「拉不到底」）
+    panel.addEventListener('pointerdown', function () { panelTouched = true; });
+    global.addEventListener('pointerup', function () { panelTouched = false; });
+    global.addEventListener('pointercancel', function () { panelTouched = false; });
     return els;
   }
 
@@ -632,12 +638,34 @@
     return !!(els && els.root && !els.root.hidden);
   }
 
+  /**
+   * 记住面板的滚动位置 (整块 body + 花卉下拉列表)。
+   * 面板每隔 TICK_MS 会自动刷新一次，刷新要重建 DOM，不记位置就会被弹回顶部
+   * —— 用户拉到底部想选后面的花，一松手就跳回最上面。
+   */
+  function captureScroll() {
+    var out = { body: 0, seeds: 0 };
+    if (!els || !els.body) return out;
+    out.body = els.body.scrollTop || 0;
+    var seeds = els.body.querySelector('.fp-seeds');
+    if (seeds) out.seeds = seeds.scrollTop || 0;
+    return out;
+  }
+
+  function restoreScroll(pos) {
+    if (!pos || !els || !els.body) return;
+    if (pos.body) els.body.scrollTop = pos.body;
+    var seeds = els.body.querySelector('.fp-seeds');
+    if (seeds && pos.seeds) seeds.scrollTop = pos.seeds;
+  }
+
   function renderPanel() {
     if (!panelIsOpen() || !panelBoxId) return;
     var store = hostStore();
     var catalog = hostCatalog();
     var body = els.body;
     var seq = ++renderSeq;
+    var scrollPos = captureScroll();
 
     if (!store || !catalog) {
       els.badge.textContent = '未连接';
@@ -652,13 +680,13 @@
       store.countOf('fert_general')
     ]).then(function (res) {
       if (seq !== renderSeq) return;
-      drawPanel(panelBoxId, res[0] ? res[0].state : PLOT_IDLE, res[1] || [], res[2] || 0, catalog);
+      drawPanel(panelBoxId, res[0] ? res[0].state : PLOT_IDLE, res[1] || [], res[2] || 0, catalog, scrollPos);
     }).catch(function (err) {
       console.warn('[花箱] 面板读库失败', err);
     });
   }
 
-  function drawPanel(boxId, plotState, crops, fertCount, catalog) {
+  function drawPanel(boxId, plotState, crops, fertCount, catalog, scrollPos) {
     var body = els.body;
     var now = Date.now();
     var box = boxes.filter(function (x) { return x.id === boxId; })[0];
@@ -840,6 +868,9 @@
       actionBtn.disabled = true;
     }
     body.appendChild(actionBtn);
+
+    // 重建完把滚动位置放回去 (不还原 = 每 5 秒自动刷新都会把列表弹回顶部)
+    restoreScroll(scrollPos);
   }
 
   /** 点空坑 → 把当前选中的花栽进去 */
