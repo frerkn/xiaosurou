@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.3)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.4)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -403,32 +403,69 @@
     return { x: ox + dx * c - dy * s, y: oy + dx * s + dy * c };
   }
 
+  /** 局部坐标 (原点在鱼中心) 绕原点转 ang */
+  function localRot(lx, ly, ang) {
+    var c = Math.cos(ang), s = Math.sin(ang);
+    return { x: lx * c - ly * s, y: lx * s + ly * c };
+  }
+
+  /** 旋转椭圆 (fillEllipse 不能转, 只能自己拼多边形) */
+  function fillRotEllipse(g, cx, cy, rx, ry, ang, color, alpha) {
+    var N = 20;
+    g.fillStyle(color, alpha);
+    g.beginPath();
+    for (var i = 0; i <= N; i += 1) {
+      var a = (i / N) * Math.PI * 2;
+      var q = rotPoint(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry, ang, cx, cy);
+      if (i === 0) g.moveTo(q.x, q.y);
+      else g.lineTo(q.x, q.y);
+    }
+    g.closePath();
+    g.fillPath();
+  }
+
   /**
    * 鱼影 —— 水面上淡淡的一团黑影 (用户: 「那种淡淡的黑影」)。
-   * 椭圆身 + 摆动的尾, 不画眼睛/花纹 (水下看鱼影本来也看不清)。
+   * 椭圆身 + 分叉尾, 不画眼睛/花纹 (水下看鱼影本来也看不清)。
+   *
+   * 【2026-12-23 晚】「鱼影的轨迹是在改变了，但头没转向啊，让它时不时的转头行吗？
+   *   现在是一直横着的」
+   *   → 整条鱼按【游动方向】转 (face), 再叠一个缓慢的左右摆头
+   *     (±0.26 弧度, 约 2 秒一个来回) —— 看着像在找食, 不是一根横线在平移。
+   *   ⚠️ face 必须用【世界坐标】算: 水面是竖椭圆, uv 的 u/v 尺度不同,
+   *     直接拿 dir 当角度会让鱼头往斜上方偏。
    */
-  function drawFishShadow(g, cx, cy, len, t) {
+  function drawFishShadow(g, cx, cy, len, t, face) {
     var h = len * 0.38;
+    var ang = (Number(face) || 0) + Math.sin(t / 2050) * 0.26;
+
     // 外圈更淡更宽 → 边缘化开, 不像贴纸
-    g.fillStyle(0x08202a, 0.12);
-    g.fillEllipse(cx, cy, len * 1.55, h * 2.1);
+    fillRotEllipse(g, cx, cy, len * 0.775, h * 1.05, ang, 0x08202a, 0.12);
     // 鱼身
-    g.fillStyle(0x08202a, 0.34);
-    g.fillEllipse(cx, cy, len, h);
-    // 尾巴 (左右摆) —— 分叉的尾, 像真鱼的尾鳍
-    var wag = Math.sin(t / 240) * 0.34;
-    var baseX = cx - len * 0.44;
+    fillRotEllipse(g, cx, cy, len * 0.5, h * 0.5, ang, 0x08202a, 0.34);
+
+    // 尾巴 (左右摆) —— 分叉的尾, 像真鱼的尾鳍。
+    // 局部坐标: 鱼中心 = (0,0), 鱼头朝 +x
+    var baseX = -len * 0.44;
     var tailLen = len * 0.46;
     var tailH = h * 1.05;
     var tipX = baseX - tailLen;
     var notchX = tipX + tailLen * 0.38;
-    var a1 = rotPoint(tipX, cy - tailH, wag, baseX, cy);
-    var a2 = rotPoint(notchX, cy - tailH * 0.22, wag, baseX, cy);
-    var b1 = rotPoint(notchX, cy + tailH * 0.22, wag, baseX, cy);
-    var b2 = rotPoint(tipX, cy + tailH, wag, baseX, cy);
+    var wag = Math.sin(t / 240) * 0.34;
+    var base = localRot(baseX, 0, ang);
+
+    function tailPt(lx, ly) {
+      var p = localRot(lx - baseX, ly, wag);        // 先绕尾根摆
+      var q = localRot(p.x + baseX, p.y, ang);      // 再跟着鱼转
+      return { x: cx + q.x, y: cy + q.y };
+    }
+    var a1 = tailPt(tipX, -tailH);
+    var a2 = tailPt(notchX, -tailH * 0.22);
+    var b1 = tailPt(notchX, tailH * 0.22);
+    var b2 = tailPt(tipX, tailH);
     g.fillStyle(0x08202a, 0.30);
-    g.fillTriangle(baseX, cy, a1.x, a1.y, a2.x, a2.y);
-    g.fillTriangle(baseX, cy, b1.x, b1.y, b2.x, b2.y);
+    g.fillTriangle(cx + base.x, cy + base.y, a1.x, a1.y, a2.x, a2.y);
+    g.fillTriangle(cx + base.x, cy + base.y, b1.x, b1.y, b2.x, b2.y);
   }
 
   /** 浮漂 (抛竿后落在鱼影那儿)。
@@ -490,7 +527,10 @@
       var s = swimStep(st.shadow, nowMs, dtSec);
       var p = uvToWorld(geo, s);
       var len = geo.waterWidth * (SHADOW_LEN[st.shadow.type] || 0.1);
-      drawFishShadow(g, p.x, p.y, len, nowMs);
+      // 朝向要用【世界坐标】算 —— 水面是竖椭圆, u/v 尺度不同,
+      // 直接拿 dir 当角度会让鱼头往斜上方偏。
+      var face = Math.atan2(Math.sin(s.dir) * 0.85 * geo.ry, Math.cos(s.dir) * geo.rx);
+      drawFishShadow(g, p.x, p.y, len, nowMs, face);
       show = true;
     }
 

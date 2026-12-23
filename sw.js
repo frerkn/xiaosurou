@@ -5164,7 +5164,20 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
 //   验: probe_fishpond.mjs 37/37、probe_fishpond_scene.mjs 26/26。
 
-const CACHE_VERSION = 'v0.2.327.0';
+// v0.2.328.0 (2026-12-23 晚) —— 鱼影会跟着游动方向转头
+//   【用户原话】「对了，鱼影的轨迹是在改变了，但头没转向啊，让它时不时的转头行吗？
+//     现在是一直横着的」
+//   · 上一版鱼影的身体是【水平画死】的 (fillEllipse 画不出旋转), 只有位置在动。
+//   · 改成整条鱼按【游动方向】转: fillRotEllipse (多边形拼旋转椭圆) 画鱼身,
+//     尾巴也跟着转 + 左右摆。
+//   · 朝向必须用【世界坐标】算: 水面是竖椭圆, u/v 尺度不同, 直接拿 dir 当角度
+//     会让鱼头往斜上方偏 → face = atan2(sin(dir)*0.85*ry, cos(dir)*rx)。
+//   · 再叠一个缓慢的左右摆头 (±0.26 弧度, ~2 秒一个来回) → 像在找食, 不是一根横线平移。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.3->0.2.4。
+//   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
+//   验: _reports/probe_fish_face.mjs (连拍 5 帧量主轴角度, 跨度 76° → 确实在转头)。
+
+const CACHE_VERSION = 'v0.2.328.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
