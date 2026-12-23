@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.4)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.5)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -49,6 +49,8 @@
   var pondState = null;      // 最近一次读到的鱼塘状态
   var bobber = null;         // 浮漂落点 { u, v } (水面椭圆归一化坐标)
   var pollAcc = 0;
+  var respawnNotBefore = 0;   // 没鱼影时, 到这个时刻才补下一条 (让一条鱼游久一点)
+  var hadShadow = false;      // 上一帧水面有没有鱼影 (用来判断「上一条刚走」)
 
   /** 水面几何 (back.png 实测, 贴图比例) */
   var WATER = { cx: 0.5233, cy: 0.5026, rx: 0.3856, ry: 0.4331 };
@@ -571,6 +573,8 @@
     pondState = null;
     bobber = null;
     pollAcc = 0;
+    respawnNotBefore = 0;
+    hadShadow = false;
     swim = null;            // 游动状态也归零 (换房后从库里的基准点重新开始)
   }
 
@@ -643,13 +647,37 @@
       if (scene !== (hostScene() || scene)) return;
       pondState = st;
       if (!st) return;
-      if (st.session) return;                  // 在钓 → 别补影
-      if (st.shadow) return;                  // 有影 → 不用补
+      // 在钓的时候不动 hadShadow —— 鱼被钓走/吓跑后 shadow 会消失,
+      // 得让「上一条刚走」这个状态保留到下一帧, 才会启动间隔计时。
+      if (st.session) return;
+      if (st.shadow) { hadShadow = true; respawnNotBefore = 0; return; }
+      if (hadShadow) {
+        // 上一条刚走 (被钓走/跑掉/超时游走) → 让这条游久一点再换品种
+        hadShadow = false;
+        respawnNotBefore = Date.now() + nextShadowGapMs();
+        return;
+      }
+      if (Date.now() < (respawnNotBefore || 0)) return;   // 还在间隔里
       if (typeof store.ensureShadow !== 'function') return;
+      // 先占住重试节流, 再补 (补失败也别每秒重试)
+      respawnNotBefore = Date.now() + 1500;
       Promise.resolve(store.ensureShadow(POND_ID)).then(function (st2) {
-        if (st2) pondState = st2;
+        if (st2 && st2.shadow) {
+          pondState = st2;
+          hadShadow = true;
+          respawnNotBefore = 0;
+        }
       }).catch(function () { /* ignore */ });
     }).catch(function () { /* ignore */ });
+  }
+
+  /** 没鱼影时, 隔多久补一条 (30~60 秒, 跟咬钩等待同档 → 一条鱼能游挺久) */
+  function nextShadowGapMs() {
+    var cat = hostCatalog();
+    var r = (cat && cat.FISHING && cat.FISHING.respawnMs) || [30000, 60000];
+    var lo = Number(r[0]) || 30000;
+    var hi = Number(r[1]) || 60000;
+    return Math.round(lo + Math.random() * (hi - lo));
   }
 
   /**

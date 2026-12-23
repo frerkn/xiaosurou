@@ -617,7 +617,7 @@
     var rec = row || { id: id, updatedAt: 0 };
     var now = Date.now();
     var cat = catalog();
-    var fishing = (cat && cat.FISHING) || { shadowLifeMs: 30000, maxShadows: 2, respawnMs: [5000, 10000] };
+    var fishing = (cat && cat.FISHING) || { shadowLifeMs: 30000, maxShadows: 1, respawnMs: [30000, 60000] };
 
     // ① 鱼影过期 → 游走
     var shadow = rec.shadow || null;
@@ -659,7 +659,7 @@
   async function ensureShadow(pondId) {
     var id = pondId || 'garden-fish-pond-1';
     var cat = catalog();
-    var fishing = (cat && cat.FISHING) || { maxShadows: 2, respawnMs: [5000, 10000] };
+    var fishing = (cat && cat.FISHING) || { maxShadows: 1, respawnMs: [30000, 60000] };
     var st = await getPond(id);
     if (st.shadow) return st;
     // 2026-12-23: 正在钓的时候别再冒新影 —— 否则水面上两条鱼影, 玩家懵

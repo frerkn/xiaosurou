@@ -5177,7 +5177,29 @@
 //   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
 //   验: _reports/probe_fish_face.mjs (连拍 5 帧量主轴角度, 跨度 76° → 确实在转头)。
 
-const CACHE_VERSION = 'v0.2.328.0';
+// v0.2.329.0 (2026-12-23 晚) —— 鱼影刷新节奏: 一条鱼游久一点再换品种
+//   【用户原话】
+//     「每次只刷新一条鱼吗？收竿的时候是点鱼池哪里都可以，还是只能点浮漂？
+//       大小鱼过多长时间刷新品种」
+//     → 问卷回答: 「就 1 条」/「水面任意位置都行」/「一条鱼还是游久一点再换品种嘛」
+//   【改了什么】
+//     · maxShadows 2 → **1**(配置本来写了 2 但补影逻辑只补「完全没影」, 一直是死值,
+//       现在改成 1 让它名副其实)。
+//     · respawnMs 5~10 秒 → **30~60 秒**: 上一条被钓走/跑掉/超时游走后,
+//       要等 30~60 秒才补下一条 —— 一条鱼能游挺久, 不是刚冒出来就换品种。
+//     · 实现位置: room-fishpond.js 场景侧 (hadShadow + respawnNotBefore)。
+//       store.ensureShadow 是「没影就补」, 不自己计时, 所以间隔只能在场景侧做。
+//       判定用「上一帧有影、这一帧没影」→ 才启动间隔; 刚进房间(本来就没影)还是立刻补,
+//       不然进花园要干等半分钟。
+//     · 收竿点击范围不变: 水面任意位置都算 (用户确认保持)。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.4->0.2.5;
+//            index.html + room-sandbox/index.html 里 garden-catalog 0.5.3->0.5.4、
+//            garden-store 0.6.3->0.6.4。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
+//   验: probe_fishpond.mjs 37/37、probe_fishpond_scene.mjs 29/29、
+//       probe_fish_face.mjs PASS (跨度 65°)、check_pond_play.mjs 6/6。
+
+const CACHE_VERSION = 'v0.2.329.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
