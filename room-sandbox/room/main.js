@@ -59,7 +59,7 @@ const RUNTIME_CONFIG_URLS = {
   // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画 -> v=pose31
   // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画; 缩到 0.8 -> v=pose32
   // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画; 缩到 0.72 -> v=pose33
-  actionPack: "room/assets/room-v2/config/action-pack.json?v=pose41",
+  actionPack: "room/assets/room-v2/config/action-pack.json?v=pose42",
   roomBundle: "room/data/bundle.json",
 };
 const ACTIVITY_LABELS = {

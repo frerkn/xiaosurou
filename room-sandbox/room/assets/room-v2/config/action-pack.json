@@ -39,11 +39,11 @@
       "id": "sit",
       "furniture": "swing",
       "path": "room/assets/room-v2/game/duo/sofa-sit.png?v=3",
-      "_note": "2026-12-22 花园秋千双人图。复用现有 sofa-sit.png。用户用调参页 (_reports/swing-showcase.html) 亲手拖出来的定稿值: y=12, scale=0.270。",
+      "_note": "2026-12-22 花园秋千双人图。复用现有 sofa-sit.png。用户用调参页 (_reports/swing-showcase.html) 亲手拖出来的定稿值: y=12, scale=0.270。2026-12-23 用户说「现在看着还是有点小」→ 出 4 档对比图让他挑, 定为 scale=0.310 (+15%)。",
       "transform": {
         "x": 0,
         "y": 12,
-        "scale": 0.27
+        "scale": 0.31
       }
     },
     {

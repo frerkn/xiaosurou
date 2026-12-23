@@ -5368,8 +5368,20 @@
 //   ⚠️ CACHE_VERSION 必须 bump: 这两个文件都在预缓存清单里。
 //   验: tests/pet-speech.test.cjs 170/170 (新增 3 节: 废稿清单 / recentPetLines /
 //       「不许再命令它汇报位置」)。
+//
+// ── v0.2.341.0: 秋千双人图放大 (0.270 -> 0.310) ──
+//   用户 2026-12-23:「最后再帮我把秋千上的双人同坐小人图改大一点点, 现在看着
+//   还是有点小」
+//   · 只改 action-pack.json 里 furniture:"swing" 那一条的 transform.scale
+//     0.270 -> 0.310 (+15%), 沙发那条 (0.3554) 一个字没动。
+//   · y=12 不动 —— 缩放锚点是 origin(0.5,1) 底部中心, 底部位置不变, 只是往上长。
+//   · 怎么定的: 出了 4 档并排对比图 (0.270 / 0.290 / 0.310 / 0.340) 让用户挑,
+//     他选 0.310 (图里人坐着刚好填满座椅, 不贴扶手)。
+//   ?v= bump: main.js action-pack pose41->pose42。
+//   ⚠️ CACHE_VERSION 必须 bump: action-pack.json 在预缓存清单里。
+//   验: _reports/shot_swing_scale.mjs (同一机位同一姿势, 只改 scale 出 4 档对比)。
 
-const CACHE_VERSION = 'v0.2.340.0';
+const CACHE_VERSION = 'v0.2.341.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
