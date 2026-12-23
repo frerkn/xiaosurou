@@ -22,7 +22,7 @@
 (function (global) {
   'use strict';
 
-  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.9';
+  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.10';
   var frame = null;
   var ready = false;
   var visible = false;

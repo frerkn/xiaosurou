@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.4)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.5)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -159,9 +159,9 @@
     '#room-fishpond .fp2-status{padding:12px 14px;border-radius:18px;background:linear-gradient(180deg,#fff 0%,#f2fbff 100%);box-shadow:0 3px 10px rgba(90,140,160,.16),inset 0 0 0 1.5px #cfe6ee;}',
     '#room-fishpond .fp2-status-title{font-size:13px;font-weight:800;color:#2f6f86;margin-bottom:3px;}',
     '#room-fishpond .fp2-status-sub{font-size:11.5px;color:#7c9aa8;line-height:1.6;}',
-    '#room-fishpond .fp2-bar{height:10px;border-radius:999px;background:rgba(170,215,228,.45);overflow:hidden;margin-top:9px;box-shadow:inset 0 1px 2px rgba(60,110,130,.2);}',
-    '#room-fishpond .fp2-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#8fc9dd,#4f9e8a);transition:width .2s linear;}',
-    '#room-fishpond .fp2-bar.bite i{background:linear-gradient(90deg,#ffb877,#f0713f);}',
+    // ⚠️ 2026-12-23: 原来这里有 .fp2-bar / .fp2-bar i / .fp2-bar.bite i 三条进度条样式,
+    //   用户说「这个钓鱼面板里就不要用进度条告诉用户还有多长时间了,
+    //   钓鱼本来就是图一个惊喜」→ 整个进度条删掉, 连"还要等 X 秒"的文字也一起删。
     '#room-fishpond .fp2-tip{margin:0 4px 10px;font-size:11px;color:#7c9aa8;line-height:1.65;}',
     '#room-fishpond .fp2-action{display:block;width:100%;padding:11px;margin:0 0 7px;border-radius:999px;border:0;background:linear-gradient(90deg,#6fb9cf,#4f9e8a);color:#fff;font-size:13.5px;font-weight:800;letter-spacing:.05em;box-shadow:0 3px 9px rgba(70,140,150,.36),inset 0 0 0 1.5px rgba(255,255,255,.45);cursor:pointer;font-family:inherit;}',
     '#room-fishpond .fp2-action[disabled]{opacity:.45;box-shadow:none;cursor:default;}',
@@ -229,12 +229,8 @@
       .replace(/"/g, '&quot;');
   }
 
-  function fmtMs(ms) {
-    var s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-    if (s < 60) return s + ' 秒';
-    var m = Math.floor(s / 60), r = s % 60;
-    return m + ' 分' + (r ? ' ' + r + ' 秒' : '');
-  }
+  // ⚠️ 2026-12-23: 原来这里有个 fmtMs() (把毫秒转成「X 秒 / X 分 X 秒」),
+  //   只被进度条和「还要等 X 秒」用 —— 用户说不要告诉还有多长时间, 一起删了。
 
   // ---------------------------------------------------------------- DOM
 
@@ -1362,7 +1358,10 @@ var POND_BASE_SCALE = 0.56;
     }
     st = liveView(st);
 
-    // ① 状态 / 进度 (面板只报数值 —— 钓鱼在鱼池本体上做)
+    // ① 状态 (面板只报数值 —— 钓鱼在鱼池本体上做)
+    //   ⚠️ 2026-12-23: 这里原来有一条【进度条】+「还要等 X 秒」,
+    //     用户原话:「这个钓鱼面板里就不要用进度条告诉用户还有多长时间了,
+    //     钓鱼本来就是图一个惊喜」→ 进度条和秒数全删。
     var sec = document.createElement('div');
     sec.className = 'fp2-sec';
     var status = document.createElement('div');
@@ -1371,41 +1370,32 @@ var POND_BASE_SCALE = 0.56;
     title.className = 'fp2-status-title';
     var sub = document.createElement('div');
     sub.className = 'fp2-status-sub';
-    var bar = document.createElement('div');
-    bar.className = 'fp2-bar';
 
     if (st.phase === 'waiting') {
       var cfg = (cat.FISHING.shadows || []).filter(function (s) { return s.key === st.session.shadowType; })[0] || {};
       title.textContent = '浮漂立住了, 别急';
-      sub.textContent = '鱼影是' + (cfg.name || '鱼') + ', 还要等 ' + fmtMs(st.biteInMs)
+      sub.textContent = '鱼影是' + (cfg.name || '鱼')
         + '。咬钩时浮漂会猛地沉下去, 那时点水面收竿。';
-      bar.innerHTML = '<i style="width:' + progressPct(st) + '%"></i>';
       els.badge.textContent = '等咬钩';
     } else if (st.phase === 'biting') {
       title.textContent = '咬钩了! 快收竿';
-      sub.textContent = '只剩 ' + Math.ceil(st.windowLeftMs / 1000) + ' 秒 —— 现在点水面收竿!';
-      bar.className = 'fp2-bar bite';
-      bar.innerHTML = '<i style="width:' + Math.max(0, Math.min(100, (st.windowLeftMs / windowMs()) * 100)).toFixed(0) + '%"></i>';
+      sub.textContent = '现在点水面收竿!';
       els.badge.textContent = '咬钩了!';
     } else if (st.phase === 'missed') {
       title.textContent = '鱼跑了…';
       sub.textContent = '收竿晚了。再等等下一条。';
-      bar.innerHTML = '<i style="width:0%"></i>';
       els.badge.textContent = '鱼跑了';
     } else if (st.shadow) {
       title.textContent = '水面有动静';
       sub.textContent = '池子里有个鱼影 —— 到池边点水面抛竿。影子越大, 鱼越值钱。';
-      bar.innerHTML = '<i style="width:0%"></i>';
       els.badge.textContent = '有鱼影';
     } else {
       title.textContent = '水面很平静';
       sub.textContent = '鱼影还没冒出来, 稍等几秒。';
-      bar.innerHTML = '<i style="width:0%"></i>';
       els.badge.textContent = '看看水面';
     }
     status.appendChild(title);
     status.appendChild(sub);
-    status.appendChild(bar);
     sec.appendChild(status);
     body.appendChild(sec);
 
@@ -1572,16 +1562,6 @@ var POND_BASE_SCALE = 0.56;
     return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
-  /** 等待进度 (粗算: 按档位最大等待时间) */
-  function progressPct(st) {
-    var cat = hostCatalog();
-    if (!cat || !cat.FISHING || !st.session) return 0;
-    var cfg = (cat.FISHING.shadows || []).filter(function (s) { return s.key === st.session.shadowType; })[0];
-    var max = cfg && cfg.wait ? cfg.wait[1] : 60000;
-    var left = st.biteInMs || 0;
-    return Math.max(0, Math.min(100, (1 - left / max) * 100));
-  }
-
   // ---------------------------------------------------------------- 动作
 
   function doCast() {
@@ -1740,7 +1720,7 @@ var POND_BASE_SCALE = 0.56;
         if (!st || !els || els.root.hidden) return;
         pondState = st;
         var view = liveView(st);
-        // 阶段变了 → 重画; 等待中只更新进度条
+        // 阶段变了 → 重画 (等待中不再更新任何东西 —— 没有进度条了)
         if (view.phase !== lastPhase) {
           lastPhase = view.phase;
           render(view);
@@ -1748,29 +1728,9 @@ var POND_BASE_SCALE = 0.56;
             notice('咬钩了! 快收竿');
             sceneNotice('咬钩了! 快收竿');
           }
-        } else {
-          updateProgress(view);
         }
       }).catch(function () { /* ignore */ });
     }, 400);
-  }
-
-  function updateProgress(st) {
-    if (!els) return;
-    st = liveView(st);
-    var bar = els.body.querySelector('.fp2-bar');
-    if (!bar) return;
-    if (st.phase === 'waiting') {
-      var i = bar.querySelector('i');
-      if (i) i.style.width = progressPct(st).toFixed(1) + '%';
-      var sub = els.body.querySelector('.fp2-status-sub');
-      if (sub) sub.textContent = '还要等 ' + fmtMs(st.biteInMs) + '。咬钩时浮漂会猛地沉下去, 那时点水面收竿。';
-    } else if (st.phase === 'biting') {
-      var i2 = bar.querySelector('i');
-      if (i2) i2.style.width = Math.max(0, Math.min(100, (st.windowLeftMs / windowMs()) * 100)).toFixed(0) + '%';
-      var sub2 = els.body.querySelector('.fp2-status-sub');
-      if (sub2) sub2.textContent = '只剩 ' + Math.ceil(st.windowLeftMs / 1000) + ' 秒 —— 现在点水面收竿!';
-    }
   }
 
   // ---------------------------------------------------------------- 开 / 关

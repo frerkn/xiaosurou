@@ -5380,8 +5380,26 @@
 //   ?v= bump: main.js action-pack pose41->pose42。
 //   ⚠️ CACHE_VERSION 必须 bump: action-pack.json 在预缓存清单里。
 //   验: _reports/shot_swing_scale.mjs (同一机位同一姿势, 只改 scale 出 4 档对比)。
+//
+// ── v0.2.342.0: 钓鱼面板删掉进度条 (钓鱼要的是惊喜) ──
+//   用户 2026-12-23:「这个钓鱼面板里就不要用进度条告诉用户还有多长时间了,
+//   钓鱼本来就是图一个惊喜」
+//   · 删掉整个 .fp2-bar (CSS 三条 + DOM 创建 + append)。
+//   · 连带删掉两处【文字剧透】—— 跟进度条是同一件事:
+//       「鱼影是XX, 还要等 X 秒」→「鱼影是XX。」(不再报秒数)
+//       「只剩 X 秒 —— 现在点水面收竿!」→「现在点水面收竿!」
+//   · 删掉 progressPct() / updateProgress() / fmtMs() 三个只为进度条存在的函数;
+//     轮询里「等待中更新进度条」那个 else 分支也没了 (阶段变了才重画)。
+//   · windowMs() 保留 —— 咬钩窗口判定 (liveView) 还在用它。
+//   ?v= bump: room-fishpond 0.5.4->0.5.5、room-host 0.4.26->0.4.27
+//            (SANDBOX_URL 0.1.9->0.1.10)。
+//   ⚠️ CACHE_VERSION 必须 bump: room-fishpond.js / room-host.js /
+//     room-sandbox/index.html 都在预缓存清单里。
+//   验: probe_fishpond 37/37、probe_fishpond_scene 30/30、probe_lotus 39/39、
+//       probe_pond_castarea 23/23、probe_pond_click_e2e 8/8、
+//       probe_pond_fish_stays 22/22、check_pond_play 6/6 + 面板截图确认没有进度条。
 
-const CACHE_VERSION = 'v0.2.341.0';
+const CACHE_VERSION = 'v0.2.342.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
