@@ -5125,7 +5125,28 @@
 //   ⚠️ CACHE_VERSION 必须 bump: room-sandbox/index.html 在预缓存清单里。
 //   验: _reports/probe_fishpond_scene.mjs 23/23 (新增 shadow_moves / shadow_stays_in_water)。
 
-const CACHE_VERSION = 'v0.2.325.0';
+// v0.2.326.0 (2026-12-23 晚) —— 钓鱼改「耐心游戏」+ 鱼影随机转向
+//   【用户原话】
+//     「还是很容易就钓到了，话说我这个鱼池黑影是静止的吗，不能游动的吗」
+//     「不是旋转，是在池里移动」
+//     「一直头朝着一个方向移动，可以偶尔让它随机转向移动吗」
+//     「其实我觉得吧，把提示去掉，让浮漂动得明显一点，然后加一点钓上来的概率算了，
+//       这个钓鱼本来就是耐心游戏」
+//   【改了什么】
+//     ① 删掉「咬钩了! 快收竿!」那行大字 —— 只看浮漂动才知道咬钩。
+//     ② 浮漂咬钩时: 沉 18px + ~3.5Hz 上下抖 8px + 两圈扩散水花 (原来只沉 12px, 看不出来)。
+//        等待时只轻轻上下浮 2px, 不误导。
+//     ③ 收准了也**不是必中**: 按影子档位掷 humanRate ——
+//        小影 92% / 中影 82% / 大影 68% / 特大影 45%。失败 reason = 'slipped'(脱钩)。
+//     ④ 鱼影游动改成「朝向 + 速度 + 偶尔随机转向」:
+//        每 3.5~9 秒随机换朝向, 撞到水面边就夹回来掉头 —— 不再是一条直线游到底。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.2.1->0.2.2;
+//            index.html + room-sandbox/index.html 里 garden-catalog 0.5.1->0.5.2、
+//            garden-store 0.6.1->0.6.2。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面所有文件都在预缓存清单里。
+//   验: probe_fishpond.mjs 37/37、probe_fishpond_scene.mjs 26/26。
+
+const CACHE_VERSION = 'v0.2.326.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.0)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.2.2)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -42,13 +42,12 @@
   var pollTimer = null;
   var lastPhase = '';
 
-  // ---- 场景覆盖层 (鱼池本体上的鱼影 / 浮漂 / 咬钩提示) ----
+  // ---- 场景覆盖层 (鱼池本体上的鱼影 / 浮漂) ----
   var scene = null;
-  var overlay = null;        // { container, g, prompt }
+  var overlay = null;        // { container, g }
   var pondState = null;      // 最近一次读到的鱼塘状态
-  var bobber = null;         // 浮漂落点 { x, y } (贴图比例)
+  var bobber = null;         // 浮漂落点 { u, v } (水面椭圆归一化坐标)
   var pollAcc = 0;
-  var swimAcc = 0;
 
   /** 水面几何 (back.png 实测, 贴图比例) */
   var WATER = { cx: 0.5233, cy: 0.5026, rx: 0.3856, ry: 0.4331 };
@@ -332,38 +331,69 @@
   // ---------------------------------------------------------------- 鱼影游动
 
   /**
-   * 鱼影在池里【慢慢移动】(用户 2026-12-23: 「我这个鱼池黑影是静止的吗，不能游动的吗」
-   * 「不是旋转，是在池里移动」)。
+   * 鱼影在池里【慢慢移动, 偶尔随机转向】
+   * (用户 2026-12-23: 「我这个鱼池黑影是静止的吗，不能游动的吗」
+   *  「不是旋转，是在池里移动」
+   *  「一直头朝着一个方向移动，可以偶尔让它随机转向移动吗」)
    *
-   * 做法: 以库里的基准点为中心, 叠两个【不同频率】的正弦 (x 11 秒一圈 / y 13.7 秒一圈)
-   *   → 走出来的轨迹是李萨如曲线, 不会像「绕圈」那么机械, 而且永远在池子里。
-   *   幅度被夹到「离水边至少留 5%」, 所以不管鱼影刷在哪个位置都不会游到石头上。
-   *
-   * 身体不旋转 (用户明确说不是旋转), 只有尾巴在摆。
+   * 做法: 鱼影带着一个【朝向 + 速度】, 每帧沿朝向走;
+   *   · 每 3.5~9 秒随机换一个朝向 (所以不会一直往一个方向游);
+   *   · 撞到水面边缘就夹回来 + 转向 (会「回头」, 不会卡在池边);
+   *   · 身体不旋转 (用户说不要旋转), 只有尾巴在摆。
+   * 状态只在内存里 (不进库) —— 换房/刷新后从库里的基准点重新开始。
    */
-  var SWIM_PERIOD_X = 11.0;      // 秒, x 方向一个来回
-  var SWIM_PERIOD_Y = 13.7;      // 秒, y 方向一个来回 (不同频 → 轨迹不重复)
-  var SWIM_AMP = 0.17;           // 偏移幅度 (椭圆半径的比例)
-  var SWIM_EDGE = 0.95;          // 允许游到的最远处
+  var SWIM_MIN_SPEED = 0.085;      // 归一化单位/秒 (水面半径 = 1)
+  var SWIM_MAX_SPEED = 0.150;
+  var SWIM_EDGE = 0.92;            // 最远能游到哪 (留一点边, 不游到石头上)
+  var TURN_MIN_MS = 3500;
+  var TURN_MAX_MS = 9000;
 
-  /** 每条鱼影自己的相位 (按出生时刻派生 → 稳定, 不会因为重画而跳) */
-  function shadowPhase(sh) {
-    var s = Number(sh && sh.spawnAt) || 0;
-    return (s % 6283) / 1000;
+  var swim = null;                 // { key, u, v, dir, speed, turnAt }
+
+  function swimKeyOf(sh) {
+    return [sh && sh.spawnAt, sh && sh.type, sh && sh.x, sh && sh.y].join('|');
   }
 
-  /** 鱼影【这一刻】在池里的位置 (椭圆归一化坐标) */
-  function shadowUV(sh, t) {
+  function swimStateFor(sh) {
+    var key = swimKeyOf(sh);
+    if (swim && swim.key === key) return swim;
     var base = shadowUV0(sh);
-    var r = Math.sqrt(base.u * base.u + base.v * base.v);
-    var amp = Math.max(0.05, Math.min(SWIM_AMP, SWIM_EDGE - r));
-    var ph = shadowPhase(sh);
-    var wx = (2 * Math.PI * (Number(t) || 0)) / SWIM_PERIOD_X;
-    var wy = (2 * Math.PI * (Number(t) || 0)) / SWIM_PERIOD_Y;
-    return {
-      u: base.u + amp * Math.cos(wx + ph),
-      v: base.v + amp * 0.85 * Math.sin(wy + ph * 1.3)
+    swim = {
+      key: key,
+      u: base.u,
+      v: base.v,
+      dir: Math.random() * Math.PI * 2,
+      speed: SWIM_MIN_SPEED + Math.random() * (SWIM_MAX_SPEED - SWIM_MIN_SPEED),
+      turnAt: 0
     };
+    return swim;
+  }
+
+  /** 推进一步 (dt 单位: 秒)。nowMs 用来判断「该转向了」 */
+  function swimStep(sh, nowMs, dtSec) {
+    var s = swimStateFor(sh);
+    var dt = Math.max(0, Math.min(0.08, Number(dtSec) || 0));
+    // 游动状态是「上一次推进到哪个时刻」, 不是每次拿真实 now 比 ——
+    // 否则探针里传同一个 now 就永远不转向 (真机 tick 每帧 now 递增, 没这个问题)。
+    s.lastNow = Number(s.lastNow) || nowMs;
+    if (nowMs < s.lastNow) s.lastNow = nowMs;   // 时间往回拨 (换房/重载) → 重置基准
+    if (s.lastNow >= s.turnAt) {
+      s.dir = Math.random() * Math.PI * 2;
+      s.turnAt = s.lastNow + TURN_MIN_MS + Math.random() * (TURN_MAX_MS - TURN_MIN_MS);
+    }
+    s.lastNow = nowMs;
+    s.u += Math.cos(s.dir) * s.speed * dt;
+    s.v += Math.sin(s.dir) * s.speed * dt * 0.85;
+    // 撞到水面边 → 夹回来 + 掉头 (带一点随机, 不会每次都是正后方)
+    var r = Math.sqrt(s.u * s.u + s.v * s.v);
+    if (r > SWIM_EDGE) {
+      var k = SWIM_EDGE / r;
+      s.u *= k;
+      s.v *= k;
+      s.dir = s.dir + Math.PI + (Math.random() - 0.5) * 0.9;
+      s.turnAt = nowMs + TURN_MIN_MS + Math.random() * 3000;
+    }
+    return s;
   }
 
   function rotPoint(px, py, ang, ox, oy) {
@@ -400,25 +430,51 @@
     g.fillTriangle(baseX, cy, b1.x, b1.y, b2.x, b2.y);
   }
 
-  /** 浮漂 (抛竿后落在鱼影那儿) —— 咬钩时往下沉 */
+  /** 浮漂 (抛竿后落在鱼影那儿)。
+   *
+   * 【用户 2026-12-23 晚】「把提示去掉，让浮漂动得明显一点」
+   *   咬钩时: 猛地沉下去 + 高频上下抖 + 一圈圈水花。
+   *   等待时: 只轻轻上下浮一下 (别让人误以为咬钩)。
+   *   没有文字提示之后, 浮漂就是唯一的信号 —— 所以动幅必须够大。
+   */
   function drawBobber(g, x, y, biting, nowMs) {
-    var t = (nowMs % 1500) / 1500;
-    var r = 14 + 30 * t;
-    g.lineStyle(2, 0xffffff, 0.6 * (1 - t));
-    g.strokeEllipse(x, y, r, r * 0.42);
-    var dip = biting ? 12 : 0;
-    var size = biting ? 15 : 12;
-    g.fillStyle(0xffffff, 0.95);
-    g.fillEllipse(x, y + dip, size, size);
-    g.fillStyle(0xd2472c, 0.95);
-    g.fillEllipse(x, y + dip - size * 0.28, size, size * 0.55);
+    var dy;
+    if (biting) {
+      // 沉 18px, 再以 ~3.5Hz 抖 8px —— 一眼能看出来
+      var ph = (nowMs % 720) / 720;
+      dy = 18 + Math.sin(ph * Math.PI * 7) * 8;
+    } else {
+      dy = Math.sin(nowMs / 420) * 2.2;
+    }
+    var by = y + dy;
+
+    if (biting) {
+      for (var i = 0; i < 2; i += 1) {
+        var t = ((nowMs + i * 260) % 760) / 760;
+        var rr = 16 + 42 * t;
+        g.lineStyle(2.4, 0xffffff, 0.75 * (1 - t));
+        g.strokeEllipse(x, by + 6, rr, rr * 0.34);
+      }
+    } else {
+      var t2 = (nowMs % 1500) / 1500;
+      var r2 = 12 + 20 * t2;
+      g.lineStyle(1.6, 0xffffff, 0.35 * (1 - t2));
+      g.strokeEllipse(x, by, r2, r2 * 0.36);
+    }
+
+    var size = biting ? 17 : 13;
+    g.fillStyle(0x08202a, 0.18);
+    g.fillEllipse(x + 2, by + 5, size * 1.15, size * 0.5);
+    g.fillStyle(0xffffff, 0.98);
+    g.fillEllipse(x, by, size, size);
+    g.fillStyle(0xd2472c, 0.98);
+    g.fillEllipse(x, by - size * 0.26, size, size * 0.55);
   }
 
   /** 每帧重画覆盖层 */
-  function drawOverlay(nowMs) {
+  function drawOverlay(nowMs, dtSec) {
     if (!overlay || !scene) return;
     var g = overlay.g;
-    var prompt = overlay.prompt;
     var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
     if (!entry) { overlay.container.setVisible(false); return; }
     var geo = pondGeometry(entry);
@@ -427,36 +483,25 @@
     g.clear();
     var st = pondState;
     var show = false;
-    var bobberPoint = null;
 
-    // ① 鱼影 (水面上一团淡黑的鱼, 在池里慢慢游)
+    // ① 鱼影 (水面上一团淡黑的鱼, 在池里慢慢游, 偶尔随机转向)
     if (st && st.shadow && !st.session) {
-      var uv = shadowUV(st.shadow, swimAcc);
-      var p = uvToWorld(geo, uv);
+      var s = swimStep(st.shadow, nowMs, dtSec);
+      var p = uvToWorld(geo, s);
       var len = geo.waterWidth * (SHADOW_LEN[st.shadow.type] || 0.1);
-      drawFishShadow(g, p.x, p.y, len, swimAcc);
+      drawFishShadow(g, p.x, p.y, len, nowMs);
       show = true;
     }
 
     // ② 浮漂 (抛竿后落在当时鱼影游到的位置)
     if (st && st.session) {
       var bp = uvToWorld(geo, bobber || { u: 0, v: 0 });
-      bobberPoint = bp;
       drawBobber(g, bp.x, bp.y, st.phase === 'biting', nowMs);
       show = true;
     }
 
-    // ③ 咬钩提示 (钉在浮漂上方 —— 池顶经常在镜头外, 钉池顶等于看不见)
-    var biteAt = st && st.session ? Number(st.session.biteAt) || 0 : 0;
-    var inWindow = biteAt > 0 && nowMs >= biteAt && nowMs <= biteAt + windowMs();
-    if (inWindow && bobberPoint) {
-      prompt.setVisible(true);
-      prompt.setPosition(bobberPoint.x, bobberPoint.y - 26);
-      prompt.setScale(1 + 0.07 * Math.sin(nowMs / 85));
-      show = true;
-    } else {
-      prompt.setVisible(false);
-    }
+    // ③ 咬钩不再弹文字提示 (用户: 「把提示去掉」) —— 只看浮漂动。
+    //    「鱼跑了」这类结果提示走 toast, 不是这里的提示条。
 
     overlay.container.setVisible(show);
   }
@@ -485,7 +530,7 @@
     pondState = null;
     bobber = null;
     pollAcc = 0;
-    swimAcc = 0;
+    swim = null;            // 游动状态也归零 (换房后从库里的基准点重新开始)
   }
 
   function attach() {
@@ -495,16 +540,10 @@
     try {
       var holder = scene.add.container(0, 0).setDepth(pondDepth(entry)).setVisible(false);
       var g = scene.add.graphics();
-      var prompt = scene.add.text(0, 0, '咬钩了! 快收竿!', {
-        fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
-        fontSize: '30px',
-        fontStyle: 'bold',
-        color: '#ffffff',
-        backgroundColor: '#e2603c',
-        padding: { x: 16, y: 8 }
-      }).setOrigin(0.5, 1);
-      holder.add([g, prompt]);
-      overlay = { container: holder, g: g, prompt: prompt };
+      // 不再有「咬钩了!」文字提示 (用户 2026-12-23: 「把提示去掉」),
+      // 只画鱼影 + 浮漂 —— 咬钩看浮漂动。
+      holder.add([g]);
+      overlay = { container: holder, g: g };
     } catch (e) {
       console.warn('[鱼塘] 场景覆盖层建不起来', e);
       overlay = null;
@@ -544,7 +583,7 @@
   /** RoomScene 每帧调一次 */
   function tick(sceneRef, delta) {
     if (!scene || sceneRef !== scene) return;
-    swimAcc += (Number(delta) || 0) / 1000;
+    var dtSec = Math.min(0.08, (Number(delta) || 0) / 1000);
     var nowMs = Date.now();
     pollAcc += Number(delta) || 0;
     var gap = (pondState && pondState.session) ? POLL_BUSY_MS : POLL_IDLE_MS;
@@ -552,7 +591,7 @@
       pollAcc = 0;
       pollSceneState();
     }
-    drawOverlay(nowMs);
+    drawOverlay(nowMs, dtSec);
   }
 
   /** 场景侧读库: 有鱼影就画出来, 没鱼影就补一个 */
@@ -695,8 +734,9 @@
     tip.className = 'fp2-tip';
     tip.innerHTML = '<b>怎么玩</b><br>'
       + '· 去<b>鱼池</b>边点水面抛竿 (这个面板只看数值和纪录)<br>'
-      + '· 等浮漂有动静 —— 池子上会冒「咬钩了!」<br>'
+      + '· <b>没有提示</b> —— 咬钩时<b>浮漂会猛地沉下去、上下抖</b>, 盯住它<br>'
       + '· 咬钩后只有 <b>1 秒</b>, 慢了鱼就跑了<br>'
+      + '· 收准了也偶尔会<b>脱钩</b> (小影 92%, 特大影只有 45%)<br>'
       + '· 影子越大鱼越大: 小影 20~40 秒, 特大影要 3~6 分钟<br>'
       + '· 夜里才出鲶鱼和金枪鱼, 中午才出鲷鱼';
     body.appendChild(tip);
@@ -768,7 +808,7 @@
     busy = true;
     // 记住鱼影【此刻游到】的位置 → 浮漂落在那儿 (鱼在动, 不能拿库里的基准点)
     if (pondState && pondState.shadow) {
-      bobber = shadowUV(pondState.shadow, swimAcc);
+      bobber = { u: swim.u, v: swim.v };
     }
     Promise.resolve(store.castLine(POND_ID)).then(function (r) {
       busy = false;
@@ -804,7 +844,12 @@
         if (f.showOff) showCard(f);
         return refresh();
       }
-      var why = { too_early: '收早了, 鱼吓跑了', too_late: '收晚了, 鱼跑了', not_casting: '还没抛竿' }[r && r.reason] || '没钓到';
+      var why = {
+        too_early: '收早了, 鱼吓跑了',
+        too_late: '收晚了, 鱼跑了',
+        slipped: '脱钩了…',
+        not_casting: '还没抛竿'
+      }[r && r.reason] || '没钓到';
       sceneNotice(why);
       if (isOpen()) notice(why);
       return refresh();
@@ -991,8 +1036,9 @@
           room: scene ? scene.currentRoomId : null,
           overlay: !!overlay,
           visible: !!(overlay && overlay.container.visible),
-          promptVisible: !!(overlay && overlay.prompt && overlay.prompt.visible),
           windowMs: windowMs(),
+          // 咬钩没有文字提示了 → 给探针一个「浮漂是否在动」的判据
+          bobberBiting: !!(pondState && pondState.session && liveView(pondState).phase === 'biting'),
           state: pondState ? {
             phase: pondState.phase,
             shadow: pondState.shadow ? pondState.shadow.type : null,
@@ -1008,7 +1054,7 @@
         var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
         var geo = entry ? pondGeometry(entry) : null;
         if (!geo) return null;
-        return { center: geo.center, waterWidth: geo.waterWidth, top: geo.top };
+        return { center: geo.center, waterWidth: geo.waterWidth, rx: geo.rx, ry: geo.ry, top: geo.top };
       },
       /** 鱼影此刻游到哪了 (世界坐标) —— 探针验「影子真的会动」用 */
       shadowPos: function () {
@@ -1016,11 +1062,36 @@
         var entry = scene.furniture ? scene.furniture.get(POND_ID) : null;
         var geo = entry ? pondGeometry(entry) : null;
         if (!geo) return null;
-        var p = uvToWorld(geo, shadowUV(pondState.shadow, swimAcc));
-        return { x: p.x, y: p.y, t: swimAcc };
+        var s = swimStateFor(pondState.shadow);
+        var p = uvToWorld(geo, s);
+        return { x: p.x, y: p.y, u: s.u, v: s.v, dir: s.dir };
       },
-      /** 直接把游动时间拨到某一秒 (探针用, 免得等) */
-      _setSwimTime: function (sec) { swimAcc = Number(sec) || 0; return swimAcc; }
+      /**
+       * 探针用: 手动推进游动 n 秒 (不依赖帧率, 免得 headless 下 rAF 太慢)。
+       * 返回推进后的位置 + 期间转向了几次。
+       *
+       * ⚠️ 转向时刻是「绝对时间戳」(s.turnAt)。探针里如果每次都传同一个 now,
+       *    就永远不会触发转向 —— 所以这里用一个【假时间轴】从当前真实时刻开始
+       *    一步一步往前走, 跟真机上每帧 nowMs 递增是一回事。
+       */
+      swimStep: function (sec) {
+        if (!pondState || !pondState.shadow) return null;
+        var s = swimStateFor(pondState.shadow);
+        var dir0 = s.dir;
+        var total = Math.max(0, Number(sec) || 0);
+        var step = 0.05;
+        var n = Math.ceil(total / step);
+        var now = Date.now();
+        var turns = 0;
+        for (var i = 0; i < n; i += 1) {
+          var before = s.dir;
+          swimStep(pondState.shadow, now + i * step * 1000, step);
+          if (Math.abs(s.dir - before) > 1e-6) turns += 1;
+        }
+        return { u: s.u, v: s.v, dir: s.dir, dirChanged: Math.abs(s.dir - dir0) > 1e-6, turns: turns };
+      },
+      /** 当前朝向 (弧度) —— 探针验「会随机转向」 */
+      swimDir: function () { return swim ? swim.dir : null; }
     }
   };
 })(typeof window !== 'undefined' ? window : this);

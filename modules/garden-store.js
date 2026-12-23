@@ -708,8 +708,9 @@
   }
 
   /**
-   * 收竿 —— 【人类靠这个】: 咬钩后 1 秒内收才算中, 早了/晚了鱼跑。
-   * @returns {Promise<{ok:boolean, reason?:string, fish?:object, state?:object}>}
+   * 收竿 —— 【人类靠这个】: 咬钩后 1 秒内收, 再按鱼影档位掷 humanRate。
+   *   @returns {Promise<{ok:boolean, reason?:string, fish?:object, state?:object}>}
+   *   reason: too_early(收早了) / too_late(收晚了) / slipped(脱钩了) / not_casting(没抛竿)
    */
   async function reelIn(pondId, by) {
     var id = pondId || 'garden-fish-pond-1';
@@ -737,7 +738,24 @@
       });
       return { ok: false, reason: 'too_late', state: await getPond(id) };
     }
-    // 咬钩窗口内 → 中鱼
+    // 咬钩窗口内 → 收准了还要掷一次「收上来」的概率
+    //   【用户 2026-12-23 晚】「加一点钓上来的概率算了，这个钓鱼本来就是耐心游戏」
+    //   → 小影 92% / 中影 82% / 大影 68% / 特大影 45%。
+    //     不是「收准了就必中」, 但大部分能上来 —— 偶尔脱钩才像真的在钓鱼。
+    var cfg = ((cat && cat.FISHING && cat.FISHING.shadows) || [])
+      .filter(function (s) { return s.key === st.session.shadowType; })[0];
+    var rate = (cfg && typeof cfg.humanRate === 'number') ? cfg.humanRate : 0.85;
+    if (Math.random() >= rate) {
+      await withDb(async function (d) {
+        var row = await d.ponds.get(id);
+        var rec = row || { id: id };
+        rec.session = null;
+        rec.updatedAt = Date.now();
+        await d.ponds.put(rec);
+      });
+      return { ok: false, reason: 'slipped', state: await getPond(id) };
+    }
+    // 咬钩窗口内 + 掷中 → 中鱼
     var fish = (cat && cat.ITEMS) ? cat.ITEMS[st.session.fishKey] : null;
     var size = (cat && cat.rollFishSize) ? cat.rollFishSize(st.session.fishKey) : 0;
     var who = by || 'user';
