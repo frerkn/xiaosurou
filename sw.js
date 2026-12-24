@@ -5620,7 +5620,18 @@
 //   ⚠️ CACHE_VERSION 必须 bump。
 //   验: _reports/probe_ai_fish_feedback.mjs 15/15
 
-const CACHE_VERSION = 'v0.2.349.0';
+// v0.2.350.0 (2026-12-24): 大鱼炫耀播报带【鱼图鉴】。
+//   用户画了 3 张: 鲈鱼 / 鲷鱼 / 金枪鱼 (正好就是「大影 / 特大影」那三种会触发炫耀的)。
+//   接入: furniture-manifest 加 v2-fish-tuna/-bass/-snapper
+//        (furniture-manifest.json?v=furniture28->furniture29);
+//        池上播报条左边放鱼图 (108px 高) + 右边文字, 金色边框;
+//        玩家「大鱼」卡片里也放同一张图。
+//   其余鱼 (鲫鱼/鲤鱼/鲶鱼) 没有图 → 只显示文字。
+//   ?v= bump: room-fishpond 0.5.8->0.5.9、main.js pose121->pose122。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//   验: _reports/probe_fish_art.mjs
+
+const CACHE_VERSION = 'v0.2.350.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

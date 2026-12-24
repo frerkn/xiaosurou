@@ -991,7 +991,8 @@
       var view = scene.cameras.main.worldView;
       if (view && Number.isFinite(Number(view.y))) {
         y = Math.max(y, Number(view.y) + 46);
-        var halfW = (pondBanner && pondBanner.text ? pondBanner.text.width : 200) / 2 + 34;
+        // 夹取要用【整条】宽度 (带鱼图鉴时比文字宽很多)
+        var halfW = ((pondBanner && pondBanner.boxW) || 260) / 2 + 24;
         var left = Number(view.x) + halfW;
         var right = Number(view.x) + Number(view.width) - halfW;
         if (right > left) x = Math.min(Math.max(x, left), right);
@@ -1007,14 +1008,16 @@
     //    播报是「系统提示」, 本来就该压在所有人/家具上面。
     var holder = scene.add.container(0, 0).setDepth(999999).setVisible(false);
     var g = scene.add.graphics();
+    // 2026-12-24: 大鱼炫耀时左边放鱼图鉴 (用户画的 3 张: 鲈鱼/鲷鱼/金枪鱼)
+    var img = scene.add.image(0, 0, '__DEFAULT').setVisible(false).setOrigin(0.5, 0.5);
     var text = scene.add.text(0, 0, '', {
       fontFamily: 'ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif',
       fontSize: '28px',
       fontStyle: 'bold',
       color: '#0d3d52',
     }).setOrigin(0.5, 0.5);
-    holder.add([g, text]);
-    pondBanner = { container: holder, g: g, text: text, kind: null, hideAt: 0 };
+    holder.add([g, img, text]);
+    pondBanner = { container: holder, g: g, image: img, text: text, kind: null, hideAt: 0 };
     return pondBanner;
   }
 
@@ -1030,8 +1033,9 @@
    * @param {string} text
    * @param {string} kind cast / bite / catch / showoff / miss
    * @param {number} ms 停留时长
+   * @param {string} [fishArt] 鱼图鉴短名 (tuna / bass / snapper) —— 大鱼炫耀时左边放图
    */
-  function pondSay(text, kind, ms) {
+  function pondSay(text, kind, ms, fishArt) {
     if (!scene) return;
     var b = ensurePondBanner();
     if (!b) return;
@@ -1039,8 +1043,32 @@
     var dur = Number(ms) || 2600;
     b.text.setText(String(text || '')).setColor(style.text);
     b.text.setFontSize(style.big ? '28px' : '24px');
-    var w = b.text.width + 44;
-    var h = style.big ? 54 : 48;
+    // ---- 鱼图鉴 (2026-12-24 用户画了 3 张: 鲈鱼/鲷鱼/金枪鱼) ----
+    //   贴图 key 来自 furniture-manifest: v2-fish-tuna / -bass / -snapper
+    var texKey = fishArt ? ('furniture-v2-fish-' + fishArt) : '';
+    var hasArt = !!(texKey && scene.textures.exists(texKey));
+    var artW = 0;
+    var artH = 0;
+    if (hasArt) {
+      if (b.image.texture.key !== texKey) b.image.setTexture(texKey);
+      artH = 108;
+      artW = artH * (b.image.width / (b.image.height || 1));
+      b.image.setDisplaySize(artW, artH).setVisible(true);
+    } else if (b.image) {
+      b.image.setVisible(false);
+    }
+    var pad = 22;
+    var gap = 18;
+    var textW = b.text.width;
+    var w = pad * 2 + textW + (hasArt ? artW + gap : 0);
+    var h = hasArt ? Math.max(116, artH + 16) : (style.big ? 54 : 48);
+    var left = -w / 2;
+    if (hasArt) {
+      b.image.setPosition(left + pad + artW / 2, 0);
+      b.text.setPosition(left + pad + artW + gap + textW / 2, 0);
+    } else {
+      b.text.setPosition(0, 0);
+    }
     var g = b.g;
     g.clear();
     // 影子
@@ -1063,6 +1091,7 @@
     if (pos) b.container.setPosition(pos.x, pos.y);
     b.container.setVisible(true);
     b.kind = kind;
+    b.boxW = w;
     b.hideAt = Date.now() + dur;
     if (bannerTimer) clearTimeout(bannerTimer);
     bannerTimer = setTimeout(function () {
@@ -1789,7 +1818,7 @@ var POND_BASE_SCALE = 0.56;
         var f = r.fish || {};
         var msg = '钓到 ' + (f.name || '鱼') + (f.size ? ' ' + f.size + 'cm' : '');
         sceneNotice(msg);
-        pondSay(msg, f.showOff ? 'showoff' : 'catch', f.showOff ? 3400 : 2600);
+        pondSay(msg, f.showOff ? 'showoff' : 'catch', f.showOff ? 4200 : 2600, fishArtKey(f.itemKey));
         if (isOpen()) notice(msg);
         if (f.showOff) showCard(f);
         return refresh();
@@ -1814,17 +1843,27 @@ var POND_BASE_SCALE = 0.56;
 
   /** 钓到大鱼 → 弹卡片 (用户要「满城炫耀」) */
   function showCard(f) {
+    // ⚠️ 面板可能从来没打开过 (玩家直接在场景里钓) → els 是 null, 卡片就弹不出来。
+    ensureDom();
     if (!els) return;
+    var art = fishArtKey(f.itemKey);
+    // 2026-12-24: 有图鉴的鱼把图也放上去 (用户画的 3 张)
+    var imgHtml = art
+      ? '<img src="room/assets/room-v2/game/furniture/fish/' + art + '.png"'
+        + ' style="display:block;width:220px;height:auto;margin:2px auto 6px;'
+        + 'filter:drop-shadow(0 6px 10px rgba(0,0,0,.28));">'
+      : '';
     var card = document.createElement('div');
     card.className = 'fp2-card';
     card.innerHTML = '<div class="fp2-card-box">'
       + '<div class="fp2-card-title">大 鱼</div>'
+      + imgHtml
       + '<div class="fp2-card-name">' + escapeHtml(f.name || '鱼') + '</div>'
       + '<div class="fp2-card-size">' + (f.size || '?') + ' cm</div>'
       + '<div style="font-size:12px;color:#a07a3c">已放进冰箱</div>'
       + '</div>';
     els.panel.appendChild(card);
-    setTimeout(function () { if (card.parentNode) card.parentNode.removeChild(card); }, 2800);
+    setTimeout(function () { if (card.parentNode) card.parentNode.removeChild(card); }, 3400);
     // 房间播报
     try {
       var scene = global.__roomScene;
@@ -2000,6 +2039,7 @@ var POND_BASE_SCALE = 0.56;
   }
 
   /** 角色显示名 (角色包里配置的优先 —— 有的存档 displayName 直接就是 id) */
+  /** 角色显示名 (角色包里配置的优先 —— 有的存档 displayName 直接就是 id) */
   function actorNameOf(actor) {
     var id = (actor && actor.state && actor.state.id) || '';
     var name = (actor && actor.state && actor.state.displayName) || '';
@@ -2010,6 +2050,16 @@ var POND_BASE_SCALE = 0.56;
       if (style && style.displayName) return style.displayName;
     } catch (e) { /* ignore */ }
     return name || id || '';
+  }
+
+  /**
+   * 鱼图鉴短名 —— 只有用户画了图的那 3 种有 (2026-12-24):
+   *   鲈鱼 / 鲷鱼 / 金枪鱼 (正好就是「大影 / 特大影」那三种会触发炫耀的)。
+   *   其它鱼没有图 → 返回 '' → 播报条只显示文字。
+   */
+  function fishArtKey(itemKey) {
+    var k = String(itemKey || '').replace(/^fish_/, '');
+    return (k === 'tuna' || k === 'bass' || k === 'snapper') ? k : '';
   }
 
   /**
@@ -2049,7 +2099,7 @@ var POND_BASE_SCALE = 0.56;
         var big = !!f.showOff;
         var line = name + ' 钓到 ' + (f.size || '') + 'cm ' + (f.name || '鱼');
         pondSay(big ? ('大鱼！' + (f.size || '') + 'cm ' + (f.name || '鱼')) : line,
-          big ? 'showoff' : 'catch', big ? 3600 : 2600);
+          big ? 'showoff' : 'catch', big ? 4200 : 2600, fishArtKey(f.itemKey));
         // AI 自己说一句 —— 「它知道它钓到了」
         if (scene && typeof scene.sayAs === 'function') {
           scene.sayAs(who, big ? '哇！这条好大！' : '钓到一条' + (f.name || '鱼') + '。');
@@ -2097,6 +2147,10 @@ var POND_BASE_SCALE = 0.56;
       tap: handleTap,
       cast: doCast,
       reel: doReel,
+      /** 探针用: 直接播一条池上播报 (看鱼图鉴/配色用) */
+      say: function (text, kind, ms, art) { pondSay(text, kind, ms, art); },
+      /** 探针用: 直接弹「大鱼」卡片 (看鱼图鉴用) */
+      card: function (f) { showCard(f || {}); },
       state: function () {
         return {
           room: scene ? scene.currentRoomId : null,
@@ -2116,6 +2170,7 @@ var POND_BASE_SCALE = 0.56;
             visible: !!pondBanner.container.visible,
             kind: pondBanner.kind || null,
             text: pondBanner.text ? pondBanner.text.text : '',
+            boxW: pondBanner.boxW || 0,
             x: pondBanner.container.x,
             y: pondBanner.container.y,
             depth: pondBanner.container.depth,

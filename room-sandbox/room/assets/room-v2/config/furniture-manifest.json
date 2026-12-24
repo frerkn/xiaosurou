@@ -96,6 +96,9 @@
     "v2-lotus-bloom-qinhuai": "room/assets/room-v2/game/furniture/lotus/bloom-qinhuai.png?v=lotus1",
     "v2-lotus-bloom-shuimo": "room/assets/room-v2/game/furniture/lotus/bloom-shuimo.png?v=lotus1",
     "v2-lotus-bloom-renmian": "room/assets/room-v2/game/furniture/lotus/bloom-renmian.png?v=lotus1",
-    "v2-lotus-bloom-guyuan": "room/assets/room-v2/game/furniture/lotus/bloom-guyuan.png?v=lotus1"
+    "v2-lotus-bloom-guyuan": "room/assets/room-v2/game/furniture/lotus/bloom-guyuan.png?v=lotus1",
+    "v2-fish-tuna": "room/assets/room-v2/game/furniture/fish/tuna.png?v=fish1",
+    "v2-fish-bass": "room/assets/room-v2/game/furniture/fish/bass.png?v=fish1",
+    "v2-fish-snapper": "room/assets/room-v2/game/furniture/fish/snapper.png?v=fish1"
   }
 }
