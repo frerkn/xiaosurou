@@ -121,34 +121,45 @@
   }
 
   /**
-   * 人已经走到橱柜旁边了 —— 真的做菜。
+   * 橱柜的「做饭」。
    *
    * detail 形状:
    *   { interaction:'cook', recipe?:'dish_tomato_egg' }
    *   { interaction:'cook', dish:'番茄炒蛋', ingredients:['veg_tomato', ...] }
-   *   { interaction:'cook' }                        → 自动挑一道能做的
+   *   { interaction:'cook' }                        → 弹面板让用户自己选
+   *
+   * ⚠️ 2026-12-24 改了【没指定菜谱】时的行为:
+   *   用户原话:「那个自动做第一道菜我不喜欢, 要自己决定做什么菜」
+   *   +「把橱柜『做饭』改成弹冰箱那个面板（库存+菜谱+做一份）, 选完直接出菜不走动」
+   *   → 以前是 cookable().filter(ok)[0] 挑第一道直接做掉, 用户根本没参与决策。
+   *   → 现在改成弹面板, 让用户自己点「做一份」。
+   *
+   * AI 那条路不受影响: 它会带 recipe 或 dish+ingredients 过来
+   *   (见 room-proactive 的 formatCookStatus), 那种情况照样直接做 ——
+   *   AI 本来就该自己决定做什么。
    */
   function onFurnitureAction(detail) {
     if (!detail) return Promise.resolve({ ok: false, reason: 'no_detail' });
     if (detail.furnitureId !== CABINET_ID) return Promise.resolve({ ok: false, reason: 'not_cabinet' });
     if (String(detail.interaction || '') !== 'cook') return Promise.resolve({ ok: false, reason: 'not_cook' });
 
+    // ── 用户点了「做饭」但没说要做什么 → 弹面板让他自己选 ──
+    if (!detail.recipe && !(detail.dish && detail.ingredients)) {
+      var scene0 = detail.scene;
+      if (scene0 && typeof scene0.openFurniturePanel === 'function') {
+        // 复用冰箱那个面板 (库存分区 + 菜谱列表 + 「做一份」)。
+        // ⚠️ panel 名传 'fridge' —— 面板自己按 furnitureId 读库存, 跟点冰箱一样。
+        scene0.openFurniturePanel(detail.furnitureId, 'fridge');
+        return Promise.resolve({ ok: true, reason: 'opened_panel' });
+      }
+      return Promise.resolve({ ok: false, reason: 'panel_unavailable' });
+    }
+
     var run;
     if (detail.recipe) {
       run = cookRecipe(detail.recipe);
-    } else if (detail.dish && detail.ingredients) {
-      run = cookFree(detail.dish, detail.ingredients);
     } else {
-      // 没指定做什么 → 挑第一道能做的
-      var store = hostStore();
-      if (!store || typeof store.cookable !== 'function') {
-        return Promise.resolve({ ok: false, reason: 'store_unavailable' });
-      }
-      run = Promise.resolve(store.cookable()).then(function (list) {
-        var first = (list || []).filter(function (d) { return d.ok; })[0];
-        if (!first) return { ok: false, reason: 'nothing_cookable' };
-        return cookRecipe(first.key);
-      });
+      run = cookFree(detail.dish, detail.ingredients);
     }
 
     return Promise.resolve(run).then(function (r) {

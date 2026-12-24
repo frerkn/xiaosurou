@@ -5514,8 +5514,36 @@
 //      咬钩时间在 20~60 秒 / 玩家同时能抛 / 两个 session 共存 /
 //      到点收竿清 aiSession / 玩家 session 没被动 / 记 lastAiAt /
 //      鱼数变化符合中了+1或不变)
+//
+// ── v0.2.346.0: 做饭改成「走过去摆动作 → 弹面板选菜」+ AI 自己想菜谱 ──
+//   用户 2026-12-24 两次澄清:
+//   ①「那个自动做第一道菜我不喜欢, 要自己决定做什么菜」
+//   ②「应该是选完做饭, 跟现在一样走过去播做饭那个动作, 然后弹菜单,
+//      选食材做饭。我的意思是不太想让他按固定菜谱做菜, 像让他自己想菜谱」
+//
+//   【用户侧】room-cook.js 的 onFurnitureAction:
+//     以前没指定菜谱时 = cookable().filter(ok)[0] 挑第一道直接做掉 (用户没参与决策)。
+//     现在 = 弹冰箱那个面板 (库存分区 + 菜谱列表 + 「做一份」), 让用户自己点。
+//     ⚠️ RoomScene 那边【不拦】—— 人照原有逻辑走过去、播 cooking 动作,
+//        走到位后才调 onFurnitureAction, 那时才弹面板。
+//        (我第一次改成「在 performInteraction 里拦掉、不走动」是理解错了, 已回退)
+//
+//   【AI 侧】room-proactive.js 的 formatCookStatus:
+//     以前把「照着菜谱能做的」和 recipe 调用格式一起列出来 → 模型当然挑省事的
+//     走固定菜谱 (等于照抄)。
+//     现在【只给冰箱里有什么】+ 只做「自己配菜」一种调用格式,
+//     并加一句「别老做同一道, 看冰箱里有什么就做什么」。
+//     固定菜谱那条路代码里还留着 (用户点面板时用), 但不主动喂给模型。
+//
+//   ?v= bump: room-cook 0.2.0->0.2.1、room-proactive 0.3.7->0.3.8、
+//            room-host 0.4.29->0.4.30 (SANDBOX_URL 0.1.12->0.1.13)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   验: _reports/probe_cook_panel.mjs 11/11
+//     (点做饭 → 走了过去 + 摆 cooking 动作 + 弹面板 + 库存没变(没自动做) /
+//      面板里点「做一份」→ 菜 +1 / AI 带 recipe 仍直接做 / AI 自由配菜也能做)
+//     + formatCookStatus 实测: 不再出现「照着菜谱」和 recipe 格式, 只给冰箱清单。
 
-const CACHE_VERSION = 'v0.2.345.0';
+const CACHE_VERSION = 'v0.2.346.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

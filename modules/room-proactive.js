@@ -303,29 +303,31 @@
   }
 
   /**
-   * 冰箱库存 + 能做的菜 → 给 AI 看的一段 (2026-12-20 S3 做菜)
+   * 冰箱库存 → 给 AI 看的一段 (2026-12-20 S3 做菜)
    *
    * 【用户原话】「进了库存以后 AI 能不能知道用冰箱里的物资做菜?
    *   他会根据物资搭配菜谱吗? …菜谱不要固定」
+   *
+   * ⚠️ 2026-12-24 又强调了一次:「不太想让他按固定菜谱做菜, 像让他自己想菜谱」
+   *   → 以前这里把「照着菜谱能做的」和 recipe 调用格式也列出来了,
+   *     模型当然挑省事的走固定菜谱 (等于照抄)。
+   *   → 现在【只给冰箱里有什么】, 只做「自己配菜」这一种调用。
+   *     固定菜谱那条路代码里还留着 (用户点面板时用), 但不主动喂给模型。
    */
   function formatCookStatus(cook) {
     if (!cook || !Array.isArray(cook.items) || !cook.items.length) {
       return '【冰箱】\n- 冰箱现在是空的 —— 去花园种点菜, 熟了收下来就能做菜了。';
     }
-    const lines = ['【冰箱里的东西】(做菜的原料从这里出)'];
+    const lines = ['【冰箱里的东西】(做菜就用这些，自己决定做什么菜)'];
     cook.items.forEach(function (it) {
       lines.push('- ' + (it.name || it.key) + '（' + it.key + '）× ' + (Number(it.qty) || 0));
     });
-    const okList = Array.isArray(cook.cookable) ? cook.cookable : [];
-    if (okList.length) {
-      lines.push('');
-      lines.push('照着菜谱能做的：' + okList.map(function (d) { return d.name; }).join('、'));
-    }
     lines.push('');
     lines.push('做菜（厨房橱柜 home-kitchen-cabinet-1 的 cook）：');
-    lines.push('· 照菜谱：{"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","recipe":"菜谱key"}');
-    lines.push('· 自己配：「菜谱不用固定」—— {"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","dish":"番茄炒蛋","ingredients":["veg_tomato","pantry_egg"]}');
-    lines.push('⚠️ 自己配菜时 ingredients 里至少写一样冰箱里真有的当主料；没写的配料默认家里有。');
+    lines.push('· 菜谱不用固定 —— 你自己想一道菜，报菜名 + 用料：');
+    lines.push('  {"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","dish":"番茄炒蛋","ingredients":["veg_tomato","pantry_egg"]}');
+    lines.push('· 主料要挑冰箱里【真有】的（上面列的那些）；油盐酱醋糖蛋姜葱这类调料默认家里有，不用写。');
+    lines.push('· 别老做同一道，看冰箱里有什么就做什么。');
     return lines.join('\n');
   }
 
