@@ -223,9 +223,21 @@
       if (sprite.texture.key !== tex) sprite.setTexture(tex);
       var pos = holeWorldPos(box, holes[s]);
       sprite.setPosition(pos.x, pos.y);
-      sprite.setScale(plotScale(box));
+      // 2026-12-24 用户:「横向花箱里的花, 成熟植株也很小, 那个花开了就做大一点」
+      //   贴图本身开花只比幼苗大 280/220 = 1.27 倍, 同一个 scale 画出来几乎一样大。
+      //   所以按【阶段】给倍率: 幼苗 1 / 小叶 1.05 / 大叶 1.12 / 开花 1.9。
+      //   原点 (0.5, 1) = 土面, 放大是往上长, 不会扎进土里。
+      sprite.setScale(plotScale(box) * stageScaleOf(st.stageKey));
       sprite.setVisible(true);
     }
+  }
+
+  /** 各阶段的显示倍率 (用户 2026-12-24 要「花开做大一点」)
+   *   贴图本身开花只比幼苗大 280/220 = 1.27 倍, 同一个 scale 画出来几乎一样大。
+   *   1.6 = 花开到箱沿之上、播报条还露得出来 (1.0 太小 / 2.2 会把播报条挡住)。 */
+  var STAGE_SCALE = { sprout: 1, leaf: 1.05, bigleaf: 1.12, bloom: 1.6, ripe: 1.6 };
+  function stageScaleOf(stageKey) {
+    return STAGE_SCALE[stageKey] || 1;
   }
 
   /** 这个阶段用哪张图 (花苗三段通用, 开花各画各的) */
@@ -1190,6 +1202,12 @@
     // 给探针/调试用 (跟菜畦 _debug 一个路子)
     _debug: {
       refresh: refresh,
+      /** 探针用: 改某个阶段的显示倍率 (调「花开多大」用) */
+      setStageScale: function (stageKey, v) {
+        STAGE_SCALE[stageKey] = Number(v) || 1;
+        return refresh();
+      },
+      stageScales: function () { return Object.assign({}, STAGE_SCALE); },
       boxes: function () {
         return boxes.map(function (b) {
           return {

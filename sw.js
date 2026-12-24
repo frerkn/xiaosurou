@@ -5631,7 +5631,19 @@
 //   ⚠️ CACHE_VERSION 必须 bump。
 //   验: _reports/probe_fish_art.mjs
 
-const CACHE_VERSION = 'v0.2.350.0';
+// v0.2.351.0 (2026-12-24): 花箱「开花做大一点」。
+//   用户原话:「横向花箱里的花, 成熟植株也很小, 那个花开了就做大一点, 才好看嘛」。
+//   根因: 所有阶段都用同一个 scale, 而贴图里开花只比幼苗大 280/220 = 1.27 倍
+//        → 画出来几乎一样大, 花开到成熟还是小小一团。
+//   做法: 按阶段给显示倍率 幼苗 1 / 小叶 1.05 / 大叶 1.12 / 开花 1.6。
+//         sprite 原点是 (0.5, 1) = 土面, 放大往上长, 不扎进土里。
+//         1.6 = 花开到箱沿之上、播报条还露得出来 (2.2 会把「可以收啦」挡住)。
+//   播报条位置本来取「最高那棵花」, 所以花变大后它会自动跟着升高 (实测 y 421->388)。
+//   ?v= bump: room-flowerplot 0.2.7->0.2.8。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//   验: _reports/probe_flower_bubble.mjs 14/14
+
+const CACHE_VERSION = 'v0.2.351.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
