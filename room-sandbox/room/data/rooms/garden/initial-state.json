@@ -90,28 +90,28 @@
           {
             "id": "water-owner",
             "anchor": {
-              "x": -34,
-              "y": -386
+              "x": -94,
+              "y": -276
             },
             "facing": "up",
             "actorIds": [
               "owner"
             ],
             "scale": 0.305,
-            "depthOffset": 6
+            "depthOffset": -4
           },
           {
             "id": "water-companion",
             "anchor": {
-              "x": 34,
-              "y": -386
+              "x": 87,
+              "y": -249
             },
             "facing": "up",
             "actorIds": [
               "companion"
             ],
             "scale": 0.305,
-            "depthOffset": 6
+            "depthOffset": -4
           }
         ]
       },
@@ -203,28 +203,28 @@
           {
             "id": "water-owner",
             "anchor": {
-              "x": -40,
-              "y": -120
+              "x": 66,
+              "y": -27
             },
             "facing": "up",
             "actorIds": [
               "owner"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.215,
+            "depthOffset": -4
           },
           {
             "id": "water-companion",
             "anchor": {
-              "x": 40,
-              "y": -120
+              "x": -40,
+              "y": -50
             },
             "facing": "up",
             "actorIds": [
               "companion"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.165,
+            "depthOffset": -4
           }
         ]
       },
@@ -294,28 +294,28 @@
           {
             "id": "water-owner",
             "anchor": {
-              "x": -40,
-              "y": -120
+              "x": 49,
+              "y": -35
             },
             "facing": "up",
             "actorIds": [
               "owner"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.225,
+            "depthOffset": -4
           },
           {
             "id": "water-companion",
             "anchor": {
-              "x": 40,
-              "y": -120
+              "x": -40,
+              "y": -39
             },
             "facing": "up",
             "actorIds": [
               "companion"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.17,
+            "depthOffset": -4
           }
         ]
       },
@@ -385,28 +385,28 @@
           {
             "id": "water-owner",
             "anchor": {
-              "x": -40,
-              "y": -120
+              "x": 25,
+              "y": -292
             },
             "facing": "up",
             "actorIds": [
               "owner"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.275,
+            "depthOffset": -4
           },
           {
             "id": "water-companion",
             "anchor": {
-              "x": 40,
-              "y": -120
+              "x": 13,
+              "y": -256
             },
             "facing": "up",
             "actorIds": [
               "companion"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.23,
+            "depthOffset": -4
           }
         ]
       },
@@ -476,28 +476,28 @@
           {
             "id": "water-owner",
             "anchor": {
-              "x": -40,
-              "y": -120
+              "x": 60,
+              "y": -19
             },
             "facing": "up",
             "actorIds": [
               "owner"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.23,
+            "depthOffset": -4
           },
           {
             "id": "water-companion",
             "anchor": {
-              "x": 40,
-              "y": -120
+              "x": -40,
+              "y": -54
             },
             "facing": "up",
             "actorIds": [
               "companion"
             ],
-            "scale": 0.26,
-            "depthOffset": 6
+            "scale": 0.16,
+            "depthOffset": -4
           }
         ]
       },
