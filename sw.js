@@ -5643,7 +5643,14 @@
 //   ⚠️ CACHE_VERSION 必须 bump。
 //   验: _reports/probe_flower_bubble.mjs 14/14
 
-const CACHE_VERSION = 'v0.2.351.0';
+// v0.2.352.0 (2026-12-24): 花箱开花倍率 1.6 -> 2.2 (用户亲手挑的档)。
+//   用户原话:「我就喜欢第三副图的大小, 最大那副, 就用那个吧, 花看得清楚」。
+//   播报条位置取「最高那棵花」, 花变大后自动跟着升高, 实测不会被挡。
+//   ?v= bump: room-flowerplot 0.2.8->0.2.9。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//   验: _reports/probe_flower_bubble.mjs 14/14
+
+const CACHE_VERSION = 'v0.2.352.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

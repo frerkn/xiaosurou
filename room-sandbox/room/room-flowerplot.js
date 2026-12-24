@@ -234,8 +234,10 @@
 
   /** 各阶段的显示倍率 (用户 2026-12-24 要「花开做大一点」)
    *   贴图本身开花只比幼苗大 280/220 = 1.27 倍, 同一个 scale 画出来几乎一样大。
-   *   1.6 = 花开到箱沿之上、播报条还露得出来 (1.0 太小 / 2.2 会把播报条挡住)。 */
-  var STAGE_SCALE = { sprout: 1, leaf: 1.05, bigleaf: 1.12, bloom: 1.6, ripe: 1.6 };
+   *   2.2 = 用户亲手挑的档 (对比图里最大那副, 原话「我就喜欢第三副图的大小,
+   *         最大那副, 就用那个吧, 花看得清楚」)。播报条本来取「最高那棵花」,
+   *         花变大后它自动跟着升高, 不会被挡。 */
+  var STAGE_SCALE = { sprout: 1, leaf: 1.05, bigleaf: 1.12, bloom: 2.2, ripe: 2.2 };
   function stageScaleOf(stageKey) {
     return STAGE_SCALE[stageKey] || 1;
   }
