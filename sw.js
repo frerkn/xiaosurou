@@ -5585,7 +5585,19 @@
 //     + _reports/verify_water_pose.mjs 5/5 (女娃浇水贴图已加载 864x1152 /
 //       动作 watering / 用自己的槽位 / 264x351)
 
-const CACHE_VERSION = 'v0.2.347.0';
+// v0.2.348.0 (2026-12-24): 花箱的「渴了 / 可以收啦」场景浮标。
+//   用户实测: 「菜箱子的菜渴了有提示, 花箱子的花渴了一概没有提示」。
+//   菜畦一直有 setBubble('water'/'ready') 的场景浮标, 花箱只有面板里的文字,
+//   站在花园里看花箱根本不知道它渴了。
+//   做法: 花箱是 4 个【独立家具】(h1/h2/h3/v1), 每个各挂一个浮标容器
+//   (holder 管位置 + inner 管上下浮动, tween 挂 inner 不挂 holder)。
+//   优先级跟菜畦一致: 全熟 → 「可以收啦」, 否则有坑渴了 → 「该浇水啦」。
+//   位置取「箱子顶边」和「最高那棵花」里更高的那个, 免得开花后埋进花里。
+//   ?v= bump: room-flowerplot 0.2.6->0.2.7。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//   验: _reports/probe_flower_bubble.mjs
+
+const CACHE_VERSION = 'v0.2.348.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -131,6 +131,7 @@
 
   function detach() {
     boxes.forEach(function (b) {
+      destroyBoxBubble(b);
       (b.sprites || []).forEach(function (s) { if (s && s.active) s.destroy(); });
     });
     boxes = [];
@@ -156,7 +157,9 @@
         sp.setDepth((entry.state.footprint.y + entry.state.footprint.height) * 16 - 1);
         sprites.push(sp);
       }
-      boxes.push({ id: id, orient: orient, entry: entry, sprites: sprites });
+      var box = { id: id, orient: orient, entry: entry, sprites: sprites };
+      boxes.push(box);
+      createBoxBubble(box);
       ensureInteractions(entry);
       applyBottom({ entry: entry, orient: orient }, entry.state.textureState || 'idle');
     });
@@ -199,6 +202,7 @@
         b.crops = crops;
         applyBottom(b, st);
         drawCrops(b, crops, catalog);
+        updateBoxBubble(b, crops, catalog);
       });
       if (panelOpen && !panelTouched) renderPanel();
     }).catch(function (err) { console.warn('[花箱] 读库失败', err); });
@@ -235,6 +239,133 @@
       return SPRITE_PREFIX + 'v2-flower-bloom-' + key;
     }
     return null;
+  }
+
+  // ---------------------------------------------------------------- 提醒浮标
+  // 2026-12-24: 菜畦早就有「该浇水啦 / 可以收啦」的场景浮标, 花箱一直没有 ——
+  //   用户实测: 「菜箱子的菜渴了有提示, 花箱子的花渴了一概没有提示」。
+  //   花箱是 4 个【独立家具】, 所以每个箱子各挂一个浮标 (不能 4 个箱子共用一个)。
+
+  var BUBBLE_STYLE = {
+    water: { fill: 0x6fc7e8, stroke: 0x2f7f9e, text: '#0d3d52', label: '该浇水啦' },
+    ready: { fill: 0xffcf6b, stroke: 0xc98a2b, text: '#5a3a08', label: '可以收啦' },
+  };
+
+  /** 箱子底图那一层的深度 (跟菜畦 plotDepth 同一套算法) */
+  function boxDepth(box) {
+    var fp = (box.entry && box.entry.state && box.entry.state.footprint) || { y: 0, height: 0 };
+    return (fp.y + fp.height) * 16 - 1;
+  }
+
+  /**
+   * 两层容器: holder 管位置, inner 只管上下浮动。
+   * ⚠️ tween 别挂在 holder 上 —— Phaser 的 tween 每帧【写】目标的 y,
+   *    会把 setBoxBubble 算好的位置覆盖成 0, 浮标飞到世界原点。
+   */
+  function createBoxBubble(box) {
+    if (!scene) return;
+    var holder = scene.add.container(0, 0).setDepth(boxDepth(box) + 1).setVisible(false);
+    var inner = scene.add.container(0, 0);
+    var graphics = scene.add.graphics();
+    var text = scene.add.text(0, 0, '', {
+      fontFamily: 'ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif',
+      fontSize: '30px',
+      fontStyle: 'bold',
+      color: '#0d3d52',
+    }).setOrigin(0.5, 0.5);
+    inner.add([graphics, text]);
+    holder.add(inner);
+    var tween = scene.tweens.add({
+      targets: inner,
+      y: { from: 0, to: -8 },
+      duration: 1400,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+    box.bubble = { container: holder, inner: inner, graphics: graphics, text: text, style: null, tween: tween };
+  }
+
+  function destroyBoxBubble(box) {
+    if (!box || !box.bubble) return;
+    var b = box.bubble;
+    box.bubble = null;
+    if (b.tween && b.tween.stop) b.tween.stop();
+    if (b.container && b.container.active) b.container.destroy();
+  }
+
+  /** 重画提醒浮标 (kind = water / ready, null = 不显示) */
+  function setBoxBubble(box, kind) {
+    var b = box && box.bubble;
+    if (!b) return;
+    if (!kind) {
+      b.container.setVisible(false);
+      b.style = null;
+      return;
+    }
+    var style = BUBBLE_STYLE[kind];
+    if (!style) return;
+    if (b.style !== kind) {
+      b.style = kind;
+      b.text.setText(style.label).setColor(style.text);
+      var w = b.text.width + 44;
+      var h = 52;
+      var g = b.graphics;
+      g.clear();
+      // 影子
+      g.fillStyle(0x000000, 0.14);
+      g.fillRoundedRect(-w / 2 + 3, -h / 2 + 5, w, h, 20);
+      // 底 + 描边
+      g.fillStyle(style.fill, 1);
+      g.fillRoundedRect(-w / 2, -h / 2, w, h, 20);
+      g.lineStyle(3, style.stroke, 1);
+      g.strokeRoundedRect(-w / 2, -h / 2, w, h, 20);
+      // 小尾巴 (指向箱子)
+      g.fillStyle(style.fill, 1);
+      g.beginPath();
+      g.moveTo(-13, h / 2 - 2);
+      g.lineTo(0, h / 2 + 17);
+      g.lineTo(13, h / 2 - 2);
+      g.closePath();
+      g.fillPath();
+    }
+    // 位置: 箱子中心正上方, 再让过【最高的那棵花】
+    // (横箱只有 600*scale 高, 但开花后花会高出箱顶一大截, 不放过高就埋进花里了)
+    var sprite = box.entry.sprite;
+    var dispH = targetSizeFor(box.orient)[1] * plotScale(box);
+    var topY = sprite.y - dispH;
+    var list = box.sprites || [];
+    for (var i = 0; i < list.length; i += 1) {
+      var cs = list[i];
+      if (!cs || !cs.visible) continue;
+      var hh = Number(cs.displayHeight) || ((Number(cs.height) || 0) * (Number(cs.scaleY) || 1));
+      if (hh && cs.y - hh < topY) topY = cs.y - hh;
+    }
+    b.container.setPosition(sprite.x, topY - 34);
+    b.container.setVisible(true);
+  }
+
+  /**
+   * 按这个箱子的坑位状态决定浮标: 有花才提, 全熟 → 可以收啦, 有渴的 → 该浇水啦。
+   * 优先级跟菜畦一致: 能收了比渴了更值得先说 (菜畦就是 allRipe 先判)。
+   */
+  function updateBoxBubble(box, crops, catalog) {
+    if (!box.bubble) return;
+    if (!catalog || !crops || !crops.length) { setBoxBubble(box, null); return; }
+    var now = Date.now();
+    var hasCrop = false;
+    var allRipe = true;
+    var needWater = false;
+    for (var i = 0; i < crops.length; i += 1) {
+      var cs = catalog.plotSlotState(crops[i], now);
+      if (!cs) continue;
+      hasCrop = true;
+      if (!cs.mature) allRipe = false;
+      if (cs.needsWater) needWater = true;
+    }
+    if (allRipe && hasCrop) setBoxBubble(box, 'ready');
+    else if (needWater) setBoxBubble(box, 'water');
+    else setBoxBubble(box, null);
   }
 
   // ---------------------------------------------------------------- 操作
@@ -1055,6 +1186,27 @@
       }).then(function () { return refresh(); })
         .catch(function (err) { console.warn('[花箱] 推进失败', err); })
         .then(function () { busy = false; });
+    },
+    // 给探针/调试用 (跟菜畦 _debug 一个路子)
+    _debug: {
+      refresh: refresh,
+      boxes: function () {
+        return boxes.map(function (b) {
+          return {
+            id: b.id,
+            orient: b.orient,
+            state: b.state || null,
+            crops: (b.crops || []).map(function (c) { return { slot: c.slotIndex, item: c.itemKey }; }),
+            bubble: b.bubble ? {
+              visible: !!b.bubble.container.visible,
+              kind: b.bubble.style || null,
+              x: b.bubble.container.x,
+              y: b.bubble.container.y,
+              depth: b.bubble.container.depth,
+            } : null,
+          };
+        });
+      },
     },
   };
 })(typeof window !== 'undefined' ? window : globalThis);
