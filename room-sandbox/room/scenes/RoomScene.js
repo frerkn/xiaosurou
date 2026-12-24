@@ -295,6 +295,8 @@ const INTERACTION_ACTIONS = {
   water: "watering",
   fertilize: "fertilizing",
   harvest: "harvesting",
+  // 2026-12-24: 鱼池的「挥杆」—— 坐到岸边钓鱼。
+  fish: "fishing",
 };
 const ACTION_BADGES = {
   sleeping: "Zzz",
@@ -309,6 +311,7 @@ const ACTION_BADGES = {
   watering: "浇水",
   fertilizing: "施肥",
   harvesting: "收获",
+  fishing: "钓鱼",
 };
 const ACTION_POSES = {
   sleep: { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
@@ -339,6 +342,10 @@ const ACTION_POSES = {
   //   贴图: room/assets/companion/poses/water.png (用户画的 1024x1536 全身图)。
   //   位置/大小全看菜畦的 interactionSlots (anchor + scale), 换图不用改代码。
   water: { pose: "water", free: true },
+  // 「挥杆」(2026-12-24): 坐到鱼池边钓鱼, 同样走 free (原图尺寸) 通道。
+  //   贴图: owner/poses/fish.png (女娃) / companion/poses/fish.png (男娃),
+  //   两张都自带折叠椅 + 鱼竿, 朝右。位置/大小全看鱼池的 interactionSlots。
+  fish: { pose: "fish", free: true },
 };
 
 /**
@@ -533,7 +540,10 @@ export class RoomScene extends Phaser.Scene {
         //   原来直接 characterActionPath() → throw → 整间房 __roomScene 起不来 (白屏)。
         //   pack 就是「有哪些贴图」的唯一事实源 (跟上面 walkFrameKeysOf 一个思路), 缺就跳过。
         //   water (2026-12-19 S2b): 菜畦浇水, 同样只有 companion 有图。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook", "water"]) {
+        // 🔴 2026-12-24 用户报「点挥杆没看见女娃的钓鱼图」——
+        //   根因就是这个白名单里没有 "fish": 贴图压根没预载 → 场景里没这张图。
+        //   加动作贴图时【必须】同步这里, 不然菜单点得出来、人走得过去、就是没图。
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook", "water", "fish"]) {
           const path = this.characterActionPathIfPresent(outfit, pose);
           if (!path) continue;
           loadCharacterTexture(
@@ -3630,6 +3640,16 @@ export class RoomScene extends Phaser.Scene {
 
   performInteraction({ furnitureId, interaction, actorId = "owner", slotId = null, recipe = null, dish = null, ingredients = null }) {
     const entry = this.furniture.get(furnitureId);
+    // 2026-12-24: 「看鱼塘」不是一个「动作」—— 它只是操作菜单里的第二个按钮,
+    //   点了开面板 (看纪录 / 种碗莲)。放在这里拦掉, 别让它去查姿势贴图。
+    //   为什么要有它: 鱼池现在走「操作菜单」(点鱼池出「挥杆」), 而面板原来挂在
+    //   openPanel 上、点鱼池就直接弹面板 —— 两者只能选一个入口, 所以把面板
+    //   做成菜单里的一项。
+    if (interaction === "fishpond") {
+      if (this.buildMode || !entry) return false;
+      this.openFurniturePanel(furnitureId, "fishpond");
+      return true;
+    }
     const actor = this.actors.get(actorId);
     const action = INTERACTION_ACTIONS[interaction];
     if (this.buildMode || !actor || !entry || !action) return false;

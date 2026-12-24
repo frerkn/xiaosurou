@@ -5428,8 +5428,59 @@
 //   验: _reports/probe_fish_to_cook.mjs 10/10
 //     (清蒸鱼/鱼汤 ok、糖醋鱼仍缺鲤鱼、做菜扣掉鲫鱼、菜 +1、冰箱鱼栏清空)
 //     + check_eol_all 0 问题、check_syntax 0 问题、no-duplicate-declarations 7/7。
+//
+// ── v0.2.344.0: 鱼池做成「家具交互」—— 点鱼池出菜单（钓鱼 / 种莲花）──
+//   用户 2026-12-24:
+//   「最后给鱼池做个交互, 跟其他家具交互一个道理, 点鱼池出挥杆字样,
+//     用户点击在鱼池旁用女娃钓鱼图, AI钓鱼出AI男娃图」
+//   「我建议改一下名字, 点鱼池出两个选择, 一个钓鱼…另一个改名为种莲花, 点就弹菜单」
+//   「我点挥杆没看见女娃的钓鱼图」
+//
+//   【素材】用户画的两张 (都自带折叠椅 + 鱼竿, 朝右, 透明底):
+//     room-mcp-kit/local-assets/tangtang/用户女娃钓鱼.png   -> assets/owner/poses/fish.png
+//     room-mcp-kit/local-assets/沈清越/AI男娃钓鱼.png        -> assets/companion/poses/fish.png
+//
+//   【根因: 贴图没预载】RoomScene 有个动作贴图白名单
+//     ["sit","sit_floor",...,"cook","water"] —— 新加的 fish 不在里面,
+//     于是这张图压根没 load 进 textures → 菜单点得出来、人走得过去、就是没图。
+//     修法: 白名单加 "fish"。⚠️ 以后加动作贴图必须同步这个数组。
+//
+//   【玩法改动】
+//   · 鱼池去掉 openPanel (原来点它直接弹面板, 走不到操作菜单),
+//     改成 interactions: ["fish","fishpond"] + 走 showFurnitureActions。
+//   · 菜单两项: 「钓鱼」(fish) / 「种莲花」(fishpond)。
+//     「种莲花」在 performInteraction 里被特殊处理成「开面板」—— 它不是动作。
+//   · 用户点「钓鱼」→ 女娃走到岸边坐下 + 摆钓鱼图 + 自动抛竿 (onFurnitureAction)。
+//   · AI 自己决定钓 → 服务端推 active_furniture_id=fish-pond + interaction=fish
+//     → applyRemoteState → executeFurnitureAction → 男娃摆他自己的钓鱼图。
+//     ⚠️ 用户点菜单【指挥不动男娃】(他的状态由 AI 服务管, applyRemoteState 会
+//        把本地 pendingInteraction 清掉) —— 这是原有架构, 不是 bug。
+//   · 点水面不再直接抛竿 (那是上一版的行为), 现在必须先点「钓鱼」。
+//     已经在钓时, 点水面仍然收竿 (玩法核心保留)。
+//
+//   【槽位】鱼池两个槽位 (一个槽位只能坐一个人):
+//     fishBank      (owner)      anchor (-267, -251) scale 0.28  ← 用户在调参页自己拖的
+//     fishBankBack  (companion)  anchor (-229, -420) scale 0.28  ← 用户在调参页自己拖的
+//     另加 actionAnchors.fish 兜底 —— 服务端推的 slot_id 对不上时也能摆姿势。
+//     ⚠️ 用户 2026-12-24 原话:「女娃坐的位置太靠下了, 你干脆搞个调试页让我自己挪
+//        位置和大小」→ 做了 _reports/fish_tuner.html (拖滑条实时改 + 存 JSON)。
+//        踩到的坑: ① 相机被 RoomScene 初始化覆盖 → 要连着设好几次;
+//                 ② 男娃摆不住 —— executeFurnitureAction 会顺带触发
+//                    RoomFishPond.onFurnitureAction (runFurnitureSideEffect),
+//                    于是摆个姿势就真去 aiFish() 了, 被 cooldown 挡住;
+//                    再加上 applyAuthorityCharacter 每几百毫秒把他推回 idle。
+//                    调参页里这两个都要临时屏蔽 + 加守护定时器。
+//
+//   ?v= bump: RoomScene pose109->pose110、main.js pose118->pose119、
+//            room-fishpond 0.5.5->0.5.6、room-host 0.4.27->0.4.28
+//            (SANDBOX_URL 0.1.10->0.1.11)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   验: _reports/diag_fish_pose.mjs (贴图已加载 1239x1270 / 女娃 fishing +
+//       贴图 key 正确 + 372x381) + _reports/verify_comp_fish.mjs
+//       (男娃 executeFurnitureAction 立刻读 = fishing + fish 贴图 + fishBankBack;
+//        900ms 后被 applyRemoteState 推回 idle —— 预期行为, AI 那条路走服务端推送)。
 
-const CACHE_VERSION = 'v0.2.343.0';
+const CACHE_VERSION = 'v0.2.344.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

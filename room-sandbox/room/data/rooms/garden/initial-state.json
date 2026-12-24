@@ -534,10 +534,46 @@
       ],
       "interactiveLayer": "back",
       "interactions": [
-        "fish"
+        "fish",
+        "fishpond"
       ],
+      "interactionSlots": {
+        "fish": [
+          {
+            "id": "fishBank",
+            "anchor": {
+              "x": -267,
+              "y": -251
+            },
+            "facing": "right",
+            "actorIds": [
+              "owner"
+            ],
+            "scale": 0.28,
+            "depthOffset": 8
+          },
+          {
+            "id": "fishBankBack",
+            "anchor": {
+              "x": -229,
+              "y": -420
+            },
+            "facing": "right",
+            "actorIds": [
+              "companion"
+            ],
+            "scale": 0.28,
+            "depthOffset": 8
+          }
+        ]
+      },
       "textureState": "idle",
-      "openPanel": "fishpond",
+      "actionAnchors": {
+        "fish": {
+          "x": -267,
+          "y": -251
+        }
+      },
       "actionScale": 1,
       "blocking": true
     }

@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose109";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose110";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store16";
 
 const Phaser = globalThis.Phaser;
@@ -79,6 +79,7 @@ const ACTIVITY_LABELS = {
   scrubbing: "搓泡泡中",
   scrub: "搓泡泡中",
   cook: "做饭中",
+  fishing: "钓鱼中",
 };
 const FURNITURE_LABELS = {
   bed: "床",
@@ -105,6 +106,11 @@ const INTERACTION_LABELS = {
   bathe: "泡澡",
   scrub: "搓泡泡",
   cook: "做饭",
+  // 2026-12-24: 鱼池的两个选择 —— 跟其他家具一样从操作菜单点。
+  //   「钓鱼」= 走到岸边坐下(女娃图 / AI 男娃图) + 挥杆开始钓。
+  //   「种莲花」= 打开鱼塘面板(选品种 → 点水面种 / 看纪录)。
+  fish: "钓鱼",
+  fishpond: "种莲花",
 };
 window.addEventListener("pointerdown", (pointerEvent) => {
   const actionButton = pointerEvent.target instanceof Element

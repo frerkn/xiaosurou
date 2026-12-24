@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-23, v0.5.5)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-24, v0.5.6)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -1127,9 +1127,21 @@ var POND_BASE_SCALE = 0.56;
   }
 
   /**
-   * 点鱼池 —— 点到【水】就钓鱼, 点到石头/岸边就让 RoomScene 照旧弹面板 (看纪录)。
-   *   2026-12-23 用户: 「点岸边的石头（左边那个大石头也会抛竿）而不是出面板」
-   *   → 可抛竿区域改用【水面掩膜】(比水面内缩一圈), 石头点了不抛竿, 走弹面板。
+   * 点鱼池 —— 2026-12-24 改成「跟其他家具一个道理」: 点鱼池 → 出操作菜单
+   *   (「挥杆」/「看鱼塘」), 不再是「点水面就直接抛竿」。
+   *
+   * 为什么改: 用户原话「最后给鱼池做个交互, 跟其他家具交互一个道理,
+   *   点鱼池出挥杆字样, 用户点击在鱼池旁用女娃钓鱼图, AI钓鱼出AI男娃图」
+   *   —— 要有个人物在岸边钓鱼的样子, 而那条路只能走家具操作菜单
+   *   (菜单按钮 → performInteraction → 角色走过去 + 摆姿势贴图)。
+   *
+   * 所以这里【只在「已经在钓」的时候】接点击:
+   *   · 咬钩了 → 点水面收竿 (玩法核心, 保留)
+   *   · 还在等 → 点水面只提示, 别乱点
+   *   · 点石头/岸边 → 不接, 让 RoomScene 弹菜单
+   * 其余情况一律 return false → 弹菜单。
+   *
+   * 种植模式仍然优先 (点水面 = 种碗莲), 那是上一轮用户要的。
    */
   function handleTap(furnitureId, worldPoint) {
     if (furnitureId !== POND_ID) return false;
@@ -1140,7 +1152,7 @@ var POND_BASE_SCALE = 0.56;
     if (!geo) return false;
     var st = liveView(pondState);
     if (st.session) {
-      // 已经在钓 → 点水面就收竿 (点石头 → 弹面板)
+      // 已经在钓 → 点水面就收竿 (点石头 → 让菜单出来)
       if (!geo.isWater(worldPoint.x, worldPoint.y)) return false;
       if (st.phase === 'biting') { doReel(); return true; }
       if (st.phase === 'waiting') {
@@ -1153,7 +1165,7 @@ var POND_BASE_SCALE = 0.56;
       return true;
     }
     // 没在钓 → 种植模式优先 (点水面 = 种, 不是抛竿)
-    //   ⚠️ 种植模式下【点岸边/石头 → 不接】, 让 RoomScene 照旧弹面板。
+    //   ⚠️ 种植模式下【点岸边/石头 → 不接】, 让菜单出来。
     //      用户 2026-12-23 试玩报: 「再点石头想看看面板, 居然提示我要种在水里,
     //      岸边种不上, 关键是我都种完了, 这是不打算让我再开面板了吗? 鱼也莫法钓了」
     //      —— 种植模式不能把面板和钓鱼挡死。
@@ -1161,10 +1173,8 @@ var POND_BASE_SCALE = 0.56;
       doPlantAt(worldPoint);
       return true;
     }
-    // 只有【可抛竿区域】(水面内缩一圈)才算抛竿, 点岸边石头 → 弹面板
-    if (!geo.isCastArea(worldPoint.x, worldPoint.y)) return false;
-    if (st.shadow) { doCast(); return true; }
-    return false;                    // 没鱼影 → 照旧弹面板
+    // 没在钓、也没在种 → 一律交给 RoomScene 弹操作菜单 (挥杆 / 看鱼塘)。
+    return false;
   }
 
   /**
@@ -1771,6 +1781,18 @@ var POND_BASE_SCALE = 0.56;
   function onFurnitureAction(detail) {
     if (!detail || detail.furnitureId !== POND_ID) return;
     if (String(detail.interaction || '') !== 'fish') return;
+    var actorId = (detail.actor && detail.actor.state && detail.actor.state.id) || '';
+    // 2026-12-24: 用户自己点「挥杆」→ 抛竿, 然后【等鱼咬钩】(主玩法, 有惊喜)。
+    //   AI 男娃自己挥杆 → 走 aiFish() 一次钓完 (它不看画面, 没必要等 30 秒)。
+    if (actorId === 'owner') {
+      var st = pondState ? liveView(pondState) : null;
+      if (st && st.session) {
+        sceneNotice('已经在钓了, 盯住浮漂');
+        return;
+      }
+      doCast();
+      return;
+    }
     var store = hostStore();
     if (!store) return;
     Promise.resolve(store.aiFish(POND_ID)).then(function (r) {
