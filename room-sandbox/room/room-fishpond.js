@@ -1,5 +1,5 @@
 /* ============================================================
- * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-24, v0.5.6)
+ * room-fishpond.js — 花园小屋 · 鱼塘 (2026-12-24, v0.5.7)
  * ------------------------------------------------------------
  * 【玩法】(用户 2026-12-23 定, 学动物森友会)
  *   ① 水面冒一个鱼影 → 点水面抛竿 → 等咬钩 → 咬钩后 1 秒内点水面收竿
@@ -65,6 +65,9 @@
   var overlay = null;        // { container, g }
   var pondState = null;      // 最近一次读到的鱼塘状态
   var bobber = null;         // 浮漂落点 { u, v } (水面椭圆归一化坐标)
+  // 2026-12-24: AI 那一竿的浮漂 —— 跟玩家的【分开画】, 因为两边各钓各的
+  //   (用户选「不占，可以同时钓」)。
+  var aiBobber = null;
   var pollAcc = 0;
   var respawnNotBefore = 0;   // 没鱼影时, 到这个时刻才补下一条 (让一条鱼游久一点)
   var hadShadow = false;      // 上一帧水面有没有鱼影 (用来判断「上一条刚走」)
@@ -1043,6 +1046,14 @@ var POND_BASE_SCALE = 0.56;
       show = true;
     }
 
+    // ②b AI 那一竿的浮漂 (2026-12-24) —— 另一根, 画在水面另一个位置。
+    //     它不会「咬钩抖动」(到点自动收, 不需要玩家看), 所以第三参传 false。
+    if (st && st.aiSession && aiBobber) {
+      var abp = uvToWorld(geo, aiBobber);
+      drawBobber(g, abp.x, abp.y, false, nowMs);
+      show = true;
+    }
+
     // ③ 咬钩不再弹文字提示 (用户: 「把提示去掉」) —— 只看浮漂动。
     //    「鱼跑了」这类结果提示走 toast, 不是这里的提示条。
 
@@ -1271,11 +1282,13 @@ var POND_BASE_SCALE = 0.56;
     var dtSec = Math.min(0.08, (Number(delta) || 0) / 1000);
     var nowMs = Date.now();
     pollAcc += Number(delta) || 0;
-    var gap = (pondState && pondState.session) ? POLL_BUSY_MS : POLL_IDLE_MS;
+    var gap = (pondState && (pondState.session || pondState.aiSession)) ? POLL_BUSY_MS : POLL_IDLE_MS;
     if (pollAcc >= gap) {
       pollAcc = 0;
       pollSceneState();
     }
+    // AI 那一竿到点了就替它收 (2026-12-24 改成完整流程)
+    aiTick();
     drawOverlay(nowMs, dtSec);
   }
 
@@ -1289,6 +1302,7 @@ var POND_BASE_SCALE = 0.56;
       if (!st) return;
       // 在钓的时候不动 hadShadow —— 鱼被钓走/吓跑后 shadow 会消失,
       // 得让「上一条刚走」这个状态保留到下一帧, 才会启动间隔计时。
+      // ⚠️ 2026-12-24: AI 那一竿【不清 shadow】(两边各钓各的), 所以只看玩家的 session。
       if (st.session) return;
       if (st.shadow) { hadShadow = true; respawnNotBefore = 0; return; }
       if (hadShadow) {
@@ -1782,8 +1796,7 @@ var POND_BASE_SCALE = 0.56;
     if (!detail || detail.furnitureId !== POND_ID) return;
     if (String(detail.interaction || '') !== 'fish') return;
     var actorId = (detail.actor && detail.actor.state && detail.actor.state.id) || '';
-    // 2026-12-24: 用户自己点「挥杆」→ 抛竿, 然后【等鱼咬钩】(主玩法, 有惊喜)。
-    //   AI 男娃自己挥杆 → 走 aiFish() 一次钓完 (它不看画面, 没必要等 30 秒)。
+    // 2026-12-24: 用户自己点「钓鱼」→ 抛竿, 然后【等鱼咬钩】(主玩法, 有惊喜)。
     if (actorId === 'owner') {
       var st = pondState ? liveView(pondState) : null;
       if (st && st.session) {
@@ -1793,24 +1806,53 @@ var POND_BASE_SCALE = 0.56;
       doCast();
       return;
     }
+    // ── AI 那条路 (2026-12-24 改成完整流程) ──
+    //   用户原话:「那AI钓一次鱼不是秒钓？」→ 选「改成完整流程（抛竿等咬钩）」
+    //   「不占，可以同时钓」→ AI 用【独立 session】(aiSession), 跟玩家的 st.session 分开。
+    //   所以这里只【抛竿】, 收竿在 tick() 里到点自动做 (见 aiTick)。
     var store = hostStore();
-    if (!store) return;
-    Promise.resolve(store.aiFish(POND_ID)).then(function (r) {
-      if (detail.scene && typeof detail.scene.publishNotice === 'function') {
-        var who = (detail.actor && detail.actor.state && detail.actor.state.displayName) || '他';
-        var msg;
-        if (r && r.ok && r.hit && r.fish) msg = '钓到一条 ' + r.fish.size + 'cm 的' + r.fish.name;
-        else if (r && r.ok && !r.hit) msg = '抛了一竿, 鱼跑了';
-        else if (r && r.reason === 'cooldown') msg = '刚钓过, 等一会儿';
-        else msg = '没钓成';
-        detail.scene.publishNotice(who + msg);
+    if (!store || typeof store.aiCast !== 'function') return;
+    Promise.resolve(store.aiCast(POND_ID)).then(function (r) {
+      if (!r || !r.ok) {
+        if (detail.scene && typeof detail.scene.publishNotice === 'function' && r && r.reason === 'cooldown') {
+          detail.scene.publishNotice(((detail.actor && detail.actor.state && detail.actor.state.displayName) || '他') + '刚钓过, 等一会儿');
+        }
+        return;
       }
-      if (detail.actor && detail.scene && typeof detail.scene.restoreActorFootAnchor === 'function') {
-        detail.scene.restoreActorFootAnchor(detail.actor);
+      // 记下 AI 的浮漂落点 (水面上的另一个位置) —— 每帧要画
+      aiBobber = { u: 0.34 + Math.random() * 0.08, v: 0.56 + Math.random() * 0.1 };
+      if (detail.scene && typeof detail.scene.publishNotice === 'function') {
+        detail.scene.publishNotice(((detail.actor && detail.actor.state && detail.actor.state.displayName) || '他') + '抛了一竿, 等着');
       }
       if (isOpen()) load();
       else refresh();
-    }).catch(function (err) { console.warn('[鱼塘] AI 钓鱼失败', err); });
+    }).catch(function (err) { console.warn('[鱼塘] AI 抛竿失败', err); });
+  }
+
+  /**
+   * AI 那一竿的自动收竿 (2026-12-24)。
+   *   由 tick() 每帧顺带检查 —— 到 biteAt 就替它收, 按影子档位掷概率。
+   *   ⚠️ 定时器放场景层, 不放 store (store 只管数据)。
+   */
+  function aiTick() {
+    var st = pondState;
+    if (!st || !st.aiSession) return;
+    var biteAt = Number(st.aiSession.biteAt) || 0;
+    if (Date.now() < biteAt) return;
+    var store = hostStore();
+    if (!store || typeof store.aiReel !== 'function') return;
+    // 先清掉本地引用, 免得这一帧重复调
+    var ses = st.aiSession;
+    st.aiSession = null;
+    Promise.resolve(store.aiReel(POND_ID)).then(function (r) {
+      aiBobber = null;
+      if (r && r.ok && scene && typeof scene.publishNotice === 'function') {
+        if (r.hit && r.fish) scene.publishNotice('他钓到一条 ' + r.fish.size + 'cm 的' + r.fish.name);
+        else if (r.ok) scene.publishNotice('他抛了一竿, 鱼跑了');
+      }
+      if (isOpen()) load();
+      else refresh();
+    }).catch(function (err) { console.warn('[鱼塘] AI 收竿失败', err); });
   }
 
   global.RoomFishPond = {

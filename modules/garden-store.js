@@ -652,6 +652,9 @@
       biteInMs: biteInMs,
       windowLeftMs: windowLeftMs,
       lastAiAt: Number(rec.lastAiAt) || 0,
+      // 2026-12-24: AI 自己的那一竿 (跟玩家的 rec.session 分开 ——
+      //   用户选的「不占塘, 可以同时钓」)。
+      aiSession: rec.aiSession || null,
       biggest: rec.biggest || null,
       total: Number(rec.total) || 0,
       updatedAt: Number(rec.updatedAt) || 0
@@ -795,7 +798,112 @@
   }
 
   /**
-   * AI 钓鱼 —— 它不会卡咬钩窗口, 所以按影子稀有度掷成功率。
+   * AI 抛竿 (2026-12-24) —— 跟玩家【同一套节奏】: 抛竿 → 等咬钩 → 自动收竿。
+   *
+   * 用户原话:「那AI钓一次鱼不是秒钓？」+ 选了「改成完整流程（抛竿等咬钩）」
+   *   「不占，可以同时钓」
+   * → 以前 aiFish() 是【一次掷骰立刻出结果】(它不看画面, 不卡咬钩窗口),
+   *   用户看着男娃坐下、一秒钟鱼就到手, 没有过程。
+   * → 现在 AI 也走完整流程, 但用【独立字段 aiSession】,
+   *   跟玩家的 rec.session 分开 —— 两边各钓各的, 互不阻塞。
+   *
+   * ⚠️ 跟 castLine 的区别: 【不清 shadow】。玩家的鱼影要留着,
+   *   不然 AI 一抛竿用户就钓不成了。
+   *
+   * @returns {Promise<{ok:boolean, reason?:string, session?:object, state?:object}>}
+   */
+  async function aiCast(pondId) {
+    var id = pondId || 'garden-fish-pond-1';
+    var cat = catalog();
+    var fishing = (cat && cat.FISHING) || {};
+    var st = await getPond(id);
+    var now = Date.now();
+    if (st.aiSession) return { ok: false, reason: 'already_casting', state: st };
+    if (now - (Number(st.lastAiAt) || 0) < (fishing.aiCooldownMs || 0)) {
+      return { ok: false, reason: 'cooldown', state: st };
+    }
+    var sh = st.shadow;
+    if (!sh) {
+      // 没有鱼影 → 先补一个 (AI 自己找鱼影)
+      st = await ensureShadow(id);
+      sh = st.shadow;
+    }
+    if (!sh) return { ok: false, reason: 'no_shadow', state: st };
+    var delay = (cat && cat.biteDelayMs) ? cat.biteDelayMs(sh.type) : 20000;
+    var aiSession = {
+      fishKey: sh.fishKey,
+      shadowType: sh.type,
+      castAt: now,
+      biteAt: now + delay,
+      phase: 'waiting'
+    };
+    await withDb(async function (d) {
+      var row = await d.ponds.get(id);
+      var rec = row || { id: id };
+      rec.aiSession = aiSession;
+      // ⚠️ 刻意【不清 rec.shadow】—— 玩家那边还要钓。
+      rec.updatedAt = now;
+      await d.ponds.put(rec);
+    });
+    return { ok: true, session: aiSession, state: await getPond(id) };
+  }
+
+  /**
+   * AI 收竿 (2026-12-24) —— 到点了掷一次 (按【影子档位】的 aiRate)。
+   *
+   * 什么时候调: 场景层 tick() 里发现 aiSession 到 biteAt 了就调它
+   *   (定时器不放 store —— store 只管数据)。
+   *
+   * @returns {Promise<{ok:boolean, reason?:string, hit?:boolean, fish?:object, state?:object}>}
+   */
+  async function aiReel(pondId) {
+    var id = pondId || 'garden-fish-pond-1';
+    var cat = catalog();
+    var fishing = (cat && cat.FISHING) || {};
+    var st = await getPond(id);
+    var ses = st.aiSession;
+    if (!ses) return { ok: false, reason: 'not_casting', state: st };
+    var now = Date.now();
+    if (now < (Number(ses.biteAt) || 0)) return { ok: false, reason: 'too_early', state: st };
+
+    var cfg = (fishing.shadows || []).filter(function (s) { return s.key === ses.shadowType; })[0];
+    var rate = (cfg && typeof cfg.aiRate === 'number') ? cfg.aiRate : 0.5;
+    var hit = Math.random() < rate;
+    var fish = (cat && cat.ITEMS) ? cat.ITEMS[ses.fishKey] : null;
+    var size = (cat && cat.rollFishSize) ? cat.rollFishSize(ses.fishKey) : 0;
+    var showOff = (cat && cat.isShowOffFish) ? cat.isShowOffFish(ses.fishKey) : false;
+
+    await withDb(async function (d) {
+      var row = await d.ponds.get(id);
+      var rec = row || { id: id };
+      rec.aiSession = null;
+      rec.lastAiAt = now;              // 冷却从这里算
+      rec.updatedAt = now;
+      if (hit) {
+        rec.total = (Number(rec.total) || 0) + 1;
+        if (!rec.biggest || size > (Number(rec.biggest.size) || 0)) {
+          rec.biggest = { itemKey: ses.fishKey, size: size, at: now, by: 'ai' };
+        }
+      }
+      await d.ponds.put(rec);
+    });
+    if (hit) {
+      await addItem(ses.fishKey, 1);
+      await withDb(async function (d) {
+        await d.fishLog.put({ itemKey: ses.fishKey, size: size, caughtAt: now, by: 'ai' });
+      });
+    }
+    return {
+      ok: true,
+      hit: hit,
+      fish: hit ? { itemKey: ses.fishKey, name: fish ? fish.name : ses.fishKey, size: size, showOff: showOff } : null,
+      state: await getPond(id)
+    };
+  }
+
+  /**
+   * AI 钓鱼 (旧版, 一次掷骰立刻出结果) —— 保留给不需要「过程」的调用方。
+   *   ⚠️ 小屋那条路现在走 aiCast + aiReel (见 room-fishpond.js), 不走这个。
    *   【用户 2026-12-23】「普通鱼也只能有 50 概率才行」→ 小影 50%, 越大越难。
    *   每个塘有冷却, 防止它无限刷。
    */
@@ -1244,6 +1352,9 @@
     castLine: castLine,
     reelIn: reelIn,
     aiFish: aiFish,
+    // 2026-12-24: AI 的完整钓鱼流程 (抛竿 → 等咬钩 → 收竿), 跟玩家同一套节奏
+    aiCast: aiCast,
+    aiReel: aiReel,
     listFishLog: listFishLog,
     listLotus: listLotus,
     plantLotus: plantLotus,
@@ -1286,6 +1397,17 @@
         row.updatedAt = Date.now();
         await d.ponds.put(row);
         return row.session.biteAt;
+      });
+    },
+    /** 调试钩子: 把【AI 那一竿】的咬钩时间拨到 seconds 秒后 (探针用) */
+    _debugAdvanceAiBite: function (id, seconds) {
+      return withDb(async function (d) {
+        var row = await d.ponds.get(id);
+        if (!row || !row.aiSession) return null;
+        row.aiSession.biteAt = Date.now() + (Number(seconds) || 0) * 1000;
+        row.updatedAt = Date.now();
+        await d.ponds.put(row);
+        return row.aiSession.biteAt;
       });
     },
     /**

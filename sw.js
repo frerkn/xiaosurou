@@ -5480,7 +5480,42 @@
 //       (男娃 executeFurnitureAction 立刻读 = fishing + fish 贴图 + fishBankBack;
 //        900ms 后被 applyRemoteState 推回 idle —— 预期行为, AI 那条路走服务端推送)。
 
-const CACHE_VERSION = 'v0.2.344.0';
+//        踩到的坑: ① 相机被 RoomScene 初始化覆盖 → 要连着设好几次;
+//                 ② 男娃摆不住 —— executeFurnitureAction 会顺带触发
+//                    RoomFishPond.onFurnitureAction (runFurnitureSideEffect),
+//                    于是摆个姿势就真去 aiFish() 了, 被 cooldown 挡住;
+//                    再加上 applyAuthorityCharacter 每几百毫秒把他推回 idle。
+//                    调参页里这两个都要临时屏蔽 + 加守护定时器。
+//
+// ── v0.2.345.0: AI 钓鱼改成「完整流程」—— 不再秒钓, 且不占塘 ──
+//   用户 2026-12-24 追问:「那AI钓一次鱼不是秒钓？」
+//   查下来确实是: 老 aiFish() 就是一次 Math.random() < aiRate 立刻出结果,
+//   没有抛竿、没有浮漂、不等咬钩 (代码注释写着「AI 不会卡咬钩窗口」)。
+//   用户选了:「改成完整流程（抛竿等咬钩）」+「不占，可以同时钓」。
+//
+//   【改动】新增 store.aiCast() / store.aiReel(), 用【独立字段 aiSession】,
+//     跟玩家的 rec.session 彻底分开 —— 两边各钓各的, 互不阻塞。
+//     · aiCast: 建 aiSession (biteAt = now + biteDelayMs), 【不清 shadow】
+//       —— 玩家的鱼影要留着, 不然 AI 一抛竿用户就钓不成了。
+//     · aiReel: 到 biteAt 后掷影子档位的 aiRate (小影 50/中影 35/大影 22/特大影 10),
+//       中了 addItem + 写 fishLog(by:'ai'), 设 lastAiAt 起算 5 分钟冷却。
+//     · 定时器放场景层 (tick 里 aiTick()), 不放 store。
+//     · 场景多画一根【AI 的浮漂】(aiBobber), 跟玩家的 bobber 分开。
+//   · 老 aiFish() 保留 (不需要「过程」的调用方还能用), 但小屋这条路已经不走它。
+//   · 提示词同步: room-proactive 的 formatFishPondStatus 改成
+//     「你（AI）抛竿后【也等咬钩】, 到点自动收竿…你和用户各钓各的, 互不占塘」。
+//
+//   ?v= bump: garden-store 0.7.1->0.7.2 (沙盒) / 0.6.5->0.6.6 (顶层)、
+//            room-fishpond 0.5.6->0.5.7、room-proactive 0.3.6->0.3.7、
+//            room-host 0.4.28->0.4.29 (SANDBOX_URL 0.1.11->0.1.12)。
+//   ⚠️ CACHE_VERSION 必须 bump: 上面这些文件都在预缓存清单里。
+//   验: _reports/probe_ai_fish_flow.mjs 11/11
+//     (AI 抛竿建 aiSession / 不占玩家 session / 抛竿后鱼影还在 /
+//      咬钩时间在 20~60 秒 / 玩家同时能抛 / 两个 session 共存 /
+//      到点收竿清 aiSession / 玩家 session 没被动 / 记 lastAiAt /
+//      鱼数变化符合中了+1或不变)
+
+const CACHE_VERSION = 'v0.2.345.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
