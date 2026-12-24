@@ -315,18 +315,109 @@
     var have = {};
     items.forEach(function (it) { have[it.itemKey] = Number(it.qty) || 0; });
 
-    // 只保留库存里真有的 (没报的 / 报了该有但没有的 → 当「家里有」, 不扣)
-    // ⚠️ 但【报了且有库存的料, 数量不够就不做】—— 不能报 99 个番茄、只剩 4 个
-    //    还照样做出来 (那是凭空产菜)。
+    // ---------------------------------------------------------------
+    // 2026-12-24: 把 AI 报上来的「料」解析成库存 itemKey
+    //
+    //   用户实测:「AI 说去炖鱼, 炖了三次, 鱼还躺在冰箱里, 厨余也没产生」。
+    //   根因: AI 报的是【中文名】(鲫鱼) 或【泛称】(fish), 不是 itemKey (fish_crucian)。
+    //     老逻辑只按 itemKey 查库存 → 查不到就当「买的」不扣 →
+    //       · 全是这种料时 usable 为空 → no_stock (什么都没发生, 鱼还在, 没厨余)
+    //       · 混进一样真有的料时 → 菜做出来了, 但鱼一分没扣 (白做菜)
+    // ---------------------------------------------------------------
+    var byKey = {}, byName = {}, byCat = {};
+    items.forEach(function (it) {
+      byKey[it.itemKey] = it;
+      var nm = String(it.name || '').trim();
+      if (nm && !byName[nm]) byName[nm] = it;
+      var ct = String(it.cat || '');
+      if (ct) {
+        if (!byCat[ct]) byCat[ct] = [];
+        byCat[ct].push(it);
+      }
+    });
+    // 类别别名 (AI 爱写英文泛称 / 中文泛称)
+    var CAT_ALIAS = {
+      fish: 'fish', '鱼': 'fish', '一条鱼': 'fish',
+      veg: 'veg', '菜': 'veg', '蔬菜': 'veg',
+      fruit: 'fruit', '水果': 'fruit',
+      flower: 'flower', '花': 'flower'
+    };
+    /** 报的料 → 库存里的那一行; 解析不出来返回 null */
+    function resolveOne(rawKey) {
+      var k = String(rawKey || '').trim();
+      if (!k) return null;
+      // ① 精确 itemKey: fish_crucian
+      if (byKey[k]) return byKey[k];
+      // ② 精确中文名: 鲫鱼
+      if (byName[k]) return byName[k];
+      // ③ 去掉品类前缀再试 (fish_crucian ↔ 鲫鱼 / veg_tomato ↔ 番茄)
+      var shortK = k.replace(/^(veg|fruit|flower|fish)_/, '');
+      for (var i = 0; i < items.length; i += 1) {
+        var it = items[i];
+        if (String(it.itemKey || '').replace(/^(veg|fruit|flower|fish)_/, '') === shortK) return it;
+      }
+      // ④ 【宽松匹配】用户 2026-12-24 原话:「库存名校验能不能宽松一点啊, 有那个字就算?」
+      //    AI 爱写「一条鲫鱼」「新鲜的鱼」「鲫鱼一条」这种带修饰的, 或者只写「鱼」。
+      //    规则: 物品名【包含在】报的字符串里, 或报的字符串【包含在】物品名里
+      //    (后者要求物品名 >= 2 字, 免得单字乱配)。
+      //    多个命中时: 优先【有库存】的, 再优先【名字最长】的 (最具体)。
+      var best = null;
+      var bestScore = 0;
+      for (var m = 0; m < items.length; m += 1) {
+        var itm = items[m];
+        var nm2 = String(itm.name || '').trim();
+        if (!nm2) continue;
+        var hit = false;
+        if (k.indexOf(nm2) >= 0) hit = true;                          // 「一条鲫鱼」含「鲫鱼」
+        else if (nm2.length >= 2 && nm2.indexOf(k) >= 0) hit = true;  // 「鱼」含在「鲫鱼」里
+        if (!hit) continue;
+        var score = nm2.length * 10 + ((have[itm.itemKey] || 0) > 0 ? 5 : 0);
+        if (score > bestScore) { best = itm; bestScore = score; }
+      }
+      if (best) return best;
+      // ⑤ 【核心字】用户原话「有那个字就算」—— AI 写「新鲜的鱼」「炖的鱼」这种
+      //    带修饰、又不包含完整物品名的, 只要出现品类核心字就按那个品类认。
+      var CORE_CHAR = { '鱼': 'fish', '菜': 'veg', '果': 'fruit', '花': 'flower' };
+      for (var cc = 0; cc < k.length; cc += 1) {
+        var cat2 = CORE_CHAR[k.charAt(cc)];
+        if (!cat2 || !byCat[cat2]) continue;
+        for (var cj = 0; cj < byCat[cat2].length; cj += 1) {
+          if ((have[byCat[cat2][cj].itemKey] || 0) > 0) return byCat[cat2][cj];
+        }
+      }
+      // ⑥ 类别泛称 (fish / 鱼 / 菜 …) → 挑一样【有库存】的
+      var cat = CAT_ALIAS[k] || (byCat[k] ? k : null);
+      if (cat && byCat[cat]) {
+        for (var j = 0; j < byCat[cat].length; j += 1) {
+          if ((have[byCat[cat][j].itemKey] || 0) > 0) return byCat[cat][j];
+        }
+      }
+      return null;
+    }
+    /** 这个料在图鉴里【存在】吗 (存在但没库存 = 缺料, 不能当「买的」) */
+    function knownItem(k) {
+      var items0 = (c && c.ITEMS) || {};
+      return !!items0[k];
+    }
+
+    // 只保留库存里真有的。
+    // ⚠️ 2026-12-24 收紧一条: 【图鉴里有、但冰箱里没有】的料 = 缺料, 不再当「买的」。
+    //    不然 AI 报「鱼」而冰箱没鱼时, 会拿番茄做出一盘「炖鱼」(凭空产菜)。
+    //    只有图鉴里【根本没有】的字符串 (油盐酱醋糖蛋姜葱奶米, 或模型瞎写的) 才当买的。
     var usable = [];
     var usedNames = [];
     var shortKeys = [];
     Object.keys(need).forEach(function (k) {
       if (isPantryKeyLocal(k)) return;              // 调料不扣
-      if ((have[k] || 0) <= 0) return;              // 库存没有 → 当买的, 不扣
-      if ((have[k] || 0) < need[k]) { shortKeys.push(k); return; }
-      usable.push({ itemKey: k, qty: need[k] });
-      usedNames.push((items.filter(function (it) { return it.itemKey === k; })[0] || {}).name || k);
+      var item = resolveOne(k);
+      if (!item) {
+        if (knownItem(k)) shortKeys.push(k);        // 图鉴有但没库存 → 缺料
+        return;                                     // 图鉴没有 → 当买的, 不扣
+      }
+      var ik = item.itemKey;
+      if ((have[ik] || 0) < need[k]) { shortKeys.push(item.name || ik); return; }
+      usable.push({ itemKey: ik, qty: need[k] });
+      usedNames.push(item.name || ik);
     });
     if (shortKeys.length) {
       return { ok: false, reason: 'short', missing: shortKeys };
@@ -544,6 +635,40 @@
       await d.compost.put(rec);
     });
     return getCompost();
+  }
+
+  /**
+   * 记下「上一道菜的结果」(2026-12-24) —— 给 AI 自己的上下文用。
+   *
+   *   用户实测:「AI 说去炖鱼, 炖了三次, 鱼还躺在冰箱里, 厨余也没产生」。
+   *   它不知道前几次全失败了 → 一直重复同一句话。跟钓鱼的 lastAiResult 一个路子。
+   *   存在 meta 表里 (key = 'lastCook')。
+   */
+  async function recordLastCook(res) {
+    try {
+      await withDb(async function (d) {
+        await d.meta.put({
+          key: 'lastCook',
+          value: {
+            at: Date.now(),
+            ok: !!(res && res.ok),
+            name: (res && (res.name || res.dish)) || '',
+            reason: (res && res.reason) || '',
+            missing: (res && res.missing) || [],
+            used: (res && res.used) || []
+          }
+        });
+      });
+    } catch (e) { /* ignore */ }
+    return res;
+  }
+
+  /** 读「上一道菜的结果」 */
+  async function getLastCook() {
+    try {
+      var row = await withDb(function (d) { return d.meta.where('key').equals('lastCook').first(); });
+      return (row && row.value) || null;
+    } catch (e) { return null; }
   }
 
   /**
@@ -1465,6 +1590,9 @@
     // 2026-12-20 S3 做菜
     cook: cook,
     cookFree: cookFree,
+    // 2026-12-24: 上一道菜的结果 (给 AI 的上下文 —— 它得知道自己做没做成)
+    recordLastCook: recordLastCook,
+    getLastCook: getLastCook,
     cookable: cookable,
     inventoryBrief: inventoryBrief,
     listCrops: listCrops,

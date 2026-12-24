@@ -118,7 +118,7 @@
        事件: 监听 room:open-panel {panel:'fridge'}。 -->
   <script src="room/room-fridge.js?v=0.2.1"></script>
   <!-- 2026-12-20 S3: 做菜 —— 库存 + 菜谱/自由配菜, 给 AI 看 + 走到橱柜旁真做 -->
-  <script src="room/room-cook.js?v=0.2.1"></script>
+  <script src="room/room-cook.js?v=0.2.2"></script>
   <!-- 2026-12-21 S4: 花箱 (三个独立箱子, 各 2 个坑) -->
   <script src="room/room-flowerplot.js?v=0.2.9"></script>
   <!-- ⚠️ 下面三个是给【独立打开沙盒】用的: 沙盒嵌在 330 里时这些都在 parent 上,
@@ -127,7 +127,7 @@
   <!-- Dexie 是 GardenDB 的底座 (主页面从 unpkg 加载); 沙盒独立跑时也得有, 否则库存库静默失效 -->
   <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
   <script src="../modules/garden-catalog.js?v=0.6.3"></script>
-  <script src="../modules/garden-store.js?v=0.7.3"></script>
+  <script src="../modules/garden-store.js?v=0.7.4"></script>
   <script src="../modules/pet-image.js?v=0.1.0"></script>
   <!-- 2026-12-22 S5: 花瓶 / 插花 —— 点客厅茶几上的花瓶弹出面板, 勾选有库存的花再插花。
        花束由生图接口现生成 (走 parent.PetImage.generateSingle, 跟宠物换装同一条通道),
