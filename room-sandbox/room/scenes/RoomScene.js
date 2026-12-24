@@ -482,6 +482,9 @@ export class RoomScene extends Phaser.Scene {
         this.load.image(cfg.textureKey, cfg.path);
       }
     }
+    // 2026-12-24: 院子夜间模式 —— 预载夜景地面/墙 (room-garden-night.js)。
+    //   月亮/星星在用户画的夜景墙图里, 不用代码画; 代码只管换贴图 + 点路灯。
+    if (globalThis.RoomGardenNight?.preload) globalThis.RoomGardenNight.preload(this);
     if (this.furnitureManifest.floor) {
       this.load.image(this.furnitureManifest.floor.key, this.furnitureManifest.floor.path);
     }
@@ -840,6 +843,8 @@ export class RoomScene extends Phaser.Scene {
       if (globalThis.RoomSwing?.tick) globalThis.RoomSwing.tick(this, delta);
       // 2026-12-23 鱼塘: 鱼影 / 浮漂 / 「咬钩了!」提示画在【鱼池本体】上
       if (globalThis.RoomFishPond?.tick) globalThis.RoomFishPond.tick(this, delta);
+      // 2026-12-24: 院子夜间模式 —— 18:00 ~ 次日 06:00 自动换夜色 + 点路灯。
+      if (globalThis.RoomGardenNight?.tick) globalThis.RoomGardenNight.tick(this, delta);
     } catch (e) { /* ignore */ }
   }
 
@@ -1122,6 +1127,13 @@ export class RoomScene extends Phaser.Scene {
       }
       this.createRoomFloorPad(roomId);
     }
+
+    // 2026-12-24: 院子夜间模式 —— 按当前时间换夜景贴图 + 点亮两盏路灯的暖光晕。
+    //   (背景两层不参与寻路, 换纹理不影响走路/家具站位)
+    //   ⚠️ 必须放在【所有房间分支之后】, 不能只挂在 garden 分支上:
+    //      走出院子 (switchRoom('home')) 时也要走这里, 才能把路灯光晕收掉 ——
+    //      只挂 garden 分支的话, 人一离开院子, 两盏灯就一直亮着了。
+    if (globalThis.RoomGardenNight?.applyBackground) globalThis.RoomGardenNight.applyBackground(this);
 
     // 5. 重建 furniture (占位房间的 furniture 数组为空,for 循环 0 次)
     for (const furniture of (initialState.furniture ?? [])) {
