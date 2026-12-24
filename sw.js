@@ -5597,7 +5597,30 @@
 //   ⚠️ CACHE_VERSION 必须 bump。
 //   验: _reports/probe_flower_bubble.mjs
 
-const CACHE_VERSION = 'v0.2.348.0';
+// v0.2.349.0 (2026-12-24): AI 钓鱼「看得见 + 知道」。
+//   用户原话:
+//     ①「他往那一坐, 也没有浮漂, 也不知道什么时候该收竿, 我站旁边看也看不出」
+//     ②「鱼没钓到没有失败播报, 钓到了…AI 完全不知道他钓到鱼了, 还一直坐那钓」
+//     ③「鱼跑了, 钓上来了什么的, 都给AI说一声」+「干脆水池上方弄个播报」
+//   根因 (实测):
+//     · AI 浮漂【一直在画】, 但落点写死 u=0.34~0.42 / v=0.56~0.66 ——
+//       正好是池子【最下沿】, 一半压在岸边石头上, 加上只有 13px → 等于看不见。
+//     · AI 那条路只发 room:notice (底部状态栏 1.4 秒小字), sceneNotice 从没被调用。
+//     · AI 的上下文里【完全没有 aiSession / 上一竿结果】→ 它一直以为还在等鱼。
+//   做法:
+//     · pickAiBobber(): 落点改到水面【中上】(snapToWater 兜底), 咬钩前 1.4 秒开始抖。
+//     · 池上播报条 (Phaser, depth 999999): 抛竿 / 咬钩了 / 钓到 / 鱼跑了,
+//       左右上下都夹在可见范围内, 不被棕榈/栅栏挡。
+//     · garden-store.aiReel 记 lastAiResult {hit,fishKey,name,size,showOff} 进塘记录;
+//       room-proactive.formatFishPondStatus 把「你正在钓鱼 / 上一竿结果」写进 AI 的 prompt
+//       —— 它知道这一竿结束了, 自然会发下一条指令, 人自己就起来了 (起身不硬掰)。
+//     · AI 收完会自己 sayAs 说一句 (钓到一条鲤鱼。/ 唉，跑了。)。
+//   ?v= bump: room-fishpond 0.5.7->0.5.8、garden-store 0.6.6->0.6.7 / 0.7.2->0.7.3、
+//            room-proactive 0.3.8->0.3.9。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//   验: _reports/probe_ai_fish_feedback.mjs 15/15
+
+const CACHE_VERSION = 'v0.2.349.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

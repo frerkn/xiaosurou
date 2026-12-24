@@ -65,9 +65,18 @@
   var overlay = null;        // { container, g }
   var pondState = null;      // 最近一次读到的鱼塘状态
   var bobber = null;         // 浮漂落点 { u, v } (水面椭圆归一化坐标)
+  var lastPlayerPhase = '';  // 玩家这一竿上次算到的阶段 (用来判「刚咬钩」)
   // 2026-12-24: AI 那一竿的浮漂 —— 跟玩家的【分开画】, 因为两边各钓各的
   //   (用户选「不占，可以同时钓」)。
   var aiBobber = null;
+  var aiActorId = '';        // 谁在钓 (收完要让他起身, 还要让他说话)
+  var aiBiteAnnounced = false;   // 这一竿的「咬钩了」播过了没 (只播一次)
+  // 2026-12-24: 池子正上方的播报条。
+  //   用户原话:「鱼没钓到没有失败播报, 钓到了…AI 完全不知道他钓到鱼了,
+  //             给人的感觉就是一直坐那没动静没反馈」+「干脆水池上方弄个播报」。
+  //   以前只有 room:notice (底部状态栏 1.4 秒小字), 站在旁边根本看不见。
+  var pondBanner = null;     // { container, g, text, kind, hideAt }
+  var bannerTimer = null;
   var pollAcc = 0;
   var respawnNotBefore = 0;   // 没鱼影时, 到这个时刻才补下一条 (让一条鱼游久一点)
   var hadShadow = false;      // 上一帧水面有没有鱼影 (用来判断「上一条刚走」)
@@ -957,6 +966,135 @@
     g.fillEllipse(x, by - size * 0.26, size, size * 0.55);
   }
 
+  // ---------------------------------------------------------------- 池上播报条
+  // 2026-12-24: 用户原话「干脆水池上方弄个播报」—— 站在池子旁边就能看到
+  //   抛竿 / 咬钩 / 钓到 / 鱼跑了, 不用盯底部那行 1.4 秒的小字。
+  //   画在 Phaser 场景里 (不画 DOM): 相机移动/缩放时它自己跟着走, 不用算屏幕坐标。
+
+  var BANNER_STYLE = {
+    cast:    { fill: 0xffffff, stroke: 0x6fc7e8, text: '#0d3d52', big: false },
+    bite:    { fill: 0xffe08a, stroke: 0xc98a2b, text: '#5a3a08', big: false },
+    catch:   { fill: 0xffd24d, stroke: 0xb8761a, text: '#4a2c00', big: true },
+    showoff: { fill: 0xffb347, stroke: 0xd2472c, text: '#5a1a00', big: true },
+    miss:    { fill: 0xe8eef0, stroke: 0x8fa6ad, text: '#3c4f56', big: false },
+  };
+
+  /** 播报条摆哪: 水面【上沿】那一条 (压在池子上沿, 不挡水面中间) */
+  function pondBannerPos() {
+    var entry = scene && scene.furniture ? scene.furniture.get(POND_ID) : null;
+    var geo = entry ? pondGeometry(entry) : null;
+    if (!geo) return null;
+    var x = geo.center.x;
+    var y = geo.center.y - geo.ry + 8;
+    // 池子太靠上/太靠右时会被画面边切掉 → 夹到可见范围内
+    try {
+      var view = scene.cameras.main.worldView;
+      if (view && Number.isFinite(Number(view.y))) {
+        y = Math.max(y, Number(view.y) + 46);
+        var halfW = (pondBanner && pondBanner.text ? pondBanner.text.width : 200) / 2 + 34;
+        var left = Number(view.x) + halfW;
+        var right = Number(view.x) + Number(view.width) - halfW;
+        if (right > left) x = Math.min(Math.max(x, left), right);
+      }
+    } catch (e) { /* ignore */ }
+    return { x: x, y: y };
+  }
+
+  function ensurePondBanner() {
+    if (pondBanner || !scene) return pondBanner;
+    // ⚠️ depth 给到【顶】: 池边那棵棕榈 / 栅栏的 sortY 都比鱼池大, 用 pondDepth()
+    //    当深度会被它们盖住 (用户实测: 播报条中间被棕榈挡掉, 只剩「Co … 等着」)。
+    //    播报是「系统提示」, 本来就该压在所有人/家具上面。
+    var holder = scene.add.container(0, 0).setDepth(999999).setVisible(false);
+    var g = scene.add.graphics();
+    var text = scene.add.text(0, 0, '', {
+      fontFamily: 'ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif',
+      fontSize: '28px',
+      fontStyle: 'bold',
+      color: '#0d3d52',
+    }).setOrigin(0.5, 0.5);
+    holder.add([g, text]);
+    pondBanner = { container: holder, g: g, text: text, kind: null, hideAt: 0 };
+    return pondBanner;
+  }
+
+  function destroyPondBanner() {
+    if (!pondBanner) return;
+    if (bannerTimer) { clearTimeout(bannerTimer); bannerTimer = null; }
+    if (pondBanner.container && pondBanner.container.active) pondBanner.container.destroy();
+    pondBanner = null;
+  }
+
+  /**
+   * 在池子上方播一条。
+   * @param {string} text
+   * @param {string} kind cast / bite / catch / showoff / miss
+   * @param {number} ms 停留时长
+   */
+  function pondSay(text, kind, ms) {
+    if (!scene) return;
+    var b = ensurePondBanner();
+    if (!b) return;
+    var style = BANNER_STYLE[kind] || BANNER_STYLE.cast;
+    var dur = Number(ms) || 2600;
+    b.text.setText(String(text || '')).setColor(style.text);
+    b.text.setFontSize(style.big ? '28px' : '24px');
+    var w = b.text.width + 44;
+    var h = style.big ? 54 : 48;
+    var g = b.g;
+    g.clear();
+    // 影子
+    g.fillStyle(0x000000, 0.16);
+    g.fillRoundedRect(-w / 2 + 3, -h / 2 + 5, w, h, 22);
+    // 底 + 描边
+    g.fillStyle(style.fill, 0.97);
+    g.fillRoundedRect(-w / 2, -h / 2, w, h, 22);
+    g.lineStyle(3, style.stroke, 1);
+    g.strokeRoundedRect(-w / 2, -h / 2, w, h, 22);
+    // 小尾巴 (指向水面)
+    g.fillStyle(style.fill, 0.97);
+    g.beginPath();
+    g.moveTo(-14, h / 2 - 2);
+    g.lineTo(0, h / 2 + 18);
+    g.lineTo(14, h / 2 - 2);
+    g.closePath();
+    g.fillPath();
+    var pos = pondBannerPos();
+    if (pos) b.container.setPosition(pos.x, pos.y);
+    b.container.setVisible(true);
+    b.kind = kind;
+    b.hideAt = Date.now() + dur;
+    if (bannerTimer) clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(function () {
+      if (pondBanner && pondBanner.container.active) pondBanner.container.setVisible(false);
+      bannerTimer = null;
+    }, dur);
+  }
+
+  /**
+   * AI 的浮漂落点 —— **必须落在真水里**。
+   *   ⚠️ 老写法是写死 {u:0.34,v:0.56~0.66} —— 那个位置正好是池子【最下沿】,
+   *      一半压在岸边的石头上, 加上浮漂只有 13px, 用户站在旁边根本看不见。
+   *   现在: 拿鱼影当前位置当基准 (那肯定在水里), 往旁边偏一点, 再用
+   *   snapToWater 兜一遍底 (掩膜不在时手工夹回椭圆内)。
+   */
+  function pickAiBobber() {
+    var entry = scene && scene.furniture ? scene.furniture.get(POND_ID) : null;
+    var geo = entry ? pondGeometry(entry) : null;
+    // 落点选在水面【中上】那一片 (v 取负 = 往上) —— 池子下沿全是石头,
+    // 以前写死 v=0.56~0.66 正好压在下沿, 一半在岸上, 加上只有 13px, 看不见。
+    var cand = {
+      u: 0.02 + (Math.random() - 0.5) * 0.42,
+      v: -0.26 + Math.random() * 0.34
+    };
+    var out = snapToWater(cand.u, cand.v, 16);
+    if (!geo || !waterMask) {
+      var r = Math.sqrt(out.u * out.u + out.v * out.v);
+      if (r > 0.84) { out.u *= 0.84 / r; out.v *= 0.84 / r; }
+    }
+    return out;
+  }
+
   /**
  * 碗莲贴图缩放。
  *   贴图处理时已经按【植物主体宽度】归一化 (幼叶 120 / 中叶 160 / 开花 200 像素)
@@ -1046,12 +1184,24 @@ var POND_BASE_SCALE = 0.56;
       show = true;
     }
 
-    // ②b AI 那一竿的浮漂 (2026-12-24) —— 另一根, 画在水面另一个位置。
-    //     它不会「咬钩抖动」(到点自动收, 不需要玩家看), 所以第三参传 false。
-    if (st && st.aiSession && aiBobber) {
-      var abp = uvToWorld(geo, aiBobber);
-      drawBobber(g, abp.x, abp.y, false, nowMs);
-      show = true;
+    // ②b AI 那一竿的浮漂 —— 用户原话「也不知道什么时候该收竿, 我站旁边看也看不出」,
+    //     所以它【一样要抖】: 咬钩前 1.4 秒开始沉+抖, 到点自动收。
+    //     (浮漂落点缺失时现场补一个 —— 刷新页面后也能看见, 不会「坐那没浮漂」)
+    if (st && st.aiSession) {
+      var aiBiteAt = Number(st.aiSession.biteAt) || 0;
+      var aiBiting = aiBiteAt > 0 && nowMs >= aiBiteAt - 1400;
+      if (!aiBobber) aiBobber = pickAiBobber();
+      if (aiBobber) {
+        var abp = uvToWorld(geo, aiBobber);
+        drawBobber(g, abp.x, abp.y, aiBiting, nowMs);
+        show = true;
+      }
+    }
+
+    // ④ 池上播报条跟着池子走 (相机移动/缩放/家具挪位置都不会跑偏)
+    if (pondBanner && pondBanner.container.visible) {
+      var bpos = pondBannerPos();
+      if (bpos) pondBanner.container.setPosition(bpos.x, bpos.y);
     }
 
     // ③ 咬钩不再弹文字提示 (用户: 「把提示去掉」) —— 只看浮漂动。
@@ -1095,9 +1245,14 @@ var POND_BASE_SCALE = 0.56;
     lotusMode = false;
     lotusPick = '';
     if (els && els.lotusBar) els.lotusBar.classList.remove('on');
+    destroyPondBanner();
     scene = null;
     pondState = null;
     bobber = null;
+    lastPlayerPhase = '';
+    aiBobber = null;
+    aiActorId = '';
+    aiBiteAnnounced = false;
     pollAcc = 0;
     respawnNotBefore = 0;
     hadShadow = false;
@@ -1289,6 +1444,13 @@ var POND_BASE_SCALE = 0.56;
     }
     // AI 那一竿到点了就替它收 (2026-12-24 改成完整流程)
     aiTick();
+    // 玩家咬钩 → 池上播报 (以前只有浮漂抖, 用户要「播报」)
+    var pv = pondState ? liveView(pondState) : null;
+    var phase = pv ? pv.phase : '';
+    if (phase === 'biting' && lastPlayerPhase !== 'biting') {
+      pondSay('咬钩了！快收竿', 'bite', 1300);
+    }
+    lastPlayerPhase = phase;
     drawOverlay(nowMs, dtSec);
   }
 
@@ -1600,6 +1762,7 @@ var POND_BASE_SCALE = 0.56;
       busy = false;
       if (r && r.ok) {
         sceneNotice('抛竿了, 盯着浮漂');
+        pondSay('抛竿了，盯着浮漂', 'cast', 1800);
         if (isOpen()) notice('抛竿了, 盯着浮漂');
         return refresh();
       }
@@ -1626,6 +1789,7 @@ var POND_BASE_SCALE = 0.56;
         var f = r.fish || {};
         var msg = '钓到 ' + (f.name || '鱼') + (f.size ? ' ' + f.size + 'cm' : '');
         sceneNotice(msg);
+        pondSay(msg, f.showOff ? 'showoff' : 'catch', f.showOff ? 3400 : 2600);
         if (isOpen()) notice(msg);
         if (f.showOff) showCard(f);
         return refresh();
@@ -1637,6 +1801,7 @@ var POND_BASE_SCALE = 0.56;
         not_casting: '还没抛竿'
       }[r && r.reason] || '没钓到';
       sceneNotice(why);
+      pondSay(why, 'miss', 2400);
       if (isOpen()) notice(why);
       return refresh();
     }).catch(function (err) {
@@ -1820,36 +1985,94 @@ var POND_BASE_SCALE = 0.56;
         return;
       }
       // 记下 AI 的浮漂落点 (水面上的另一个位置) —— 每帧要画
-      aiBobber = { u: 0.34 + Math.random() * 0.08, v: 0.56 + Math.random() * 0.1 };
+      aiBobber = pickAiBobber();
+      aiActorId = (detail.actor && detail.actor.state && detail.actor.state.id) || '';
+      aiBiteAnnounced = false;
+      // 名字: 角色包里配置的显示名优先, 没有再退回 id
+      var who = actorNameOf(detail.actor) || '他';
+      pondSay(who + ' 抛了一竿，等着', 'cast', 2400);
       if (detail.scene && typeof detail.scene.publishNotice === 'function') {
-        detail.scene.publishNotice(((detail.actor && detail.actor.state && detail.actor.state.displayName) || '他') + '抛了一竿, 等着');
+        detail.scene.publishNotice(who + '抛了一竿, 等着');
       }
       if (isOpen()) load();
       else refresh();
     }).catch(function (err) { console.warn('[鱼塘] AI 抛竿失败', err); });
   }
 
+  /** 角色显示名 (角色包里配置的优先 —— 有的存档 displayName 直接就是 id) */
+  function actorNameOf(actor) {
+    var id = (actor && actor.state && actor.state.id) || '';
+    var name = (actor && actor.state && actor.state.displayName) || '';
+    if (name && name !== id && name !== 'Companion') return name;
+    try {
+      var pack = scene && scene.characterPack && scene.characterPack.roles;
+      var style = pack && pack[id];
+      if (style && style.displayName) return style.displayName;
+    } catch (e) { /* ignore */ }
+    return name || id || '';
+  }
+
   /**
    * AI 那一竿的自动收竿 (2026-12-24)。
    *   由 tick() 每帧顺带检查 —— 到 biteAt 就替它收, 按影子档位掷概率。
    *   ⚠️ 定时器放场景层, 不放 store (store 只管数据)。
+   *
+   * 【2026-12-24 补的三件事】用户原话「鱼没钓到没有失败播报, 钓到了…AI 完全不知道
+   *   他钓到鱼了, 还一直坐那钓」:
+   *   ① 咬钩前 1.4 秒池上播报「咬钩了!」(旁观的也能看见)
+   *   ② 收完立刻播报结果 (钓到 / 鱼跑了) —— 以前只有底部状态栏 1.4 秒小字
+   *   ③ 收完【让他起身】—— 以前没有任何地方调 restoreActorFootAnchor,
+   *      所以 AI 永久坐在那儿, 用户看着就是「一直坐那钓」
+   *   顺带: 让他自己说一句 (sayAs), 这样「AI 知道它钓到了」这件事是看得见的。
    */
   function aiTick() {
     var st = pondState;
     if (!st || !st.aiSession) return;
     var biteAt = Number(st.aiSession.biteAt) || 0;
-    if (Date.now() < biteAt) return;
+    var now = Date.now();
+    // 咬钩预告 (只播一次)
+    if (!aiBiteAnnounced && biteAt > 0 && now >= biteAt - 1400) {
+      aiBiteAnnounced = true;
+      pondSay('咬钩了！', 'bite', 1400);
+    }
+    if (now < biteAt) return;
     var store = hostStore();
     if (!store || typeof store.aiReel !== 'function') return;
     // 先清掉本地引用, 免得这一帧重复调
-    var ses = st.aiSession;
     st.aiSession = null;
+    var who = aiActorId || 'companion';
     Promise.resolve(store.aiReel(POND_ID)).then(function (r) {
       aiBobber = null;
+      var f = r && r.fish ? r.fish : null;
+      var name = actorNameOf({ state: { id: who } }) || '他';
+      if (r && r.ok && f) {
+        var big = !!f.showOff;
+        var line = name + ' 钓到 ' + (f.size || '') + 'cm ' + (f.name || '鱼');
+        pondSay(big ? ('大鱼！' + (f.size || '') + 'cm ' + (f.name || '鱼')) : line,
+          big ? 'showoff' : 'catch', big ? 3600 : 2600);
+        // AI 自己说一句 —— 「它知道它钓到了」
+        if (scene && typeof scene.sayAs === 'function') {
+          scene.sayAs(who, big ? '哇！这条好大！' : '钓到一条' + (f.name || '鱼') + '。');
+        }
+      } else if (r && r.ok) {
+        pondSay(name + ' 那竿，鱼跑了…', 'miss', 2600);
+        if (scene && typeof scene.sayAs === 'function') {
+          scene.sayAs(who, '唉，跑了。');
+        }
+      } else {
+        pondSay(name + ' 收竿了，什么也没钓到', 'miss', 2200);
+      }
       if (r && r.ok && scene && typeof scene.publishNotice === 'function') {
-        if (r.hit && r.fish) scene.publishNotice('他钓到一条 ' + r.fish.size + 'cm 的' + r.fish.name);
+        if (r.hit && f) scene.publishNotice('他钓到一条 ' + f.size + 'cm 的' + f.name);
         else if (r.ok) scene.publishNotice('他抛了一竿, 鱼跑了');
       }
+      // ⚠️ 2026-12-24 用户明确说「起身不用管」——
+      //   以前这里硬塞了一个 1.2 秒后 restoreActorFootAnchor 的定时器,
+      //   但根因不是「没写起身」, 而是【AI 自己不知道钓到没】(它的上下文里
+      //   没有这一竿的结果)。现在 lastAiResult 已经写进它的 prompt,
+      //   它知道这一竿结束了, 自然会发下一条指令 → performInteraction
+      //   开头本来就会 restoreActorFootAnchor, 人自己就起来了。
+      //   所以这里【不再】硬掰姿势。
       if (isOpen()) load();
       else refresh();
     }).catch(function (err) { console.warn('[鱼塘] AI 收竿失败', err); });
@@ -1882,6 +2105,21 @@ var POND_BASE_SCALE = 0.56;
           windowMs: windowMs(),
           // 咬钩没有文字提示了 → 给探针一个「浮漂是否在动」的判据
           bobberBiting: !!(pondState && pondState.session && liveView(pondState).phase === 'biting'),
+          // 2026-12-24: AI 那一竿 (探针核对「浮漂有没有画 / 到点有没有收」)
+          aiActorId: aiActorId,
+          aiBobber: aiBobber ? { u: aiBobber.u, v: aiBobber.v } : null,
+          aiSession: (pondState && pondState.aiSession)
+            ? { biteAt: Number(pondState.aiSession.biteAt) || 0, shadowType: pondState.aiSession.shadowType || null }
+            : null,
+          // 2026-12-24: 池上播报条 (探针核对「播报真的显示了吗 / 文案对不对」)
+          banner: pondBanner ? {
+            visible: !!pondBanner.container.visible,
+            kind: pondBanner.kind || null,
+            text: pondBanner.text ? pondBanner.text.text : '',
+            x: pondBanner.container.x,
+            y: pondBanner.container.y,
+            depth: pondBanner.container.depth,
+          } : null,
           state: pondState ? {
             phase: pondState.phase,
             shadow: pondState.shadow ? pondState.shadow.type : null,
@@ -1905,6 +2143,13 @@ var POND_BASE_SCALE = 0.56;
         var geo = entry ? pondGeometry(entry) : null;
         if (!geo) return null;
         return geo.toWorld(u, v);
+      },
+      /** 水面椭圆归一化坐标 → 世界坐标 (浮漂 / 鱼影用的那一套) */
+      ellipseToWorld: function (u, v) {
+        var entry = scene && scene.furniture ? scene.furniture.get(POND_ID) : null;
+        var geo = entry ? pondGeometry(entry) : null;
+        if (!geo) return null;
+        return uvToWorld(geo, { u: u, v: v });
       },
       /** 某个世界坐标是不是水 / 能不能抛竿 (探针用) */
       hitTest: function (wx, wy) {

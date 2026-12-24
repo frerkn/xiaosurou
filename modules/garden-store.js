@@ -655,6 +655,8 @@
       // 2026-12-24: AI 自己的那一竿 (跟玩家的 rec.session 分开 ——
       //   用户选的「不占塘, 可以同时钓」)。
       aiSession: rec.aiSession || null,
+      // 2026-12-24: AI 上一竿的结果 (给 AI 自己的上下文用 —— 它得知道自己钓到没)
+      lastAiResult: rec.lastAiResult || null,
       biggest: rec.biggest || null,
       total: Number(rec.total) || 0,
       updatedAt: Number(rec.updatedAt) || 0
@@ -879,6 +881,18 @@
       rec.aiSession = null;
       rec.lastAiAt = now;              // 冷却从这里算
       rec.updatedAt = now;
+      // 2026-12-24: 记下「AI 上一竿的结果」——
+      //   用户原话:「他一直不起来是他以为一直没钓到鱼, 如果知道, 自己就可以走了」。
+      //   以前结果只进了库存 + 一条 1.4 秒的底部小字, AI 自己的上下文里
+      //   完全没有这一竿的结果 → 它一直以为还在等鱼, 所以一直坐着。
+      rec.lastAiResult = {
+        at: now,
+        hit: !!hit,
+        fishKey: ses.fishKey,
+        name: fish ? fish.name : ses.fishKey,
+        size: size,
+        showOff: !!showOff
+      };
       if (hit) {
         rec.total = (Number(rec.total) || 0) + 1;
         if (!rec.biggest || size > (Number(rec.biggest.size) || 0)) {
