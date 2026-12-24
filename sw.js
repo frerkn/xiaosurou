@@ -5543,7 +5543,49 @@
 //      面板里点「做一份」→ 菜 +1 / AI 带 recipe 仍直接做 / AI 自由配菜也能做)
 //     + formatCookStatus 实测: 不再出现「照着菜谱」和 recipe 格式, 只给冰箱清单。
 
-const CACHE_VERSION = 'v0.2.346.0';
+// ── v0.2.347.0: 菜畦/花箱也做成「菜单化」—— 浇水 / 种植 ──
+//   用户 2026-12-24:「那些种菜箱种花箱我觉得也要像鱼池一样规范一下, 做个交互弹窗,
+//   植物渴了提示浇水, 然后点种植箱出浇水和种植选项, 点浇水播放AI和用户的浇水贴图
+//   并浇水, 点种植才弹之前那个弹窗, 种收施肥什么的在面板里干」
+//
+//   【菜单】去掉 openPanel, 改成菜单两项:
+//     「浇水」(water) → 走过去播浇水动作 + 真浇水
+//     「种植」(plant) → 弹原来那个面板 (种收施肥都在里面)
+//   ⚠️ interactions 仍然【保留全部】(water/fertilize/harvest/till/plant) ——
+//     不然 AI 调 performInteraction 第一步就被 includes 检查挡掉、干不了活。
+//     菜单只显示两项靠新字段 menuInteractions, showFurnitureActions 用它生成按钮。
+//     (存档快照会覆盖回 interactions, 所以不能靠"少写几项"来隐藏)
+//
+//   【素材】用户画的女娃浇水图 -> assets/owner/poses/water.png (864x1152, 透明底)
+//     男娃那张本来就有 (companion/poses/water.png, 1024x1536)。
+//     两张都是竖长 + 底部贴边, 正好符合 free 通道「锚点在底边中点」的约定。
+//
+//   【顺手修的真 bug ①】动作一闪就没:
+//     room-vegplot / room-flowerplot 的 onFurnitureAction 在 runFarmAction().then()
+//     里立刻调 restoreActorFootAnchor —— 本地 IndexedDB 几毫秒就回来,
+//     动作刚摆出来就被抹掉 (实测 immediate=watering, 700ms 后已 idle)。
+//     改成延迟 1.4 秒再还原。
+//
+//   【顺手修的真 bug ②】INTERACTION_LABELS 里【根本没登记】
+//     water/fertilize/harvest/till → 菜单上直接显示英文 "water"。已补中文名。
+//
+//   【没贴图的兜底】performInteraction 对「干活类」交互
+//     (water/fertilize/harvest/cook) 即使角色没这个姿势也【放行】
+//     —— 走过去把活干了, 只是不播动作。为什么: 女娃的浇水图是后补的,
+//     之前没图时不能因此浇不了水。
+//
+//   ?v= bump: room-vegplot 0.3.3->0.3.4、room-flowerplot 0.2.5->0.2.6、
+//            main.js pose119->pose120 (RoomScene pose110->pose111,
+//            initial-state.json ?v=73->74)、room-host 0.4.30->0.4.31
+//            (SANDBOX_URL 0.1.13->0.1.14)。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//   验: _reports/probe_plot_menu.mjs 13/13
+//       (菜畦/花箱菜单只有「浇水/种植」/ 点种植弹对应面板 /
+//        点浇水真浇上 needsWater->false / 菜单文案是中文不是英文)
+//     + _reports/verify_water_pose.mjs 5/5 (女娃浇水贴图已加载 864x1152 /
+//       动作 watering / 用自己的槽位 / 264x351)
+
+const CACHE_VERSION = 'v0.2.347.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

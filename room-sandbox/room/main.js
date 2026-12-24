@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose110";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose111";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store16";
 
 const Phaser = globalThis.Phaser;
@@ -111,6 +111,16 @@ const INTERACTION_LABELS = {
   //   「种莲花」= 打开鱼塘面板(选品种 → 点水面种 / 看纪录)。
   fish: "钓鱼",
   fishpond: "种莲花",
+  // 2026-12-24: 菜畦 / 花箱 —— 「种植」= 打开原来那个面板 (种收施肥都在里面)。
+  //   「浇水」= 走过去播浇水动作 + 真浇水。
+  plant: "种植",
+  // 2026-12-24: 农活类的中文名 —— 以前【根本没登记】,
+  //   于是菜单上直接显示英文 "water" / "fertilize" / "harvest" / "till"。
+  //   (菜单只显示 watering 那一项, 但登记齐了以后加回来也不用再改文案)
+  water: "浇水",
+  fertilize: "施肥",
+  harvest: "收获",
+  till: "翻土",
 };
 window.addEventListener("pointerdown", (pointerEvent) => {
   const actionButton = pointerEvent.target instanceof Element

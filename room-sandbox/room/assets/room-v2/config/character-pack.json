@@ -78,6 +78,7 @@
               "scrub": "room/assets/owner/poses/scrub.png",
               "cook": "room/assets/owner/poses/cook.png",
               "fish": "room/assets/owner/poses/fish.png",
+              "water": "room/assets/owner/poses/water.png",
               "work": {
                 "0": "room/assets/owner/default-padded/actions/sit.png",
                 "1": "room/assets/owner/default-padded/actions/sit.png"

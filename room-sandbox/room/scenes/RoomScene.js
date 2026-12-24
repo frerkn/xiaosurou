@@ -464,7 +464,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-21 S4: 花园加 3 个花箱 (2 横 1 竖, 各自独立), 横向缩到竖向的量级 → v=50 破缓存
       // 2026-12-23: 堆肥小屋加 interactions (compost_add/compost_collect), AI 也能投料取肥 → v=67 破缓存
       // 2026-12-23: 花园加鱼池 (garden-fish-pond-1, openPanel:fishpond) → v=68 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=72`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=74`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -3402,7 +3402,15 @@ export class RoomScene extends Phaser.Scene {
   showFurnitureActions(furnitureId) {
     this.lastShowFurnitureActionsAt = performance.now();   // 标记最近弹过菜单, endCameraGesture 短期内不关
     const entry = this.furniture.get(furnitureId);
-    if (!entry || entry.state.interactions.length === 0) {
+    // 2026-12-24: 菜单可以只显示一部分交互 —— 家具配置里写 menuInteractions 就行。
+    //   为什么要有: 菜畦/花箱的 interactions 必须留全 (浇水/施肥/收获/翻土),
+    //   不然 AI 调 performInteraction 第一步就被 includes 检查挡掉、干不了活;
+    //   但用户在菜单上只需要「浇水 / 种植」两项, 种收施肥都在面板里做。
+    //   ⚠️ 存档快照会覆盖回 interactions, 所以不能靠"少写几项"来隐藏。
+    const menuList = Array.isArray(entry?.state?.menuInteractions) && entry.state.menuInteractions.length
+      ? entry.state.menuInteractions
+      : (entry ? entry.state.interactions : []);
+    if (!entry || menuList.length === 0) {
       this.closeFurnitureActions();
       return;
     }
@@ -3465,7 +3473,9 @@ export class RoomScene extends Phaser.Scene {
     };
     window.dispatchEvent(new CustomEvent("room:interaction", {
       detail: {
-        furniture: JSON.parse(JSON.stringify(entry.state)),
+        // ⚠️ interactions 换成 menuList —— main.js 是遍历它生成菜单按钮的。
+        //   (entry.state 本身不动, AI 那边照样能用全部交互)
+        furniture: Object.assign(JSON.parse(JSON.stringify(entry.state)), { interactions: menuList }),
         anchor: {
           // clamp 下限 (132, 84) 是刻意避开左上角「返回客厅」浮动按钮的占地。
           // 旧值 (80, 48) 正好压在它身上, 两个按钮重叠, 点不动。
@@ -3650,13 +3660,31 @@ export class RoomScene extends Phaser.Scene {
       this.openFurniturePanel(furnitureId, "fishpond");
       return true;
     }
+    // 2026-12-24: 菜畦 / 花箱的「种植」—— 也是菜单里的一项, 点了开面板
+    //   (种收施肥都在面板里)。跟鱼池的 fishpond 同一个路子。
+    //   面板按家具 id 分: 菜畦 → vegplot, 花箱 → flowerplot。
+    if (interaction === "plant") {
+      if (this.buildMode || !entry) return false;
+      const panel = String(entry.state.asset || "").indexOf("flower") === 0
+        ? "flowerplot"
+        : "vegplot";
+      this.openFurniturePanel(furnitureId, panel);
+      return true;
+    }
     const actor = this.actors.get(actorId);
     const action = INTERACTION_ACTIONS[interaction];
     if (this.buildMode || !actor || !entry || !action) return false;
     if (!entry.state.interactions.includes(interaction)) return false;
 
     // 2026-12-12: 角色没画这个姿势就别硬上 (例: 渺渺坐吧台 / 搓泡泡)。
-    if (!this.actorSupportsInteraction(actor, entry, interaction)) {
+    // ⚠️ 2026-12-24 加了个例外: **干活类的交互** (water 浇水 / fertilize 施肥 /
+    //   harvest 收获 / cook 做饭) —— 没贴图也【照样让人走过去把活干了】, 只是不播动作。
+    //   为什么: 用户原话「女娃图等我画」—— 女娃还没有浇水图, 但总不能因此浇不了水。
+    //   等图补上, 自动就播动作了 (不用改代码)。
+    const WORK_INTERACTIONS = ["water", "fertilize", "harvest", "cook"];
+    const canPose = this.actorSupportsInteraction(actor, entry, interaction);
+    const isWork = WORK_INTERACTIONS.indexOf(interaction) >= 0;
+    if (!canPose && !isWork) {
       this.publishNotice(`${actor.state.displayName || "它"}不会这个动作`);
       return false;
     }

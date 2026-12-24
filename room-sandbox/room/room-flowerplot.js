@@ -475,9 +475,14 @@
         var msg = { till: '翻好土了', water: '浇好水了', fertilize: '施好肥了', harvest: '收了' }[action] || '干完活了';
         detail.scene.publishNotice(who + msg);
       }
-      if (detail.actor && detail.scene && typeof detail.scene.restoreActorFootAnchor === 'function') {
-        detail.scene.restoreActorFootAnchor(detail.actor);
-      }
+      // ⚠️ 2026-12-24: 延迟一会儿再还原 —— 本地 IndexedDB 几毫秒就回来,
+      //   立刻还原的话动作刚摆出来就被抹掉, 用户只看见"闪一下"。留 1.4 秒。
+      var restore = function () {
+        if (detail.actor && detail.scene && typeof detail.scene.restoreActorFootAnchor === 'function') {
+          detail.scene.restoreActorFootAnchor(detail.actor);
+        }
+      };
+      setTimeout(restore, 1400);
     });
   }
 

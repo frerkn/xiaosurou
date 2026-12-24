@@ -816,10 +816,17 @@
           ? (FARM_NOTICE[action] || ' 干完活了')
           : (FARM_FAIL[action] || ' 没干成')));
       }
-      // 干完活人就回到站着 —— 别一直卡在「浇水」这个动作上
-      if (actor && sceneRef && typeof sceneRef.restoreActorFootAnchor === 'function') {
-        sceneRef.restoreActorFootAnchor(actor);
-      }
+      // 干完活人就回到站着 —— 别一直卡在「浇水」这个动作上。
+      // ⚠️ 2026-12-24: 要【延迟一会儿】再还原。
+      //   runFarmAction 是本地 IndexedDB 操作, 几毫秒就回来 → 动作刚摆出来就被
+      //   restoreActorFootAnchor 抹掉, 用户只看见"闪一下" (实测 immediate=watering,
+      //   700ms 后已经 idle 了)。留 1.4 秒让人看清她在浇水。
+      var restore = function () {
+        if (actor && sceneRef && typeof sceneRef.restoreActorFootAnchor === 'function') {
+          sceneRef.restoreActorFootAnchor(actor);
+        }
+      };
+      setTimeout(restore, 1400);
     });
   }
 
