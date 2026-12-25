@@ -160,34 +160,68 @@
   }
 
   /**
-   * 花箱能种的花品种 + 四个箱子现在什么状态 → 给 AI 看的一段 (2026-12-23)
+   * 花箱 / 菜畦 / 碗莲能种什么 + 花箱现在什么状态 → 给 AI 看的一段
    *
-   * 【用户原话】「今天种花发现 AI 不知道有哪些品种的花种可以种,
+   * 【用户原话 2026-12-23】「今天种花发现 AI 不知道有哪些品种的花种可以种,
    *   想询问他的意见种什么也不行」
    *   → 以前提示词里只在花箱【有作物】时才提一句现状, 花箱空着的时候 AI 完全不知道
    *     能种玫瑰/洋桔梗/飞燕草…… 现在把品种库整份列出来, 空的箱子也照常列。
+   *
+   * 【用户原话 2026-12-25】「AI 现在只知道有哪些花可以种, 不知道有哪些菜和碗莲可以种,
+   *   这两个的清单也给它一个啊, 不然我想问他种什么他都不知道」
+   *   → 补上菜畦（veg + fruit）和鱼池碗莲（LOTUS）两份清单。
    */
   function formatFlowerCatalog(flower) {
-    if (!flower || !Array.isArray(flower.varieties) || !flower.varieties.length) return '';
-    var lines = ['# 花园的花箱（能种这些花）'];
-    lines.push('- 可种品种（' + flower.varieties.length + ' 种，括号里是种到开花要多久 / 每坑几朵 / 能收几次）：');
-    lines.push('  ' + flower.varieties.map(function (v) {
-      return (v.name || v.key) + '（' + v.key + '，约 ' + fmtHours(v.growHours) + ' / 每坑 ' + (Number(v.yield) || 1)
-        + ' 朵 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
-    }).join('、'));
-    var boxes = Array.isArray(flower.boxes) ? flower.boxes : [];
-    if (boxes.length) {
-      var STATE_CN = { idle: '还没翻土', tilled: '翻好土了、空着', sown: '已经种上了' };
-      lines.push('- 四个花箱现在：' + boxes.map(function (b) {
-        return (b.label || b.id) + ' ' + (STATE_CN[b.state] || b.state);
-      }).join('；') + '。');
+    if (!flower) return '';
+    var lines = [];
+    var varieties = Array.isArray(flower.varieties) ? flower.varieties : [];
+    var vegetables = Array.isArray(flower.vegetables) ? flower.vegetables : [];
+    var lotus = Array.isArray(flower.lotus) ? flower.lotus : [];
+
+    if (varieties.length) {
+      lines.push('# 花园的花箱（能种这些花）');
+      lines.push('- 可种品种（' + varieties.length + ' 种，括号里是种到开花要多久 / 每坑几朵 / 能收几次）：');
+      lines.push('  ' + varieties.map(function (v) {
+        return (v.name || v.key) + '（' + v.key + '，约 ' + fmtHours(v.growHours) + ' / 每坑 ' + (Number(v.yield) || 1)
+          + ' 朵 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
+      }).join('、'));
+      var boxes = Array.isArray(flower.boxes) ? flower.boxes : [];
+      if (boxes.length) {
+        var STATE_CN = { idle: '还没翻土', tilled: '翻好土了、空着', sown: '已经种上了' };
+        lines.push('- 四个花箱现在：' + boxes.map(function (b) {
+          return (b.label || b.id) + ' ' + (STATE_CN[b.state] || b.state);
+        }).join('；') + '。');
+      }
+      lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水（water）、施肥（fertilize）、收花（harvest）。');
+      lines.push('- 施肥（2026-12-23 起）：一份肥施一个坑，缩短那个坑【当前阶段】的时间，不增加产量。');
+      lines.push('  肥料 4 种：普通肥（-15%）/ 高速肥（-35%）/ 极速肥（-60%）/ 有机肥（当前阶段直接结束）。');
+      lines.push('  每种肥在每个坑的每个阶段只能用 1 次（有机肥不限次数）。');
+      lines.push('  施肥时带上 fertilizer 参数，例如 {"interaction":"fertilize","fertilizer":"fert_fast"}；不写就用普通肥。');
     }
-    lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水（water）、施肥（fertilize）、收花（harvest）。');
-    lines.push('- 施肥（2026-12-23 起）：一份肥施一个坑，缩短那个坑【当前阶段】的时间，不增加产量。');
-    lines.push('  肥料 4 种：普通肥（-15%）/ 高速肥（-35%）/ 极速肥（-60%）/ 有机肥（当前阶段直接结束）。');
-    lines.push('  每种肥在每个坑的每个阶段只能用 1 次（有机肥不限次数）。');
-    lines.push('  施肥时带上 fertilizer 参数，例如 {"interaction":"fertilize","fertilizer":"fert_fast"}；不写就用普通肥。');
-    lines.push('- 用户问「种点什么好」时，就照上面这份品种单给建议（可以按开花快慢、能不能连收几次来推荐）。');
+
+    if (vegetables.length) {
+      if (lines.length) lines.push('');
+      lines.push('# 菜畦（能种这些菜 / 水果）');
+      lines.push('- 可种品种（' + vegetables.length + ' 种，括号里是种到成熟要多久 / 每坑收几个 / 能收几次）：');
+      lines.push('  ' + vegetables.map(function (v) {
+        return (v.name || v.key) + '（' + v.key + '，' + (v.cat === 'fruit' ? '水果' : '蔬菜')
+          + '，约 ' + fmtHours(v.growHours) + ' / 每坑 ' + (Number(v.yield) || 1)
+          + ' 个 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
+      }).join('、'));
+      lines.push('- 种菜是用户自己点菜畦面板选的，你不用种；你能去浇水（water）、施肥（fertilize）、收获（harvest）。');
+      lines.push('- 用户问「种点什么好」时，菜畦也照上面这份品种单给建议（可以按成熟快慢、能不能连收几次来推荐）。');
+    }
+
+    if (lotus.length) {
+      if (lines.length) lines.push('');
+      lines.push('# 鱼池碗莲（能种这些）');
+      lines.push('- 品种（' + lotus.length + ' 种，鱼池最多同时 ' + (Number(flower.lotusMax) || 5) + ' 朵）：'
+        + lotus.map(function (l) { return (l.name || l.key) + '（' + l.key + '）'; }).join('、'));
+      lines.push('- 碗莲是用户自己点鱼池面板种的，你不用种；你能去收（harvest）。');
+    }
+
+    if (!lines.length) return '';
+    lines.push('- 用户问「种点什么好」时，就照上面这几份品种单给建议。');
     return lines.join('\n');
   }
 

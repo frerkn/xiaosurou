@@ -228,7 +228,24 @@ async function readFlowerCatalog() {
         yield: Number(c.yield) || 1,
         regrow: Number(c.regrow) || 1,
       }));
-    if (!varieties.length) return null;
+    // 2026-12-25: 菜 / 水果 / 碗莲的清单 ——
+    //   用户原话「AI 现在只知道有哪些花可以种, 不知道有哪些菜和碗莲可以种,
+    //   这两个的清单也给它一个啊, 不然我想问他种什么他都不知道」
+    //   以前这里只过滤 cat === "flower" → AI 完全不知道菜畦能种什么。
+    const vegetables = catalog.CROPS
+      .filter((c) => c && (c.cat === "veg" || c.cat === "fruit"))
+      .map((c) => ({
+        key: c.key,
+        name: c.name,
+        cat: c.cat,
+        growHours: Number(c.growHours) || 0,
+        yield: Number(c.yield) || 1,
+        regrow: Number(c.regrow) || 1,
+      }));
+    const lotus = Array.isArray(catalog.LOTUS)
+      ? catalog.LOTUS.map((l) => ({ key: l.key, name: l.name }))
+      : [];
+    if (!varieties.length && !vegetables.length && !lotus.length) return null;
     // 四个箱子各自现在什么状态 (未翻土 / 已翻土 / 已种) —— AI 才知道该种哪个
     const store = host.GardenStore;
     const boxes = [];
@@ -245,7 +262,7 @@ async function readFlowerCatalog() {
         } catch (e) { /* 单个箱子读不到就跳过 */ }
       }
     }
-    return { varieties, boxes, slotsPerBox: 2 };
+    return { varieties, vegetables, lotus, lotusMax: Number(catalog.LOTUS_MAX) || 5, boxes, slotsPerBox: 2 };
   } catch (e) {
     console.warn("[小屋] 花种清单读不到", e);
     return null;

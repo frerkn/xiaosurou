@@ -359,32 +359,66 @@
   }
 
   /**
-   * 花箱能种的花品种 → 给 AI 看的一段 (2026-12-23)
-   *   【用户原话】「今天种花发现 AI 不知道有哪些品种的花种可以种,
+   * 花箱 / 菜畦 / 碗莲能种什么 → 给 AI 看的一段
+   *   【用户原话 2026-12-23】「今天种花发现 AI 不知道有哪些品种的花种可以种,
    *     想询问他的意见种什么也不行」
-   *   花箱空着的时候以前一个字都不提 → AI 完全不知道能种什么。
+   *     花箱空着的时候以前一个字都不提 → AI 完全不知道能种什么。
+   *   【用户原话 2026-12-25】「AI 现在只知道有哪些花可以种, 不知道有哪些菜和碗莲可以种,
+   *     这两个的清单也给它一个啊, 不然我想问他种什么他都不知道」
+   *     → 补上菜畦（veg + fruit）和鱼池碗莲（LOTUS）两份清单。
    */
   function formatFlowerCatalog(flower) {
-    if (!flower || !Array.isArray(flower.varieties) || !flower.varieties.length) return '';
-    const lines = ['【花园的花箱】能种这些花'];
-    lines.push('- 可种品种（' + flower.varieties.length + ' 种，括号里是开花要多久 / 每坑几朵 / 能收几次）：');
-    lines.push(flower.varieties.map(function (v) {
-      const h = Number(v.growHours) || 0;
-      const hs = h < 24 ? (h + ' 小时') : ((h / 24).toFixed(1) + ' 天');
-      return (v.name || v.key) + '（' + v.key + '，约 ' + hs + ' / 每坑 ' + (Number(v.yield) || 1)
-        + ' 朵 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
-    }).join('、'));
-    const boxes = Array.isArray(flower.boxes) ? flower.boxes : [];
-    if (boxes.length) {
-      const STATE_CN = { idle: '还没翻土', tilled: '翻好土了、空着', sown: '已经种上了' };
-      lines.push('- 四个花箱现在：' + boxes.map(function (b) {
-        return (b.label || b.id) + ' ' + (STATE_CN[b.state] || b.state);
-      }).join('；') + '。');
+    if (!flower) return '';
+    const lines = [];
+    const varieties = Array.isArray(flower.varieties) ? flower.varieties : [];
+    const vegetables = Array.isArray(flower.vegetables) ? flower.vegetables : [];
+    const lotus = Array.isArray(flower.lotus) ? flower.lotus : [];
+    const hours = (h) => {
+      const n = Number(h) || 0;
+      return n < 24 ? (n + ' 小时') : ((n / 24).toFixed(1) + ' 天');
+    };
+
+    if (varieties.length) {
+      lines.push('【花园的花箱】能种这些花');
+      lines.push('- 可种品种（' + varieties.length + ' 种，括号里是开花要多久 / 每坑几朵 / 能收几次）：');
+      lines.push(varieties.map(function (v) {
+        return (v.name || v.key) + '（' + v.key + '，约 ' + hours(v.growHours) + ' / 每坑 ' + (Number(v.yield) || 1)
+          + ' 朵 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
+      }).join('、'));
+      const boxes = Array.isArray(flower.boxes) ? flower.boxes : [];
+      if (boxes.length) {
+        const STATE_CN = { idle: '还没翻土', tilled: '翻好土了、空着', sown: '已经种上了' };
+        lines.push('- 四个花箱现在：' + boxes.map(function (b) {
+          return (b.label || b.id) + ' ' + (STATE_CN[b.state] || b.state);
+        }).join('；') + '。');
+      }
+      lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水/施肥/收花。');
+      lines.push('- 施肥：一份肥施一个坑，缩短那个坑【当前阶段】的时间，不增产。肥料有普通(-15%)/高速(-35%)/'
+        + '极速(-60%)/有机(阶段直接结束)，每种肥每个阶段限 1 次（有机不限）。');
     }
-    lines.push('- 种花是用户自己点花箱面板选的，你不用种；你能去浇水/施肥/收花。');
-    lines.push('- 施肥：一份肥施一个坑，缩短那个坑【当前阶段】的时间，不增产。肥料有普通(-15%)/高速(-35%)/'
-      + '极速(-60%)/有机(阶段直接结束)，每种肥每个阶段限 1 次（有机不限）。');
-    lines.push('- 用户问「种点什么好」时，就照上面这份品种单给建议。');
+
+    if (vegetables.length) {
+      if (lines.length) lines.push('');
+      lines.push('【菜畦】能种这些菜 / 水果');
+      lines.push('- 可种品种（' + vegetables.length + ' 种，括号里是成熟要多久 / 每坑收几个 / 能收几次）：');
+      lines.push(vegetables.map(function (v) {
+        return (v.name || v.key) + '（' + v.key + '，' + (v.cat === 'fruit' ? '水果' : '蔬菜')
+          + '，约 ' + hours(v.growHours) + ' / 每坑 ' + (Number(v.yield) || 1)
+          + ' 个 / 可收 ' + (Number(v.regrow) || 1) + ' 次）';
+      }).join('、'));
+      lines.push('- 种菜是用户自己点菜畦面板选的，你不用种；你能去浇水/施肥/收获。');
+    }
+
+    if (lotus.length) {
+      if (lines.length) lines.push('');
+      lines.push('【鱼池碗莲】能种这些');
+      lines.push('- 品种（' + lotus.length + ' 种，鱼池最多同时 ' + (Number(flower.lotusMax) || 5) + ' 朵）：'
+        + lotus.map(function (l) { return (l.name || l.key) + '（' + l.key + '）'; }).join('、'));
+      lines.push('- 碗莲是用户自己点鱼池面板种的，你不用种；你能去收。');
+    }
+
+    if (!lines.length) return '';
+    lines.push('- 用户问「种点什么好」时，就照上面这几份品种单给建议。');
     return lines.join('\n');
   }
 
