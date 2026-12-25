@@ -207,7 +207,14 @@
       var row = await d.inventory.where('itemKey').equals(itemKey).first();
       var next = Math.max(0, (row ? (Number(row.qty) || 0) : 0) + delta);
       var rec = { itemKey: itemKey, qty: next, updatedAt: Date.now() };
-      if (row) rec.id = row.id;
+      if (row) {
+        rec.id = row.id;
+        // ⚠️ 2026-12-25: 必须保留原 name —— put 是整行覆盖, 不带上就会把名字冲掉。
+        //   AI 自由做的菜 (dish_custom_xxx) 名字只存在行上, 一旦冲掉:
+        //     decorate() 里 `row.name ? 'dish' : 'other'` → cat 变成 'other'
+        //     → 不在 CAT_ORDER 里 → 冰箱面板整行消失 (用户实测: 吃一份菜后菜不见了)。
+        if (row.name) rec.name = row.name;
+      }
       if (name) rec.name = String(name);
       await d.inventory.put(rec);
       return next;

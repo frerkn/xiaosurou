@@ -128,6 +128,10 @@
     '#room-fridge .fr-row{display:flex;align-items:center;gap:9px;padding:8px 11px;border-radius:14px;background:linear-gradient(180deg,#ffffff 0%,#f3fbf7 100%);box-shadow:0 3px 8px rgba(110,150,136,.16),inset 0 0 0 1.5px #d6efe4;}',
     '#room-fridge .fr-row-name{flex:1 1 auto;min-width:0;font-size:13px;font-weight:700;color:#4a6b60;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
     '#room-fridge .fr-row-qty{flex:0 0 auto;min-width:38px;text-align:right;font-size:12.5px;font-weight:800;color:#e08a3c;letter-spacing:.02em;}',
+    // 2026-12-25 吃菜: 成品菜每行一个「吃」按钮 —— 以前菜只能做不能吃,
+    //   一直堆在冰箱里 (用户原话「菜有了, 没法吃啊? 一直躺冰箱里, 迟早撑爆冰箱吧?」)
+    '#room-fridge .fr-eat{flex:0 0 auto;margin-left:6px;padding:5px 12px;border:0;border-radius:9px;background:linear-gradient(90deg,#8fd08a,#ffc27a);color:#fff;font-size:11.5px;font-weight:800;font-family:inherit;cursor:pointer;box-shadow:0 2px 6px rgba(200,170,110,.32);}',
+    '#room-fridge .fr-eat:active{transform:scale(.94);}',
     '#room-fridge .fr-empty{padding:16px 14px;border-radius:16px;border:2px dashed #bfe6d6;background:linear-gradient(160deg,rgba(255,255,255,.82),rgba(236,251,245,.86));text-align:center;color:#6f9b8d;font-size:12.5px;line-height:1.7;}',
     '#room-fridge .fr-dish{display:flex;align-items:center;gap:9px;padding:7px 11px;border-radius:13px;background:linear-gradient(180deg,#ffffff 0%,#fff8ec 100%);box-shadow:0 3px 8px rgba(180,150,110,.14),inset 0 0 0 1.5px #ffe3c2;}',
     '#room-fridge .fr-dish-ok{flex:0 0 auto;font-size:12.5px;font-weight:800;color:#3f9b86;}',
@@ -319,6 +323,18 @@
         qty.textContent = '×' + (Number(it.qty) || 0);
         row.appendChild(name);
         row.appendChild(qty);
+        // 2026-12-25 吃菜: 成品菜每行一个「吃」按钮。
+        //   用户原话「菜有了, 没法吃啊? 一直躺冰箱里, 迟早撑爆冰箱吧?」
+        if (cat === 'dish') {
+          var eat = document.createElement('button');
+          eat.type = 'button';
+          eat.className = 'fr-eat';
+          eat.textContent = '吃';
+          eat.addEventListener('click', function () {
+            eatDish(it.itemKey, it.name);
+          });
+          row.appendChild(eat);
+        }
         rows.appendChild(row);
       });
       sec.appendChild(rows);
@@ -400,6 +416,41 @@
     }).catch(function (err) {
       showToast('没做成：' + ((err && err.message) || err));
       return false;
+    });
+  }
+
+  /**
+   * 吃掉一份成品菜 (2026-12-25)。
+   *
+   * ⚠️ 用户原话:「菜有了, 没法吃啊? 一直躺冰箱里, 迟早撑爆冰箱吧?」
+   *   以前冰箱只有「做菜」没有「吃」—— 做出来的菜只进不出, 越堆越多。
+   *
+   * 注意: GardenStore.addItem(key, -1) 只把数量减到 0, **不删行**
+   *   (它是给「扣料」用的, 0 行留着不影响判断)。但冰箱面板会把 0 行也列出来,
+   *   吃掉最后一份时必须整行删掉, 否则冰箱里堆一排「清蒸鱼 ×0」。
+   */
+  function eatDish(itemKey, name) {
+    var store = hostStore();
+    if (!store || typeof store.addItem !== 'function') {
+      showToast('吃不了');
+      return;
+    }
+    Promise.resolve(store.addItem(itemKey, -1)).then(function (left) {
+      if ((Number(left) || 0) <= 0 && typeof store.removeItem === 'function') {
+        return Promise.resolve(store.removeItem(itemKey));
+      }
+      return null;
+    }).then(function () {
+      showToast('吃掉了：' + (name || itemKey));
+      if (typeof store.listInventory === 'function') {
+        return Promise.resolve(store.listInventory());
+      }
+      return null;
+    }).then(function (items) {
+      if (items) render(items);
+      else render(lastItems || []);
+    }).catch(function (err) {
+      showToast('吃不了：' + ((err && err.message) || err));
     });
   }
 
