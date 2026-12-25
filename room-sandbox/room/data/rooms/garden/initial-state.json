@@ -659,16 +659,16 @@
         "sit": [
           {
             "id": "petSeat",
-            "_note": "2026-12-24 用户:「宠物爬不上花园秋千, 给它也在秋千上安一个槽位」—— 宠物有 sit 贴图 (room/assets/pet/actions/sit.png), 缺槽位所以上不去。anchor 取两人中间偏下 (y 比 seatLeft/Right 的 -103 再低一点), scale 先按沙发/床那套 petSlot 的 1.2。",
+            "_note": "2026-12-24 用户:「宠物爬不上花园秋千, 给它也在秋千上安一个槽位」—— 宠物有 sit 贴图 (room/assets/pet/actions/sit.png), 缺槽位所以上不去。2026-12-25 用户实测「宠物太大太高」→ 用秋千宠物槽位调试页 (_reports/swing-pet-debug.html) 亲手拖定: anchor.y -88 → -103, scale 1.2 → 0.92, 左右 0。scale 会一起影响落点 y (actionPlacementFor 里 y 乘了 scale), 所以这两个值是一起定的。",
             "anchor": {
               "x": 0,
-              "y": -88
+              "y": -103
             },
             "facing": "down",
             "actorIds": [
               "pet"
             ],
-            "scale": 1.2,
+            "scale": 0.92,
             "depthOffset": 6
           }
         ]

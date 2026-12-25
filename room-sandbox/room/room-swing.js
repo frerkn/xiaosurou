@@ -170,6 +170,16 @@
       var place = s.actionPlacementFor(actor, e, active);
       if (!place) return;
 
+      // ⚠️ 2026-12-25: 缩放也必须每帧重设 —— 以前这里只设 position + rotation,
+      //    scale 只在【坐下那一刻】由 placeActorAtFurnitureAction 设一次。
+      //    结果运行时改槽位 scale (调试页的「大小」滑条) 时:
+      //      · position 会变 (actionPlacementFor 里 y 乘了 scale)
+      //      · 贴图大小不变 (没人重设 scale)
+      //    → 用户实测「大小滑动条不对，调的是上下位置」。
+      var layoutScale = (typeof s.textureLayoutFor === 'function')
+        ? s.textureLayoutFor(place.textureKey).scale : 1;
+      actor.sprite.setScale((Number(place.scale) || 1) * (Number(layoutScale) || 1));
+
       // 未旋转的落点
       var dx = place.x - pivot.x;
       var dy = place.y - pivot.y;
