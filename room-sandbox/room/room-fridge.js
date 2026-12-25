@@ -100,7 +100,11 @@
     '#room-fridge{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:46px 12px 14px;padding:max(46px,calc(12px + env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(14px,calc(10px + env(safe-area-inset-bottom))) max(12px,env(safe-area-inset-left));box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
     '#room-fridge[hidden]{display:none;}',
     '#room-fridge .fr-backdrop{position:absolute;inset:0;background:radial-gradient(circle at 18% 8%,rgba(196,240,226,.55),transparent 52%),radial-gradient(circle at 86% 92%,rgba(255,226,160,.55),transparent 52%),rgba(86,74,72,.42);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}',
-    '#room-fridge .fr-panel{position:relative;width:min(100%,440px);max-height:100%;display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#fffdf7 0%,#eefaf4 46%,#ffe7c4 100%);box-shadow:0 20px 50px rgba(96,104,88,.42),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(150,222,196,.5);overflow:hidden;}',
+    // 2026-12-25: 面板最大高度收到 76% 屏高 (用户:「还有那个冰箱面板也是高了」)。
+    //   冰箱有 12 个菜谱 + 肥料 + 说明, 内容撑到 765px / 844px = 90% 屏高, 视觉上"铺满"。
+    //   收到 76% (iPhone 14 上约 641px) 之后, 面板上下都留出呼吸空间, 多出来的内容滚动看。
+    //   ⚠️ 写三遍是为了兼容: 老 WebView 不认 min()/dvh, 会逐行回退到上一句。
+    '#room-fridge .fr-panel{position:relative;width:min(100%,440px);max-height:100%;max-height:min(100%,76vh);max-height:min(100%,76dvh);display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#fffdf7 0%,#eefaf4 46%,#ffe7c4 100%);box-shadow:0 20px 50px rgba(96,104,88,.42),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(150,222,196,.5);overflow:hidden;}',
     '#room-fridge .fr-panel.fr-anim{animation:frPop .24s cubic-bezier(.2,.9,.3,1.15);}',
     '@keyframes frPop{from{opacity:0;transform:translateY(16px) scale(.96);}to{opacity:1;transform:translateY(0) scale(1);}}',
     '#room-fridge .fr-panel::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.45;background-image:radial-gradient(circle at 13px 13px,rgba(158,214,196,.5) 2.4px,transparent 3px),radial-gradient(circle at 36px 36px,rgba(255,200,110,.65) 2.4px,transparent 3px),radial-gradient(circle at 36px 13px,rgba(255,255,255,.95) 1.3px,transparent 2px),radial-gradient(circle at 13px 36px,rgba(255,255,255,.95) 1.3px,transparent 2px);background-size:49px 49px;}',
