@@ -444,7 +444,7 @@
 
     // ② 作物层
     var needWater = false;
-    var allRipe = true;
+    var ripeCount = 0;
     for (var s = 0; s < config.slots; s += 1) {
       var sprite = cropSprites[s];
       if (!sprite) continue;
@@ -454,6 +454,12 @@
         continue;
       }
       var st = catalog.plotSlotState(row, Date.now());
+      // ⚠️ 2026-12-25 修 bug: 「熟没熟 / 渴不渴」必须在这里判, 不能放到贴图判定之后。
+      //   播种段 (stageKey === 'seed') 没有作物贴图 —— textureForCrop 返回 null,
+      //   老代码在这里 `continue` 就把 mature 判断整个跳过了, 而 allRipe 的初值是 true
+      //   → 6 个坑全是刚播的种子 → allRipe 一直是 true → 一播完种就弹「可以收啦」(用户报的 bug)。
+      if (st.mature) ripeCount += 1;
+      if (st.needsWater) needWater = true;
       var tex = textureForCrop(row, st.stageKey);
       // 播种段没有作物贴图 → 这个坑先不画苗 (种子在底图上)
       if (!tex) { sprite.setVisible(false); continue; }
@@ -464,12 +470,13 @@
       sprite.setPosition(pos.x, pos.y);
       sprite.setScale(plotScale());   // 箱子被改过大小的话, 这里跟上
       sprite.setVisible(true);
-      if (st.needsWater) needWater = true;
-      if (!st.mature) allRipe = false;
     }
 
     // ③ 提醒
-    if (allRipe && hasCrop) setBubble('ready');
+    //   判据从「所有坑都熟」改成「有坑熟了就提」—— 跟 describeStatus() 里
+    //   `canHarvest = ripeCount > 0` 对齐: AI 那边认为能收了, 画面上也得有提示,
+    //   不然会出现「AI 说可以收, 箱子上却没动静」。
+    if (ripeCount > 0) setBubble('ready');
     else if (needWater) setBubble('water');
     else setBubble(null);
   }
