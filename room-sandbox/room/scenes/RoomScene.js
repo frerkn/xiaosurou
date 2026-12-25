@@ -210,6 +210,20 @@ const PET_CHAT_BUBBLE = Object.assign({}, SPEECH_BUBBLE, {
   shadow: 0xb08d3a,       // 影子: 暗金
 });
 
+// ─────────────────────────────────────────────────────────────
+// 男娃的【对话】气泡 (2026-12-25)
+//   用户原话:「我还想给男娃的气泡换成蓝白相间的, 不然和女娃一个色不好区分谁说的」
+//   → 几何/字号/停留时间全部沿用 SPEECH_BUBBLE 一个字不改, 只把
+//     白→粉 换成 白→淡蓝, 描边换蓝, 影子换暗蓝。
+//   区分规则在 showSpeechBubble 里按 characterId 自动选 (companion = 蓝, 其余 = 粉)。
+// ─────────────────────────────────────────────────────────────
+const COMPANION_CHAT_BUBBLE = Object.assign({}, SPEECH_BUBBLE, {
+  fillBottom: 0xdcecff,   // 下半: 淡蓝
+  border: 0x7db4e8,       // 描边: 蓝
+  shadow: 0x4a7ba8,       // 影子: 暗蓝
+  text: "#46586b",        // 字: 深灰蓝 (跟蓝白底协调)
+});
+
 const PET_BUBBLE = {
   fill: 0xfffdf8,          // 背景: #fffdf8
   border: 0x7a623e,        // 描边: rgba(122,98,62,.28) 的实心版
@@ -3092,8 +3106,10 @@ export class RoomScene extends Phaser.Scene {
     this.hideSpeechBubble(characterId);   // 重新说话 = 换内容重计时
 
     // 2026-12-12: 允许换一套配色 (渺渺的对话气泡 = 白→淡黄, 几何一个字不改)。
-    //   options.palette 不传就还是男娃那套粉白。
-    const cfg = options.palette || SPEECH_BUBBLE;
+    // 2026-12-25: 男娃自动用蓝白 (用户:「不然和女娃一个色不好区分谁说的」)。
+    //   优先级: 调用方显式传 palette > 按角色自动选 > 默认粉白。
+    const cfg = options.palette
+      || (characterId === "companion" ? COMPANION_CHAT_BUBBLE : SPEECH_BUBBLE);
     const fontSize = bubbleFontSize(body.length, cfg);
     const label = this.add.text(0, 0, body, {
       fontFamily: '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
