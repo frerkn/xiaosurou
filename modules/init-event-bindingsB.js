@@ -1910,27 +1910,13 @@ window.initEventBindingsB = function(state, db) {
 
 
     document.getElementById('transfer-action-accept').addEventListener('click', () => {
-      // 检查是否在 My Phone 环境中
-      if (activeMyPhoneTransferTimestamp !== null && typeof activeMyPhoneTransferTimestamp !== 'undefined') {
-        handleMyPhoneTransferResponse('accepted');
-      } else {
-        handleUserTransferResponse('accepted');
-      }
+      handleUserTransferResponse('accepted');
     });
     document.getElementById('transfer-action-decline').addEventListener('click', () => {
-      // 检查是否在 My Phone 环境中
-      if (activeMyPhoneTransferTimestamp !== null && typeof activeMyPhoneTransferTimestamp !== 'undefined') {
-        handleMyPhoneTransferResponse('declined');
-      } else {
-        handleUserTransferResponse('declined');
-      }
+      handleUserTransferResponse('declined');
     });
     document.getElementById('transfer-action-cancel').addEventListener('click', () => {
       hideTransferActionModal();
-      // 清除 My Phone 转账状态
-      if (typeof activeMyPhoneTransferTimestamp !== 'undefined') {
-        activeMyPhoneTransferTimestamp = null;
-      }
     });
 
 

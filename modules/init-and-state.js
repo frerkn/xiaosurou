@@ -107,7 +107,7 @@ document.addEventListener('DOMContentLoaded', () => {
       wallpaper: 'radial-gradient(circle at 20% 12%, rgba(107, 125, 255, .38), transparent 32%), radial-gradient(circle at 84% 28%, rgba(0, 229, 255, .22), transparent 30%), radial-gradient(circle at 50% 100%, rgba(174, 92, 255, .26), transparent 38%), linear-gradient(160deg, #10131f 0%, #171b2e 48%, #0d1020 100%)',  // 默认深色玻璃（深蓝 + 蓝紫光晕），与 extra.css #home-screen 兜底一致
       fontUrl: '',
       fontLocalData: '',
-      fontScope: { all: true, homeScreen: true, qq: true, cphone: true, myphone: true, worldBook: true, hotNews: true, alipay: true, settings: true },
+      fontScope: { all: true, homeScreen: true, qq: true, cphone: true, worldBook: true, hotNews: true, alipay: true, settings: true },
       globalFontSize: 16,
       enableThoughts: false,              // 新增：全局心声开关，默认关闭
       customThoughtsPromptEnabled: false,  // 自定义心声提示词开关，默认关闭
@@ -122,7 +122,6 @@ document.addEventListener('DOMContentLoaded', () => {
       customChatPromptGroup: '',           // 自定义群聊提示词内容
       customChatPromptOffline: '',         // 自定义线下模式提示词内容
       enableQzoneActions: false,          // 新增：全局动态开关，默认关闭
-      enableViewMyPhone: false,           // 新增：全局查看User手机开关，默认关闭
       enableCrossChat: true,              // 新增：全局跨聊天消息开关（群聊↔私聊），默认开启
       enableBackgroundActivity: false,
       backgroundActivityInterval: 60,
@@ -138,8 +137,6 @@ document.addEventListener('DOMContentLoaded', () => {
       // 'push' = 走系统推送 (新通道, 杀后台 + 锁屏能用, 需填服务器地址)
       // 两个维度独立: 角色级关 = 两个渠道都不发; 角色级开 + 选 push = 走推送
       proactiveDeliveryMode: 'app',
-      enableViewMyPhoneInBackground: false,  // 新增：后台查看用户手机开关，默认关闭
-      viewMyPhoneChance: null,               // 新增：后台查看用户手机概率，null=AI自主决定，0-100=按概率触发
       blockCooldownHours: 1,
       apiTemperature: 0.8,
       enableStreaming: false,
@@ -149,10 +146,6 @@ document.addEventListener('DOMContentLoaded', () => {
       cphoneWallpaper: 'linear-gradient(135deg, #f6d365, #fda085)',
       cphoneAppIcons: {
         ...DEFAULT_CPHONE_ICONS
-      },
-      myphoneWallpaper: 'linear-gradient(135deg, #a8edea, #fed6e3)',
-      myphoneAppIcons: {
-        ...DEFAULT_MYPHONE_ICONS
       },
       globalCss: '',
       notificationSoundUrl: '',
@@ -256,10 +249,6 @@ document.addEventListener('DOMContentLoaded', () => {
       ...defaultGlobalSettings.cphoneAppIcons,
       ...(state.globalSettings.cphoneAppIcons || {})
     };
-    state.globalSettings.myphoneAppIcons = {
-      ...defaultGlobalSettings.myphoneAppIcons,
-      ...(state.globalSettings.myphoneAppIcons || {})
-    };
 
     // 清洗老用户 db：清空已知失效的默认 URL（i.postimg.cc / i.imgur.com / s3plus.meituan.net）
     // 这些 URL 是之前 init 写入的，全部失效，强制清空避免蓝粑粑
@@ -276,7 +265,6 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     cleanDeadUrls(state.globalSettings.appIcons);
     cleanDeadUrls(state.globalSettings.cphoneAppIcons);
-    cleanDeadUrls(state.globalSettings.myphoneAppIcons);
     // 壁纸 / 头像 同样清洗
     if (state.globalSettings.wallpaper && KNOWN_DEAD_PATTERNS.some(p => state.globalSettings.wallpaper.includes(p))) {
       state.globalSettings.wallpaper = '';
@@ -470,20 +458,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (typeof chat.settings.enableQzoneActions === 'undefined') {
           chat.settings.enableQzoneActions = null; // null表示使用全局设置
         }
-        if (typeof chat.settings.enableViewMyPhone === 'undefined') {
-          chat.settings.enableViewMyPhone = null; // null表示使用全局设置
-        }
         if (typeof chat.settings.enableCrossChat === 'undefined') {
           chat.settings.enableCrossChat = null; // null表示使用全局设置
         }
         
-        // 新增：初始化后台查看用户手机设置
-        if (typeof chat.settings.enableViewMyPhoneInBackground === 'undefined') {
-          chat.settings.enableViewMyPhoneInBackground = null; // null表示使用全局设置
-        }
-        if (typeof chat.settings.viewMyPhoneChance === 'undefined') {
-          chat.settings.viewMyPhoneChance = null; // null表示使用全局设置
-        }
 
         // 【2026-11-27】后台活动开关全部收敛到 chat.settings.bgActivity。
         //   这里显式建一次结构 —— 第一次会按旧字段迁移一次(老用户开关不丢),

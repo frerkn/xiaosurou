@@ -1,8 +1,8 @@
 // ========== 外观与主题模块 ==========
 // 来源：script.js 第 23259~23278, 28357~28573, 28720~28810, 32832~32837, 37789~37820, 38880~38884, 47014~47210 行
 // 功能：主题切换、壁纸应用、图标管理、CSS 管理、手机框架模式、外观导入导出
-// 包含：applyCPhoneWallpaper, applyMyPhoneWallpaper, applyCPhoneAppIcons, applyMyPhoneAppIconsGlobal,
-//       renderCPhoneIconSettings, renderMyPhoneIconSettings, applyAppIcons, renderIconSettings,
+// 包含：applyCPhoneWallpaper, applyCPhoneAppIcons,
+//       renderCPhoneIconSettings, applyAppIcons, renderIconSettings,
 //       applyPhoneFrame, applyDetachStatusBarMode, applyMinimalChatUI, applyTrueFullscreen,
 //       applyTheme, toggleTheme, applyScopedCss, applyGlobalCss, applyWidgetData,
 //       applyStatusBarVisibility, importAppearanceSettings, exportAppearanceSettings
@@ -16,18 +16,6 @@
     } else {
 
       charPhoneScreen.style.backgroundImage = 'linear-gradient(135deg, #f6d365, #fda085)';
-    }
-  }
-
-  function applyMyPhoneWallpaper() {
-    const myphoneScreen = document.getElementById('myphone-screen');
-    const wallpaper = state.globalSettings.myphoneWallpaper;
-    if (wallpaper) {
-
-      myphoneScreen.style.backgroundImage = `url("${wallpaper}")`;
-    } else {
-
-      myphoneScreen.style.backgroundImage = 'linear-gradient(135deg, #a8edea, #fed6e3)';
     }
   }
 
@@ -55,28 +43,6 @@
     }
   }
 
-  function applyMyPhoneAppIconsGlobal() {
-    // 先保存所有 MyPhone 应用图标的默认 src（如果还没保存的话）
-    const iconElements = document.querySelectorAll('[id^="myphone-icon-img-"]');
-    iconElements.forEach(img => {
-      if (!img.dataset.defaultSrc) {
-        img.dataset.defaultSrc = img.src;
-      }
-    });
-
-    if (!state.globalSettings.myphoneAppIcons) return;
-
-    // 直接设 src
-    for (const iconId in state.globalSettings.myphoneAppIcons) {
-      const imgElement = document.getElementById(`myphone-icon-img-${iconId}`);
-      if (imgElement) {
-        const url = state.globalSettings.myphoneAppIcons[iconId];
-        if (url) {
-          imgElement.src = url;
-        }
-      }
-    }
-  }
 
 
   // 【修复】外观设置页打开时崩浏览器：分批 + lazy + async decoding
@@ -203,65 +169,6 @@
     }
   }
 
-  // 【修复】见 renderCPhoneIconSettings 注释
-  async function renderMyPhoneIconSettings() {
-    const grid = document.getElementById('myphone-icon-settings-grid');
-    if (!grid) return;
-    grid.innerHTML = '';
-
-    const myphoneAppLabels = {
-      'qq': 'QQ',
-      'album': '相册',
-      'browser': '浏览器',
-      'taobao': '淘宝',
-      'memo': '备忘录',
-      'diary': '日记',
-      'amap': '高德地图',
-      'usage': 'App记录',
-      'music': '网易云',
-      'settings': '设置',
-      'records': '查看记录',
-      'ephone': 'Ephone'
-    };
-
-    const dict = state.globalSettings.myphoneAppIcons || {};
-    const allKeys = Object.keys(dict);
-    const MAX_PER_GRID = 30;
-    const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
-    const visible = [];
-    let rendered = 0;
-    let totalBytes = 0;
-    let totalAllBytes = 0;
-    for (const iconId of allKeys) {
-      const url = dict[iconId];
-      if (url) totalAllBytes += url.length;
-      // 【2026-07-04 修复】url 是 undefined 也要进 visible
-      if (rendered < MAX_PER_GRID && url !== undefined && totalBytes + (url ? url.length : 0) <= MAX_TOTAL_BYTES) {
-        visible.push([iconId, url]);
-        rendered++;
-        totalBytes += url ? url.length : 0;
-      }
-    }
-    const hiddenCount = allKeys.length - rendered;
-    const totalMB = (totalAllBytes / 1024 / 1024).toFixed(1);
-
-    // 【第二刀修复】单帧单张 + buildIconSettingItem（属性赋值）
-    for (let i = 0; i < visible.length; i++) {
-      const [iconId, iconUrl] = visible[i];
-      const labelText = myphoneAppLabels[iconId] || '未知App';
-      grid.appendChild(buildIconSettingItem(iconId, iconUrl, labelText));
-      if (i < visible.length - 1) {
-        await new Promise(r => setTimeout(r, 30));
-      }
-    }
-
-    if (hiddenCount > 0) {
-      const notice = document.createElement('div');
-      notice.className = 'icon-grid-overflow-notice';
-      notice.textContent = `还有 ${hiddenCount} 个图标未显示（共 ${totalMB}MB，已加载前 ${rendered} 个）。请在 API 设置开启 ImgBB 图床自动迁移，跑完后下次打开自动显示全部。`;
-      grid.appendChild(notice);
-    }
-  }
 
 
 
@@ -326,8 +233,10 @@
       'period-tracker': '月经记录',
       'focus-timer': '番茄钟',
 
+      // 占卜屋 (2026-12-24)
+      'tarot-room': '占卜屋',
+
       // 第三页的APP
-      'myphone': 'Myphone',
       'draw-guess': '你画我猜',
       'char-generator': '角色生成',
       'online-app': '联机',
@@ -600,9 +509,6 @@
           if (data.cphoneAppIcons) {
             state.globalSettings.cphoneAppIcons = { ...(state.globalSettings.cphoneAppIcons || {}), ...data.cphoneAppIcons };
           }
-          if (data.myphoneAppIcons) {
-            state.globalSettings.myphoneAppIcons = { ...(state.globalSettings.myphoneAppIcons || {}), ...data.myphoneAppIcons };
-          }
           if (data.widgetData) {
             state.globalSettings.widgetData = { ...(state.globalSettings.widgetData || {}), ...data.widgetData };
           }
@@ -611,10 +517,8 @@
           // 应用设置
           applyGlobalWallpaper();
           applyCPhoneWallpaper();
-          applyMyPhoneWallpaper();
           applyAppIcons();
           applyCPhoneAppIcons();
-          applyMyPhoneAppIconsGlobal();
           applyGlobalCss(state.globalSettings.globalCss);
           applyCustomFont(state.globalSettings.fontUrl);
           applyStatusBarVisibility();
@@ -709,7 +613,6 @@
         globalChatBackground: state.globalSettings.globalChatBackground,
         appIcons: state.globalSettings.appIcons,
         cphoneAppIcons: state.globalSettings.cphoneAppIcons,
-        myphoneAppIcons: state.globalSettings.myphoneAppIcons,
         widgetData: state.globalSettings.widgetData,
         lockScreenWallpaper: state.globalSettings.lockScreenWallpaper,
         notificationSoundUrl: state.globalSettings.notificationSoundUrl
@@ -887,43 +790,21 @@
 
   function handleKeypadInput(num) {
     const lockScreen = document.getElementById('lock-screen');
-    const isMyPhoneMode = lockScreen.classList.contains('myphone-lock-mode');
+    if (lockScreenState.passwordBuffer.length < 4) {
+      lockScreenState.passwordBuffer += num;
+      updateDots();
 
-    if (isMyPhoneMode) {
-      if (myPhoneLockScreenState.passwordBuffer.length < 4) {
-        myPhoneLockScreenState.passwordBuffer += num;
-        updateMyPhoneLockDots();
-
-        if (myPhoneLockScreenState.passwordBuffer.length === 4) {
-          setTimeout(checkMyPhoneLockPassword, 200);
-        }
-      }
-    } else {
-      if (lockScreenState.passwordBuffer.length < 4) {
-        lockScreenState.passwordBuffer += num;
-        updateDots();
-
-        if (lockScreenState.passwordBuffer.length === 4) {
-          setTimeout(checkLockPassword, 200);
-        }
+      if (lockScreenState.passwordBuffer.length === 4) {
+        setTimeout(checkLockPassword, 200);
       }
     }
   }
 
   function deleteKeypadInput() {
     const lockScreen = document.getElementById('lock-screen');
-    const isMyPhoneMode = lockScreen.classList.contains('myphone-lock-mode');
-
-    if (isMyPhoneMode) {
-      if (myPhoneLockScreenState.passwordBuffer.length > 0) {
-        myPhoneLockScreenState.passwordBuffer = myPhoneLockScreenState.passwordBuffer.slice(0, -1);
-        updateMyPhoneLockDots();
-      }
-    } else {
-      if (lockScreenState.passwordBuffer.length > 0) {
-        lockScreenState.passwordBuffer = lockScreenState.passwordBuffer.slice(0, -1);
-        updateDots();
-      }
+    if (lockScreenState.passwordBuffer.length > 0) {
+      lockScreenState.passwordBuffer = lockScreenState.passwordBuffer.slice(0, -1);
+      updateDots();
     }
   }
 
@@ -960,39 +841,15 @@
     // 如果已经在输入密码模式，就不重复触发
     if (lockScreen.classList.contains('input-mode')) return;
 
-    const isMyPhoneMode = lockScreen.classList.contains('myphone-lock-mode');
-
-    if (isMyPhoneMode) {
-      const characterId = myPhoneLockScreenState.pendingCharacterId;
-      if (!characterId) return;
-
-      const char = state.chats[characterId];
-      if (!char) return;
-
-      if (char.settings.myPhoneLockScreenPassword) {
-        showMyPhonePasswordInput();
-      } else {
-        lockScreen.classList.add('unlocking');
-        myPhoneLockScreenState.isLocked = false;
-        setTimeout(() => {
-          lockScreen.classList.remove('active');
-          lockScreen.classList.remove('unlocking');
-          lockScreen.classList.remove('myphone-lock-mode');
-          enterMyPhone(characterId);
-          myPhoneLockScreenState.pendingCharacterId = null;
-        }, 500);
-      }
+    if (state.globalSettings.lockScreenPassword) {
+      showPasswordInput();
     } else {
-      if (state.globalSettings.lockScreenPassword) {
-        showPasswordInput();
-      } else {
-        lockScreen.classList.add('unlocking');
-        lockScreenState.isLocked = false;
-        setTimeout(() => {
-          lockScreen.classList.remove('active');
-          lockScreen.classList.remove('unlocking');
-        }, 500);
-      }
+      lockScreen.classList.add('unlocking');
+      lockScreenState.isLocked = false;
+      setTimeout(() => {
+        lockScreen.classList.remove('active');
+        lockScreen.classList.remove('unlocking');
+      }, 500);
     }
   }
 
@@ -1004,8 +861,6 @@
   window.applyAppIcons = applyAppIcons;
   window.applyCPhoneAppIcons = applyCPhoneAppIcons;
   window.applyCPhoneWallpaper = applyCPhoneWallpaper;
-  window.applyMyPhoneWallpaper = applyMyPhoneWallpaper;
-  window.applyMyPhoneAppIconsGlobal = applyMyPhoneAppIconsGlobal;
   window.applyDetachStatusBarMode = applyDetachStatusBarMode;
   window.applyStatusBarVisibility = applyStatusBarVisibility;
   window.applyMinimalChatUI = applyMinimalChatUI;
@@ -1031,7 +886,6 @@
     try {
       const defaultAppIcons = { ...DEFAULT_APP_ICONS };
       const defaultCPhoneIcons = { ...DEFAULT_CPHONE_ICONS };
-      const defaultMyPhoneIcons = { ...DEFAULT_MYPHONE_ICONS };
 
       state.globalSettings.wallpaper = 'linear-gradient(135deg, #89f7fe, #66a6ff)';
       state.globalSettings.cphoneWallpaper = 'linear-gradient(135deg, #f6d365, #fda085)';
@@ -1042,7 +896,6 @@
       state.globalSettings.theme = 'light';
       state.globalSettings.appIcons = defaultAppIcons;
       state.globalSettings.cphoneAppIcons = defaultCPhoneIcons;
-      state.globalSettings.myphoneAppIcons = defaultMyPhoneIcons;
 
       state.globalSettings.showStatusBar = false;
       state.globalSettings.showPhoneFrame = false;
@@ -1059,14 +912,12 @@
 
       applyGlobalWallpaper();
       applyCPhoneWallpaper();
-      applyMyPhoneWallpaper();
 
       applyGlobalCss('');
       applyCustomFont('');
 
       applyAppIcons();
       applyCPhoneAppIcons();
-      applyMyPhoneAppIconsGlobal();
 
       applyStatusBarVisibility();
       applyPhoneFrame(false);
@@ -1226,7 +1077,7 @@
 
   // ========== 第二刀：base64 图标自动迁移到 ImgBB 图床 ==========
   // 触发：renderWallpaperScreen 末尾 fire-and-forget
-  // 行为：串行扫描三个图标 dict（appIcons / cphoneAppIcons / myphoneAppIcons）的 base64，
+  // 行为：串行扫描两个图标 dict（appIcons / cphoneAppIcons）的 base64，
   //       调 uploadImageToImgBB 转 URL，每张转完：① 写回 state ② 更新对应 grid 的 <img>.src ③ 全批结束统一 db.put
   // 节流：每张间等 250ms 防 ImgBB 限流
   // 幂等：base64 转完后下次扫描全部跳过；中途关页面下次会重跑没传完的（不会重复扣额度）
@@ -1243,7 +1094,6 @@
     const dicts = [
       { name: 'appIcons', dict: state.globalSettings.appIcons || {}, gridId: 'icon-settings-grid' },
       { name: 'cphoneAppIcons', dict: state.globalSettings.cphoneAppIcons || {}, gridId: 'cphone-icon-settings-grid' },
-      { name: 'myphoneAppIcons', dict: state.globalSettings.myphoneAppIcons || {}, gridId: 'myphone-icon-settings-grid' }
     ];
 
     let migrated = 0;

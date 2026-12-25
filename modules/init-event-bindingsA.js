@@ -838,28 +838,10 @@ window.initEventBindingsA = async function(state, db) {
 
     window.openCharacterSelector = openCharacterSelector;
     window.openCharApp = openCharApp;
-    window.switchToMyPhone = switchToMyPhone;
     window.openCharWallet = openCharWallet;
     window.switchToCharHomeScreen = switchToCharHomeScreen;
 
-    // MY Phone 函数暴露
-    window.openMyphoneScreen = openMyphoneScreen;
-    window.openMyPhoneApp = openMyPhoneApp;
-    window.switchToMyPhoneHomeScreen = switchToMyPhoneHomeScreen;
-    window.switchToCPhone = switchToCPhone;
-    window.openMyPhoneSettings = openMyPhoneSettings;
-    window.openMyPhoneViewRecords = openMyPhoneViewRecords;
-    window.showMyPhoneAddContactDialog = showMyPhoneAddContactDialog;
-    window.manualCreateMyPhoneContact = manualCreateMyPhoneContact;
-    window.showImportMainScreenCharacters = showImportMainScreenCharacters;
-    window.updateImportSelectAllState = updateImportSelectAllState;
-    window.importSelectedCharacters = importSelectedCharacters;
-    window.openMyPhoneContactSettings = openMyPhoneContactSettings;
-    window.saveMyPhoneContactSettings = saveMyPhoneContactSettings;
-    window.changeMyPhoneContactAvatar = changeMyPhoneContactAvatar;
-    window.addMyPhoneMessage = addMyPhoneMessage;
-    window.showMyPhoneTransferActionModal = showMyPhoneTransferActionModal;
-    window.handleMyPhoneTransferResponse = handleMyPhoneTransferResponse;
+    // 角色手机函数暴露
 
 
 
@@ -1447,8 +1429,6 @@ window.initEventBindingsA = async function(state, db) {
             offlinePresetId: null,
             offlineContinuousLayout: false,
             timeZone: 'Asia/Shanghai',
-            myPhoneLockScreenEnabled: false,
-            myPhoneLockScreenPassword: '',
             userStatus: {
               text: '在线',
               lastUpdate: Date.now(),
@@ -2046,12 +2026,10 @@ window.initEventBindingsA = async function(state, db) {
 
       applyGlobalWallpaper();
       applyCPhoneWallpaper();
-      applyMyPhoneWallpaper();
       newWallpaperBase64 = null;
 
       applyAppIcons();
       applyCPhoneAppIcons();
-      applyMyPhoneAppIconsGlobal();
 
       applyGlobalCss(state.globalSettings.globalCss);
       applyStatusBarVisibility();

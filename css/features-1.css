@@ -266,11 +266,10 @@
                z-index: 1002;
            }
 
-           /* [新增] 当手机外框激活时，等比缩小主屏幕和CPhone/MYPhone内容以适应屏幕 (V3 - 最终布局修复版) */
+           /* [新增] 当手机外框激活时，等比缩小主屏幕和CPhone内容以适应屏幕 (V3 - 最终布局修复版) */
            body.frame-mode-active #home-screen-pages-container,
            body.frame-mode-active #char-clock-container,
-           body.frame-mode-active #char-app-grid,
-           body.frame-mode-active #myphone-layout-container {
+           body.frame-mode-active #char-app-grid {
                transform: scale(0.9);
                transform-origin: top center;
                transition: transform 0.3s ease, margin-top 0.3s ease, margin-bottom 0.3s ease;
@@ -303,12 +302,6 @@
                /* 移除之前过于激进的负边距，让它自然排列在时钟下方 */
                margin-top: 0;
            }
-
-           /* ▼▼▼ MYPhone 布局的核心修正 ▼▼▼ */
-           body.frame-mode-active #myphone-layout-container {
-               /* 适配框内视图的上下边距 */
-               margin-top: 60px;
-               margin-bottom: 50px;
            }
 
            /* ▲▲▲ 修正结束 ▲▲▲ */

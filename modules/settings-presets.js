@@ -362,7 +362,6 @@
 {{googleImagenContext}}
 
 {{qzoneActionsPrompt}}
-{{viewMyPhonePrompt}}
 ### E. 互动与生活 (Interactive)
 - **拍一拍**: \`{"type": "pat_user", "suffix": "后缀"}\`(根据心情主动拍一拍对方)
 - **照顾你们一起养的小宠物**: \`{"type": "pet_action", "action": "feed|play|comfort", "pet": "宠物名"}\` (feed=喂食, play=陪玩, comfort=摸摸。**具体养了哪只、什么时候该喂, 看上面【当前小窝状态】那段**。小窝里没有宠物时不要用这条指令。)
@@ -1905,17 +1904,6 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
       cphonePreview.textContent = '当前为白色';
     }
 
-    const myphonePreview = document.getElementById('myphone-wallpaper-preview');
-    const myphoneBg = state.globalSettings.myphoneWallpaper;
-    if (myphoneBg) {
-      myphonePreview.style.backgroundImage = `url("${myphoneBg}")`;
-      myphonePreview.textContent = '';
-    } else {
-      myphonePreview.style.backgroundImage = 'none';
-      myphonePreview.style.backgroundColor = '#ffffff';
-      myphonePreview.textContent = '当前为白色';
-    }
-
     const globalBgPreview = document.getElementById('global-bg-preview');
     const globalBg = state.globalSettings.globalChatBackground;
     if (globalBg) {
@@ -1930,7 +1918,6 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
     // 【修复】三个 render 改成 async（分批插入），这里必须 await 才能保证隐藏的溢出提示在最后追加
     await renderIconSettings();
     await renderCPhoneIconSettings();
-    await renderMyPhoneIconSettings();
 
     // 【第二刀】后台异步迁移 base64 图标到 ImgBB（fire-and-forget，不阻塞当前渲染）
     // 完成后会自动更新 grid 里 img.src 和 db.globalSettings，下次开就不卡了
@@ -2242,7 +2229,6 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
       globalChatBackground: state.globalSettings.globalChatBackground,
       appIcons: state.globalSettings.appIcons,
       cphoneAppIcons: state.globalSettings.cphoneAppIcons,
-      myphoneAppIcons: state.globalSettings.myphoneAppIcons,
       chatActionButtonsOrder: state.globalSettings.chatActionButtonsOrder,
       theme: localStorage.getItem('ephone-theme') || 'light',
       showStatusBar: state.globalSettings.showStatusBar,
@@ -2287,27 +2273,20 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
         ...DEFAULT_CPHONE_ICONS,
         ...(data.cphoneAppIcons || {})
       };
-      const mergedMyPhoneIcons = {
-        ...DEFAULT_MYPHONE_ICONS,
-        ...(data.myphoneAppIcons || {})
-      };
 
       Object.assign(state.globalSettings, data);
       state.globalSettings.appIcons = mergedAppIcons;
       state.globalSettings.cphoneAppIcons = mergedCPhoneIcons;
-      state.globalSettings.myphoneAppIcons = mergedMyPhoneIcons;
 
       applyTheme(data.theme || 'light');
       await db.globalSettings.put(state.globalSettings);
 
       applyGlobalWallpaper();
       applyCPhoneWallpaper();
-      applyMyPhoneWallpaper();
       // 【修复】三个 render 已改成 async，必须 await
       await renderIconSettings();
       await renderCPhoneIconSettings();
-      await renderMyPhoneIconSettings();
-
+  
       // 【第二刀】也触发后台迁移（导入预设里可能也有 base64 图标）
       if (!window._iconMigrationInProgress && typeof migrateBase64IconsToImgBB === 'function') {
         window._iconMigrationInProgress = true;
@@ -2317,7 +2296,6 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
       }
       applyAppIcons();
       applyCPhoneAppIcons();
-      applyMyPhoneAppIconsGlobal();
       applyStatusBarVisibility();
       applyWidgetData();
 
@@ -2346,7 +2324,6 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
       globalChatBackground: state.globalSettings.globalChatBackground,
       appIcons: state.globalSettings.appIcons,
       cphoneAppIcons: state.globalSettings.cphoneAppIcons,
-      myphoneAppIcons: state.globalSettings.myphoneAppIcons,
       chatActionButtonsOrder: state.globalSettings.chatActionButtonsOrder,
       theme: localStorage.getItem('ephone-theme') || 'light',
       showStatusBar: state.globalSettings.showStatusBar,

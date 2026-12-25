@@ -2965,6 +2965,8 @@
 
 
   const DEFAULT_BUTTON_ORDER = [
+    // 2026-12-24: 占卜屋快捷入口 (原来只有桌面图标进得去)
+    'tarot-room-btn',
     'open-sticker-panel-btn', 'upload-image-btn',
     // 🆕 2026-12-17 聊天文件: 「发送文件」按钮 (默认隐藏, 开了「文件互传」才出现)
     'send-file-btn',

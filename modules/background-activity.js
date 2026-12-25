@@ -38,7 +38,7 @@
   // 哪些活动项要走 LLM (要花 API 调用) —— 这些才吃 20% 的唤醒概率
   const BG_LLM_ACT_KEYS = [
     'msg', 'call', 'avatar', 'sing', 'buy',
-    'peek', 'qzonePost', 'qzoneInteract', 'qzoneDelete'
+    'qzonePost', 'qzoneInteract', 'qzoneDelete'
   ];
 
   async function runBackgroundSimulationTick() {

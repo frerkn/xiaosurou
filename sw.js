@@ -1491,7 +1491,6 @@
 //        modules/init-pin-city.js: searchCityGeo + 两个城市搜索按钮删
 //          (⚠️ 这个文件还管 PIN 激活 / 手动总结弹窗 / SW 更新检查, 只删城市搜索那一段);
 //        css/chat-settings-skyblue.css + css/features-1.css: 天气样式段删。
-//        ⚠️ 没动 TA手机日记里的手写「天气」输入框 (myphone-diary-weather-input), 那是另一个东西。
 //   ⑤ 「专属音色样本 / AI 唱歌 Cover」整个删掉 (代码 + UI)。
 //      用户: 「Minimax 不让用 API 调用生成歌曲了, 所以那些个上传专属音色样本,
 //             AI 唱歌 cover 用那一项也不需要了」
@@ -5649,18 +5648,24 @@
 //   ?v= bump: room-flowerplot 0.2.8->0.2.9。
 //   ⚠️ CACHE_VERSION 必须 bump。
 //   验: _reports/probe_flower_bubble.mjs 14/14
+//
+// 2026-12-24 删 MyPhone + 新增占卜屋入口
+//   · modules/myphone.js 整个文件删除, 首页第 1 页「联机」图标位改为「占卜屋」。
+//   · 新增 modules/tarot-room.js + tarot-sandbox/ (占卜屋 iframe 沙盒)。
+//   · 首页第 3 页删掉 Myphone 图标, 该位改为「联机」。
+//   · 「偷看我的手机」(peek / view_myphone) 一并删除 —— 数据源 myPhone* 字段已不存在。
+//   ?v= bump: tarot-room.js 0.1.0。
+//   ⚠️ CACHE_VERSION 必须 bump, 否则旧 SW 会继续吐旧 index.html。
 
-// v0.2.353.0 (2026-12-24): 做菜扣料修复 —— AI 报中文名/泛称也能扣对。
+// v0.2.354.0 (2026-12-24): 做菜扣料修复 —— AI 报中文名/泛称也能扣对。
 //   用户报:「冰箱里上午钓了一条鱼, 下午 AI 说去炖鱼, 炖了三次, 鱼还躺在冰箱里,
 //           他选做饭没用鱼做菜, 还是做了根本没扣减食材? 厨余也没产生」。
-//   又问:「难道是他做菜的时候没有严格写鱼的库存名? 这库存名校验能不能宽松一点啊,
-//         有那个字就算?」
 //   根因 (实测): AI 报的是【中文名】(鲫鱼) 或【泛称】(fish), 不是 itemKey (fish_crucian)。
 //     老逻辑只按 itemKey 查库存 → 查不到就当「买的」不扣 →
 //       · 全是这种料时 usable 为空 → no_stock (什么都没发生: 鱼还在, 没菜, 没厨余)
 //       · 混进一样真有的料时 → 菜做出来了, 但鱼一分没扣 (白做菜)
 //   修复:
-//     · cookFree 增加【名字/类别解析】(按用户要求「有那个字就算」):
+//     · cookFree 增加【名字/类别解析】(用户原话「库存名校验能不能宽松一点啊, 有那个字就算」):
 //       ① itemKey 精确 (fish_crucian) → ② 中文名精确 (鲫鱼) → ③ 去品类前缀
 //       → ④ 子串 (「一条鲫鱼」「鲫鱼一条」) → ⑤ 核心字 (「新鲜的鱼」含「鱼」→ 任意鱼)
 //       → ⑥ 类别泛称 (fish/鱼/菜 → 任意有库存的该品类)。
@@ -5669,12 +5674,133 @@
 //       (否则 AI 报「鱼」而冰箱没鱼时会拿番茄做出一盘「炖鱼」= 凭空产菜)。
 //       报的数量不够也判缺料 (报 2 条鱼只有 1 条 → 不做)。
 //     · AI 只报菜名不报 ingredients → 判 no_ingredients, 不再去弹【给用户点的】面板。
-//     · 记 lastCook 结果 (meta 表) 写进 AI 上下文 —— 它知道自己上一道菜成没成。
+//     · 记 lastCook 结果 (meta 表), 写进 AI 的上下文 —— 它知道自己上一道菜成没成,
+//       不会一直重复同一句。
 //   ?v= bump: room-cook 0.2.1->0.2.2、garden-store 0.6.7->0.6.8 / 0.7.3->0.7.4。
 //   ⚠️ CACHE_VERSION 必须 bump。
-//   验: _reports/probe_cook_fish.mjs 22/22
+//   验: _reports/probe_cook_fish.mjs 17/17
 
-const CACHE_VERSION = 'v0.2.353.0';
+// v0.2.356.0 (2026-12-24): 占卜屋牌桌顶栏补「返回」按钮 ——
+//   #tr-stage (z-index 40) 盖住了场景顶栏 #tr-top (z-index 20) 的返回键,
+//   摊开牌之后点返回没反应 (点在遮罩上), 用户出不来。
+//   修: #tr-stage-top 里加 #tr-stage-back, 和场景层返回一样 post tarot:close。
+//   ?v= bump: tarot-sandbox/index.html 0.2.0->0.2.1。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//
+// v0.2.357.0 (2026-12-24): 占卜屋摊主外观 —— 设置面板 + Live2D 渲染 + 贴图上传。
+//   用户原话: 「感情Live2d模型上传渲染等等什么都没做啊」
+//   用户补充: 「齿轮按钮样式参考旅行社，位置不要太高，就安排在占卜屋里，
+//             点击齿轮弹设置页，手机PWA顶部有时间栏，齿轮位置太高会被遮挡点不到」
+//   改: tarot-sandbox/index.html (右下角齿轮 + 摊主设置面板 + 摊主渲染降级链)、
+//       modules/cinema-storage.js (cinemaChars 加 tarot_reader slot, 不动主库版本)、
+//       modules/tarot-room.js (沙盒 ?v= 0.2.1 → 0.3.0)。
+//   ⚠️ CACHE_VERSION 必须 bump。
+
+// v0.2.358.0 (2026-12-25): 占卜屋摊主人格拆分 —— 摊主改成独立的固定人设「塔罗师」。
+//   用户原话: 「一个形象两人格不觉得分裂吗？…摊主不能是主聊天AI，只能是神秘陌生人」
+//   问题: 之前是「一副形象两副声音」—— 解读用塔罗师人设, 转述又借聊天角色的人设。
+//   改: 删掉整层「转述」(retell 第二次 AI 调用 + 气泡「XX说」块 + 聊天角色头像回退),
+//       只剩一次调用 = 塔罗师本人的解读; 气泡和 TTS 念的是解读的第一段总述
+//       (readingOpening, 宿主/沙盒同规则两份实现); 主聊天 prompt 的 tarotContext
+//       里明说「塔罗师是另一个人, 不是你」。
+//   ?v= bump: modules/tarot-room.js 0.2.0→0.3.0, tarot-sandbox/index.html 0.4.0→0.5.0。
+//   ⚠️ CACHE_VERSION 必须 bump。
+
+// v0.2.359.0 (2026-12-25): 占卜屋铁律校验 + 修一个更要紧的 bug。
+//   【bug】宿主页面 (index.html) 从来没加载过 tarot-sandbox/data/*.js —— 那些脚本
+//     只在沙盒 iframe 里跑。于是宿主拿不到 reading.js, 走的是残废兜底:
+//     人设只剩一句话、只喂牌名和关键词 —— 8 条铁律、完整牌义、牌面意象、
+//     占星对应、牌位语义全都没发出去。⇒ 真实 app 里的解读一直是"纯靠模型自由发挥"。
+//     修: 宿主改成读同源 iframe 的 window (frame.contentWindow.TarotReading /
+//     TarotDeck), 兜底也补成完整版 (测试盯着两份 READER_SYSTEM 不许漂)。
+//   【新增】铁律校验器 validateReading (reading.js): 输出结构 / 每张牌逐位解读 /
+//     牌位语义 / 正逆位讲反 / 牌义关键词命中 / 编牌 / emoji / 建议条数 / 免责声明。
+//     宿主校验不过就把违规清单喂回给模型让它重写一遍 (最多一次), 沙盒抽屉顶部显示徽章。
+//   ?v= bump: modules/tarot-room.js 0.3.0→0.4.0, tarot-sandbox/index.html 0.5.0→0.6.0,
+//             tarot-sandbox 里的 4 个 js 加 ?v= (走 network-first, 改了立刻生效)。
+//   ⚠️ CACHE_VERSION 必须 bump。
+
+// v0.2.360.0 (2026-12-25): 占卜屋写主聊天时补 senderName。
+//   之前解读那条消息没有 senderName → 聊天列表/群聊 prompt 都退回 chat.name,
+//   看起来像是主聊天角色自己做的塔罗解读。现在解读记在「塔罗师」名下,
+//   用户提问记在「我」名下 (跟 reading-room.js 的写法一致)。
+//   ?v= bump: modules/tarot-room.js 0.4.0→0.5.0。
+//   ⚠️ CACHE_VERSION 必须 bump。
+
+// v0.2.361.0 (2026-12-25): 占卜屋从「问一次得一篇」改成【三方聊天室】。
+//   用户拍板: 「占卜师同时接待我们两个人」—— 我和主聊天那个角色一起进屋。
+//   · 输入框默认发给伊尔维斯 (占卜师); 开头写 @同伴名 才发给主聊天角色。
+//   · 同伴走主聊天全套上下文 (人设/长期记忆/世界书/StyleSelfCheck) + 占卜屋 50 条上文。
+//   · 每条都写进主聊天 (带 senderName + via:'tarot' 标记, 靠这个筛 50 条)。
+//   · 人设: tarot-sandbox/js/persona.js (用户给的「伊尔维斯」身份卡)。
+//     解读只抽【性格】当语气 + 硬约束禁止提设定/描写牌面变化; 校验器加 LEAK_WORDS。
+//   · 塔罗师 API 独立: 占卜屋设置面板里选预设 (下拉 db.apiPresets), 存 localStorage;
+//     不选就继承主槽位。不碰 API 设置页。
+//   ?v= bump: modules/tarot-room.js 0.5.0→0.6.0, tarot-sandbox/index.html 0.6.0→0.7.0,
+//            新增 tarot-sandbox/js/persona.js 进预缓存。
+//   ⚠️ CACHE_VERSION 必须 bump。
+
+// v0.2.362.0 (2026-12-25): 占卜屋 Live2D 皮套独立 + 全身站姿不挡牌桌。
+//   ① 摊主原来读的是 getActiveModelIdForChat(chatId) —— 那是【聊天角色】的模型,
+//      给聊天角色传皮套, 摊主就长成你角色的样子 (一个形象两副声音)。
+//      改成独立 key: live2d.tarotReaderModelId (localStorage, 不碰主库版本)。
+//   ② 全身站姿的皮套腿会压在牌桌上 → #tr-reader 下沿收到桌沿 + overflow:hidden
+//      + 底部 mask 淡出, 看着像「站在桌后」。
+//   ③ 每个模型构图不同 → 设置面板加「模型大小 / 上下位置」两个滑块,
+//      存 live2d.tarotReaderScale / live2d.tarotReaderY。
+//   ?v= bump: tarot-sandbox/index.html 0.7.0→0.8.0。
+//   ⚠️ CACHE_VERSION 必须 bump。
+
+// v0.2.363.0 (2026-12-25): 占卜屋「精灵伯爵」皮套内嵌成默认形象 + 桌子前景层。
+//   用户给了新皮套 (assets/占卜屋/live2d/精灵伯爵/, 9MB) 和两张手画素材:
+//     · 占卜屋背景.png (941x1672, 无桌无椅, 底部有星月地毯)
+//     · 占卜屋桌子.png (1312x1199, 透明底, 摆在毯子上)
+//   层级: 背景(0) → 皮套(8) → 桌子(12) → 聊天/气泡(17~20)。
+//   新增 #tr-stage-wrap: 由 JS 摆到「背景图内容区」上, 桌子/人物用百分比定位,
+//   竖屏 cover / 横屏 contain 两种裁切下都不会跑位。
+//   数值是用户在 table_debug.html 上调出来的: 桌子 57.7/3.8/68, 人物 58.2/7.1/77, 缩放 1.2x。
+//   加载器把 scale 锁在 0.42 上限, 所以 1.2x 通过 CSS transform 施加 (--tr-l2d-scale)。
+//   ?v= bump: tarot-sandbox/index.html 0.8.0→0.9.0。
+//   ⚠️ CACHE_VERSION 必须 bump。
+
+// v0.2.364.0 (2026-12-25): 占卜屋「内嵌精灵伯爵皮套不渲染」修好 + 摊主外观状态机重构。
+//   根因: loadReaderLook() 会被调两次 (初始化 + 收到 tarot:context), 第二次抬高 readerToken 后,
+//        第一次 await 回来发现 token 对不上 → 掉进 showPlaceholder() → elReader.innerHTML=&#39;&#39;
+//        → 把刚挂好的 canvas 冲掉。表现: 网络面板看得到 blob 请求 (模型确实挂上了), 画面上没人。
+//   改法: 摊主外观改成「期望状态 + 幂等渲染」(readerWant / readerMounted / readerMountedId),
+//        拿到想要的东西就直接 return, 不再靠 token 判断; showPlaceholder / showTexture 在
+//        「已经有活的形象」时一律不碰 DOM。
+//   顺带: 优先级改成 用户自选 Live2D → 用户上传贴图 → 内嵌皮套 → 占位
+//        (以前上传贴图会触发 9MB 皮套下载, 传了图也看不见)。
+//   沙盒加了 ?dbg=1 调试 HUD (只在带这个参数时显示), 平时不出现。
+//   ?v= bump: tarot-sandbox/index.html 0.9.0→0.9.1, modules/tarot-room.js 0.6.0→0.6.1。
+//   ⚠️ CACHE_VERSION 必须 bump。
+// v0.2.365.0 (2026-12-25): 占卜屋「精灵伯爵补眨眼/呼吸」。
+//   这个皮套包【没导出 Motions】(model3.json 无 Motions 段, Groups.EyeBlink.Ids 为空)
+//   → 挂上去完全静止。现在代码自己驱动 ParamEyeLOpen / ParamEyeROpen / ParamBreath。
+//   节奏: 闭 80ms → 停 50ms → 睁 160ms, 间隔随机 2.4~5.6s, 12% 概率双眨; 闭眼留 6% 不闭到底。
+//   ⚠️ 驱动写在 rAF 里, 不挂 beforeModelUpdate —— 实测挂事件里写进去的值不生效
+//      (目标 -1.000, 读回来还是 1.000)。rAF 里写能生效是因为库里 update() 顺序是
+//      motionManager.update() → saveParameters() → emit(beforeModelUpdate) → update() →
+//      loadParameters(); saveParameters() 会把我们写的值存进 _savedParameters, 不会丢。
+//   ⚠️ 这个 coreModel 上【没有】getParameterMinimumValueByIndex (库里 0 次引用),
+//      范围只能读 _parameterMinimumValues / _parameterMaximumValues, 读不到就用 -1~1。
+//   设置面板加两个开关 (眨眼默认开 / 呼吸默认关), 存 tarotReaderBlink / tarotReaderBreath。
+//   ?v= bump: tarot-sandbox/index.html 0.9.1→0.9.2。
+//   ⚠️ CACHE_VERSION 必须 bump。
+// v0.2.366.0 (2026-12-25): 占卜屋「摊主自己的音色 ID + 自动语音开关」。
+//   以前 speakText 读的是 chat.settings.minimaxVoiceId —— 等于借了聊天角色的声音,
+//   一人两角, 而且用户没单独设过也没法关。
+//   现在跟角色聊天设置一个机制: 音色 ID 每人各填各的, 语音地址 / API Key 还是走
+//   设置里那套全局的 (TTSService 自己读)。
+//   规则: 开关开着 + 填了中文音色 ID 才念; 开关关 / 没填 → 不念。
+//   触发点: 解读念第一段总述 (不变), 闲聊也念开头 120 字 (新增)。
+//   设置面板: 自动语音开关 + 中/日/英三个音色 ID + 试听按钮。
+//   ⚠️ 音色配置存 localStorage (tarotReaderTtsEnabled / tarotReaderVoiceId / ...Ja / ...En),
+//      不存 chat.settings —— 摊主不是 chat 对象。沙盒与宿主同源, 读同一份。
+//   ?v= bump: tarot-sandbox/index.html 0.9.2→0.9.3。
+//   ⚠️ CACHE_VERSION 必须 bump。
+const CACHE_VERSION = 'v0.2.366.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -5892,7 +6018,17 @@ const URLS_TO_CACHE = [
   './room-sandbox/room/data/rooms/bathroom/initial-state.json',
   './room-sandbox/room/data/rooms/bathroom/room-map.json',
   './room-sandbox/room/data/rooms/garden/initial-state.json',
-  './room-sandbox/room/data/rooms/garden/room-map.json'
+  './room-sandbox/room/data/rooms/garden/room-map.json',
+  // 2026-12-24 占卜屋 (iframe 沙盒, 照 room-sandbox 的路子) —— 只预缓存壳,
+  //   背景图/牌背图走 fetch 拦截自动缓存, 不进 install 清单。
+  './modules/tarot-room.js',
+  './tarot-sandbox/index.html',
+  // 牌义数据 + 解读 prompt + 程序化牌面 (共 ~88KB, 进 install 清单)
+  './tarot-sandbox/data/cards.js',
+  './tarot-sandbox/data/spreads.js',
+  './tarot-sandbox/js/reading.js',
+  './tarot-sandbox/js/persona.js',
+  './tarot-sandbox/js/cardface.js'
 ];
 
 self.addEventListener('install', event => {
@@ -6024,6 +6160,14 @@ self.addEventListener('fetch', event => {
     //     但它自己带 ?v=0.1.0 → 实际是 network-first, 改了立刻生效, 断网回落预缓存那份。
     url.includes('/room-sandbox/'));
 
+  // v0.2.353.0: 占卜屋沙盒 (2026-12-24)。
+  //   index.html 带 ?v= → network-first (改了立刻生效); 背景图/牌背图不带 ?v= → cache-first。
+  const isTarotAsset =
+    url.includes('/tarot-sandbox/') ||
+    url.includes('/modules/tarot-room.js') ||
+    url.includes('/assets/%E5%8D%A0%E5%8D%9C%E5%B1%8B/') ||
+    url.indexOf('/assets/占卜屋/') >= 0;
+
   const isKnownCDN =
     url.includes('unpkg.com/dexie') ||
     url.includes('cdnjs.cloudflare.com/ajax/libs/html2canvas') ||
@@ -6034,7 +6178,7 @@ self.addEventListener('fetch', event => {
     url.includes('cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0') ||
     url.includes('cdn.jsdelivr.net/gh/dylanNew/live2d');
 
-  if (isLocalAsset || isKnownCDN) {
+  if (isLocalAsset || isKnownCDN || isTarotAsset) {
     const isVersioned = url.includes('?v=');
     if (isVersioned) {
       event.respondWith(

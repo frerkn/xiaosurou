@@ -429,7 +429,6 @@ async function cleanupRedundantData() {
     homeScreen: '#home-screen',
     qq: '#chat-list-screen, #chat-interface-screen',
     cphone: '#character-phone-screen, #character-selection-screen',
-    myphone: '#myphone-screen, #myphone-selection-screen',
     worldBook: '#world-book-screen, #world-book-editor-screen',
     hotNews: '#hot-news-screen',
     alipay: '#alipay-screen, #fund-screen',
@@ -497,7 +496,7 @@ async function cleanupRedundantData() {
     const scope = state.globalSettings.fontScope || { all: true };
     const scopeLabels = {
       homeScreen: '主屏幕', qq: 'QQ (聊天)', cphone: 'Cphone',
-      myphone: 'Myphone', worldBook: '世界书', hotNews: '热点日报',
+      worldBook: '世界书', hotNews: '热点日报',
       alipay: '支付宝', settings: '设置页面'
     };
     const activeScopes = scope.all
@@ -557,7 +556,7 @@ async function cleanupRedundantData() {
         if (!anyActive) {
           state.globalSettings.fontUrl = '';
           state.globalSettings.fontLocalData = '';
-          state.globalSettings.fontScope = { all: true, homeScreen: true, qq: true, cphone: true, myphone: true, worldBook: true, hotNews: true, alipay: true, settings: true };
+          state.globalSettings.fontScope = { all: true, homeScreen: true, qq: true, cphone: true, worldBook: true, hotNews: true, alipay: true, settings: true };
           dynamicFontStyle.innerHTML = '';
           document.getElementById('font-url-input').value = '';
           document.getElementById('font-preview').style.fontFamily = '';
@@ -603,7 +602,7 @@ async function cleanupRedundantData() {
     state.globalSettings.fontUrl = '';
     state.globalSettings.fontLocalData = '';
     state.globalSettings.globalFontSize = 16;
-    state.globalSettings.fontScope = { all: true, homeScreen: true, qq: true, cphone: true, myphone: true, worldBook: true, hotNews: true, alipay: true, settings: true };
+    state.globalSettings.fontScope = { all: true, homeScreen: true, qq: true, cphone: true, worldBook: true, hotNews: true, alipay: true, settings: true };
     await db.globalSettings.put(state.globalSettings);
     document.getElementById('font-url-input').value = '';
     document.getElementById('font-preview').style.fontFamily = '';
@@ -744,11 +743,6 @@ async function cleanupRedundantData() {
       id: 'cphone',
       name: 'Cphone数据 (CPhone)',
       description: '将清空角色的相册、QQ、浏览器、淘宝、日记、备忘录等所有模拟手机数据。(不适用于群聊)'
-    },
-    {
-      id: 'myphone',
-      name: 'MyPhone数据 (MyPhone)',
-      description: '将清空绑定角色的MyPhone所有数据，包括QQ联系人、相册、浏览器、淘宝、日记、备忘录、地图、APP记录、音乐等。(不适用于群聊)'
     },
     {
       id: 'todo',
@@ -1074,26 +1068,6 @@ async function cleanupRedundantData() {
                 await db.chats.put(chat);
               }
             }
-
-            if (type === 'myphone' && charId !== 'user') {
-              const chat = await db.chats.get(charId);
-              if (chat) {
-                if (chat.isGroup) {
-                  console.log(`跳过群聊 ${chat.name} 的MyPhone数据清理（群聊不适用）`);
-                  continue;
-                }
-                chat.myPhoneSimulatedQQConversations = [];
-                chat.myPhoneAlbum = [];
-                chat.myPhoneBrowserHistory = [];
-                chat.myPhoneTaobaoHistory = [];
-                chat.myPhoneAmapHistory = [];
-                chat.myPhoneAppUsage = [];
-                chat.myPhoneMusicPlaylist = [];
-                chat.myPhoneDiaries = [];
-                chat.myPhoneMemos = [];
-                await db.chats.put(chat);
-              }
-            }
           }
         }
       });
@@ -1150,10 +1124,6 @@ async function cleanupRedundantData() {
           if (state.globalSettings.cphoneAppIcons && state.globalSettings.cphoneAppIcons[iconId]) {
             delete state.globalSettings.cphoneAppIcons[iconId];
           }
-        } else if (phoneType === 'myphone') {
-          if (state.globalSettings.myphoneAppIcons && state.globalSettings.myphoneAppIcons[iconId]) {
-            delete state.globalSettings.myphoneAppIcons[iconId];
-          }
         } else {
           if (state.globalSettings.appIcons && state.globalSettings.appIcons[iconId]) {
             delete state.globalSettings.appIcons[iconId];
@@ -1172,10 +1142,6 @@ async function cleanupRedundantData() {
         if (phoneType === 'cphone') {
           if (state.globalSettings.cphoneAppIcons && state.globalSettings.cphoneAppIcons[iconId]) {
             delete state.globalSettings.cphoneAppIcons[iconId];
-          }
-        } else if (phoneType === 'myphone') {
-          if (state.globalSettings.myphoneAppIcons && state.globalSettings.myphoneAppIcons[iconId]) {
-            delete state.globalSettings.myphoneAppIcons[iconId];
           }
         } else {
           if (state.globalSettings.appIcons && state.globalSettings.appIcons[iconId]) {
@@ -1215,8 +1181,6 @@ async function cleanupRedundantData() {
       let currentUrl;
       if (phoneType === 'cphone') {
         currentUrl = state.globalSettings.cphoneAppIcons[iconId];
-      } else if (phoneType === 'myphone') {
-        currentUrl = state.globalSettings.myphoneAppIcons[iconId];
       } else {
         currentUrl = state.globalSettings.appIcons[iconId];
       }
@@ -1241,9 +1205,6 @@ async function cleanupRedundantData() {
       if (phoneType === 'cphone') {
         dbPath = `cphoneAppIcons.${iconId}`;
         state.globalSettings.cphoneAppIcons[iconId] = trimmedUrl;
-      } else if (phoneType === 'myphone') {
-        dbPath = `myphoneAppIcons.${iconId}`;
-        state.globalSettings.myphoneAppIcons[iconId] = trimmedUrl;
       } else {
         dbPath = `appIcons.${iconId}`;
         state.globalSettings.appIcons[iconId] = trimmedUrl;
@@ -1374,7 +1335,7 @@ async function cleanupRedundantData() {
 
             (parentKey === 'settings' && key === 'background') ||
 
-            (parentKey === 'appIcons' || parentKey === 'cphoneAppIcons' || parentKey === 'myphoneAppIcons');
+            (parentKey === 'appIcons' || parentKey === 'cphoneAppIcons');
 
           if (!isExcluded) {
             totalSize += value.length;
@@ -2282,7 +2243,7 @@ async function cleanupRedundantData() {
       if (obj.hasOwnProperty(key)) {
 
 
-        if (parentKey === '' && (key === 'widgetData' || key === 'appIcons' || key === 'cphoneAppIcons' || key === 'myphoneAppIcons')) {
+        if (parentKey === '' && (key === 'widgetData' || key === 'appIcons' || key === 'cphoneAppIcons')) {
           console.log(`跳过压缩整个对象: ${key}`);
           const {
             found,

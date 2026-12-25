@@ -721,6 +721,44 @@
     return true;
   }
 
+  // --------------------------------------------------------------------------
+  // 占卜屋摊主贴图 (2026-12-24)
+  //
+  // 【为什么复用这张表】跟房间背景同一个套路: "一张图一个 slot"。不另开表 ——
+  //   主库版本号一个都不能动 (v73 血泪: 加版本会让别的连接挡升级 → 整个 app 白屏)。
+  //   cinemaChars 是 v66 建的, 早就在了, 直接往里加一行零风险。
+  //
+  // 【为什么不进 CHAR_SLOTS】CHAR_SLOTS 那套带 x/y/scale 位置逻辑 (拖动/缩放),
+  //   摊主贴图的位置由占卜屋自己的布局决定, 不需要存位置。混进去会让拖动手势
+  //   套到摊主身上。
+  //
+  // 【备份自动覆盖】backup-import-export.js 的 BACKUP_CINEMA_BLOB_FIELDS 是
+  //   { cinemaChars: ['image'] } —— 认整张表, 新加这一行的 image 自动进备份。
+  // --------------------------------------------------------------------------
+  const TAROT_READER_SLOT = 'tarot_reader';
+
+  async function saveTarotReader(blob) {
+    if (!blob) throw new Error('没有图片数据');
+    const table = await ensureCharTable();
+    if (!table) throw new Error('道具数据表缺失 (db schema 未升级到 v66), 请刷新页面重试');
+    await table.put({ id: TAROT_READER_SLOT, image: blob, updatedAt: Date.now() });
+    return TAROT_READER_SLOT;
+  }
+
+  async function getTarotReader() {
+    const table = await ensureCharTable();
+    if (!table) return null;
+    const row = await table.get(TAROT_READER_SLOT);
+    return (row && row.image) ? row.image : null;
+  }
+
+  async function removeTarotReader() {
+    const table = await ensureCharTable();
+    if (!table) return false;
+    await table.delete(TAROT_READER_SLOT);
+    return true;
+  }
+
   /**
    * 存道具图 (人物 / 茶几)。换图时位置重置 (新图尺寸肯定不一样, 旧位置没意义)。
    */
@@ -832,6 +870,11 @@
     saveRoomBg: saveRoomBg,
     getRoomBg: getRoomBg,
     removeRoomBg: removeRoomBg,
+    // 占卜屋摊主贴图 (2026-12-24): 同上, 复用 cinemaChars 表
+    TAROT_READER_SLOT: TAROT_READER_SLOT,
+    saveTarotReader: saveTarotReader,
+    getTarotReader: getTarotReader,
+    removeTarotReader: removeTarotReader,
     getAllChars: getAllChars,
     removeChar: removeChar,
     // 短剧前情提要 (2026-10-15)

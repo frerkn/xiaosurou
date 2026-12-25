@@ -142,10 +142,6 @@
                 offlinePresetId: null,
                 offlineContinuousLayout: false,
                 timeZone: 'Asia/Shanghai',
-                myPhoneLockScreenEnabled: false,
-                myPhoneLockScreenPassword: '',
-                enableViewMyPhoneInBackground: null,  // null=跟随全局，true=强制开启，false=强制关闭
-                viewMyPhoneChance: null,              // null=使用全局设置，或者独立设置概率
                 userStatus: {
                   text: '在线',
                   lastUpdate: Date.now(),
@@ -1412,8 +1408,6 @@
 
 
         alternateGreetings: alternateGreetings,
-        myPhoneLockScreenEnabled: false,
-        myPhoneLockScreenPassword: '',
         userStatus: {
           text: '在线',
           lastUpdate: Date.now(),

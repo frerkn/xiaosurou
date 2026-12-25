@@ -237,7 +237,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        #auction-screen 一并删除, 桌面图标位改成「旅行社」(云中漫步沙盒入口)。 -->
   <script src="modules/green-river.js?v=0.0.40" defer></script>
   <script src="modules/cphone.js?v=0.0.37" defer></script>
-  <script src="modules/myphone.js?v=0.0.36" defer></script>
+  <script src="modules/tarot-room.js?v=0.6.1" defer></script>
   <script src="modules/werewolf.js?v=0.0.37" defer></script>
   <!-- 读书屋 (2026-11-01): 存储层 + 宿主桥接。阅读室本体在 reading-sandbox/ 沙盒里。 -->
   <script src="modules/reading-storage.js?v=0.1.3" defer></script>
@@ -341,7 +341,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        旧「一起看电影」已于 2026-10-07 整体删除(代码+入口), 只保留本模块。
        Gemini 协议层仍是 live-client.js (与旧观影共用过, 现为影院独占)。
        顺序要求: cinema-storage.js 必须在前 —— cinema-room.js 在加载时就捕获了 window.CinemaStorage 引用。 -->
-  <script src="modules/cinema-storage.js?v=0.5.4" defer></script>
+  <script src="modules/cinema-storage.js?v=0.5.5" defer></script>
   <!-- 图片压缩 (2026-10-05): 上传房间背景时把 3~5MB 的 iPhone 照片压到 ~100KB。
        必须在 cinema-room.js 之前 —— 它在加载时就要拿到 window.CinemaImage。 -->
   <script src="modules/cinema-img.js?v=1.0.1" defer></script>
@@ -639,12 +639,12 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                   </div>
                   <span class="label" data-lang-key="homeAppAppearance">外观设置</span>
                 </div>
-                <div class="desktop-app-icon glass-card" onclick="showScreen('online-app-screen')">
+                <div class="desktop-app-icon glass-card" onclick="openTarotRoom()">
                   <div class="icon-bg-desktop">
-                    <img id="icon-img-online-app" src="" alt="联机">
-                    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                    <img id="icon-img-tarot-room" src="" alt="占卜屋">
+                    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 20.5 12.8Z"/><path d="M17.5 3.2l1.1 3 3 1.1-3 1.1-1.1 3-1.1-3-3-1.1 3-1.1 1.1-3Z"/></svg>
                   </div>
-                  <span class="label">联机</span>
+                  <span class="label">占卜屋</span>
                 </div>
                 <div class="desktop-app-icon glass-card" onclick="openCoupleSpace()">
                   <div class="icon-bg-desktop couple-space-icon-bg">
@@ -840,11 +840,12 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
               <!-- 第三页 App 网格 - 两行四列 -->
               <div id="page-3-app-grid">
                 <!-- 第一行 -->
-                <div class="desktop-app-icon" onclick="openMyphoneScreen()">
+                <div class="desktop-app-icon" onclick="showScreen('online-app-screen')">
                   <div class="icon-bg-desktop">
-                    <img id="icon-img-myphone" src="" alt="Myphone"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                    <img id="icon-img-online-app" src="" alt="联机">
+                    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                   </div>
-                  <span class="label">Myphone</span>
+                  <span class="label">联机</span>
                 </div>
                 <div class="desktop-app-icon" onclick="openDrawAndGuess()">
                   <div class="icon-bg-desktop">
@@ -1232,10 +1233,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                     <div class="icon-bg"><img id="cphone-icon-img-reddit" src=""></div>
                     <span class="label">Reddit</span>
                 </div>
-                <div class="app-icon" onclick="switchToMyPhone()">
-                    <div class="icon-bg"><img id="cphone-icon-img-ephone" src=""></div>
-                    <span class="label">Ephone</span>
-                </div>
             </div>
         </div>
       </div> 
@@ -1451,519 +1448,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
       </div>
     </div>
     
-    <!-- MY Phone 角色选择屏幕 -->
-    <div id="myphone-selection-screen" class="screen">
-      <div class="header"> <span class="back-btn" onclick="showScreen('home-screen')">‹</span> <span data-lang-key="myphoneTitleSelect">谁可以查看你的手机</span> <span style="width: 30px;"></span> </div>
-      <div id="myphone-character-grid" class="list-container"> </div>
-    </div>
-    
-    <!-- MY Phone 主屏幕 -->
-    <div id="myphone-screen" class="screen">
-      <div id="myphone-home-screen" class="char-screen active">
-        <div style="height: 50px;"></div>
-
-        <div id="myphone-pages-container">
-          <div id="myphone-pages">
-            <div class="myphone-page">
-              <div id="myphone-layout-container">
-            
-            <div class="cphone-staggered-group">
-                <div class="cphone-bubble-pill top">
-                    <div class="bubble-avatar-container">
-                        <img id="myphone-widget-avatar-1" src="" class="editable-image" onclick="handleWidgetImageChange('myphone-widget-avatar-1')">
-                    </div>
-                    <div class="bubble-content left-align" onclick="editBubbleText('myphone-text-1')">
-                         
-                         <p id="myphone-text-1">My little world ♡</p>
-                         
-                    </div>
-                </div>
-                
-                <div class="cphone-bubble-pill bottom">
-                    <div class="bubble-content right-align" onclick="editBubbleText('myphone-text-2')">
-                        <p id="myphone-text-2" style="font-family: 'Times New Roman', serif;">Welcome to my phone~</p>
-                    </div>
-                    <div class="bubble-avatar-container">
-                        <img id="myphone-widget-avatar-2" src="" class="editable-image" onclick="handleWidgetImageChange('myphone-widget-avatar-2')">
-                    </div>
-                </div>
-            </div>
-
-            <div class="cphone-fixed-row">
-                <div class="cphone-fixed-app-grid">
-                    <div class="app-icon small" onclick="openMyPhoneApp('qq')">
-                        <div class="icon-bg"><img id="myphone-icon-img-qq" src=""></div><span class="label">QQ</span>
-                    </div>
-                    <div class="app-icon small" onclick="openMyPhoneApp('album')">
-                        <div class="icon-bg"><img id="myphone-icon-img-album" src=""></div><span class="label" data-lang-key="cphoneAppAlbum">相册</span>
-                    </div>
-                    <div class="app-icon small" onclick="openMyPhoneApp('browser')">
-                        <div class="icon-bg"><img id="myphone-icon-img-browser" src=""></div><span class="label" data-lang-key="cphoneAppBrowser">浏览器</span>
-                    </div>
-                    <div class="app-icon small" onclick="openMyPhoneApp('taobao')">
-                        <div class="icon-bg"><img id="myphone-icon-img-taobao" src=""></div><span class="label" data-lang-key="cphoneAppTaobao">淘宝</span>
-                    </div>
-                </div>
-
-                <div class="cphone-stack-polaroid">
-                    <div class="polaroid-bg-layer"></div>
-                    <div class="polaroid-main-layer">
-                        <div class="polaroid-photo-frame">
-                             <img id="myphone-polaroid-img" src="" class="editable-image" onclick="handleWidgetImageChange('myphone-polaroid-img')">
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="cphone-fixed-row">
-                <div class="cphone-circle-widget-wrapper">
-                    <div class="cphone-circle-bg">
-                         <img id="myphone-circle-img" src="" class="editable-image" onclick="handleWidgetImageChange('myphone-circle-img')">
-                    </div>
-                    <div class="circle-text-area">
-    <p id="myphone-circle-text" onclick="editBubbleText('myphone-circle-text')">My Mood</p>
-    <p id="myphone-circle-subtext" onclick="editBubbleText('myphone-circle-subtext')">Today</p> 
-</div>
-                </div>
-
-                <div class="cphone-fixed-app-grid">
-                     <div class="app-icon small" onclick="openMyPhoneApp('memo')">
-                        <div class="icon-bg"><img id="myphone-icon-img-memo" src=""></div><span class="label"data-lang-key="cphoneAppMemo">备忘录</span>
-                    </div>
-                    <div class="app-icon small" onclick="openMyPhoneApp('diary')">
-                        <div class="icon-bg"><img id="myphone-icon-img-diary" src=""></div><span class="label"data-lang-key="cphoneAppDiary">日记</span>
-                    </div>
-                    <div class="app-icon small" onclick="openMyPhoneApp('amap')">
-                        <div class="icon-bg"><img id="myphone-icon-img-amap" src=""></div><span class="label"data-lang-key="cphoneAppAmap">高德地图</span>
-                    </div>
-                    <div class="app-icon small" onclick="openMyPhoneApp('usage')">
-                        <div class="icon-bg"><img id="myphone-icon-img-usage" src=""></div><span class="label"data-lang-key="cphoneAppUsage">APP记录</span>
-                    </div>
-                </div>
-            </div>
-
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-        <div class="cphone-dock-container">
-            <div class="cphone-dock glass">
-                <div class="app-icon" onclick="openMyPhoneApp('music')">
-                    <div class="icon-bg"><img id="myphone-icon-img-music" src=""></div>
-                    <span class="label" data-lang-key="cphoneAppMusic">音乐</span>
-                </div>
-                <div class="app-icon" onclick="openMyPhoneSettings()">
-                    <div class="icon-bg"><img id="myphone-icon-img-settings" src=""></div>
-                    <span class="label">设置</span>
-                </div>
-                <div class="app-icon" onclick="openMyPhoneViewRecords()">
-                    <div class="icon-bg"><img id="myphone-icon-img-records" src=""></div>
-                    <span class="label">查看记录</span>
-                </div>
-                <div class="app-icon" onclick="showScreen('home-screen')">
-                    <div class="icon-bg"><img id="myphone-icon-img-ephone" src=""></div>
-                    <span class="label">EPhone</span>
-                </div>
-            </div>
-        </div>
-      </div>
-      
-      <!-- MY Phone 高德地图 -->
-      <div id="myphone-amap-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span>足迹</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-amap-btn" title="手动添加足迹"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-amap-btn" title="重新生成足迹"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-amap-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-amap-list" class="list-container"> </div>
-      </div>
-      
-      <!-- MY Phone QQ -->
-      <div id="myphone-qq-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span>QQ</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-qq-btn" title="手动添加对话"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-qq-btn" title="重新生成"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-qq-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-chat-list" class="list-container"></div>
-      </div>
-      
-      <!-- MY Phone QQ 对话 -->
-      <div id="myphone-qq-conversation-screen" class="char-screen">
-        <div class="header"> 
-          <span class="back-btn" id="back-to-myphone-qq-list-btn">‹</span> 
-          <span id="myphone-conversation-partner-name"></span> 
-          <div class="header-actions" id="myphone-conversation-settings-btn" style="display: none;">
-            <span class="action-btn" title="设置">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M12 1v6m0 6v6m-9-9h6m6 0h6"></path>
-                <path d="M19.07 4.93l-4.24 4.24m0 5.66l4.24 4.24M4.93 4.93l4.24 4.24m0 5.66l-4.24 4.24"></path>
-              </svg>
-            </span>
-          </div>
-        </div>
-        <div id="myphone-conversation-messages" class="list-container"> </div>
-        <div id="myphone-conversation-input-area" style="padding: 8px; border-top: 1px solid var(--border-color); display: flex; gap: 8px; background-color: #f7f7f7;"> 
-          <input type="text" id="myphone-simulated-input" placeholder="" style="flex-grow: 1; padding: 10px; border-radius: 6px; border: 1px solid #ddd; background: #eee;"> 
-          <button id="myphone-simulated-send-btn" style="padding: 0 20px; border: none; background-color: var(--accent-color); color: white; border-radius: 6px; font-weight: 500;">发送</button> 
-        </div>
-      </div>
-      
-      <!-- MY Phone 联系人设置 -->
-      <div id="myphone-contact-settings-screen" class="char-screen">
-        <div class="header"> 
-          <span class="back-btn" id="back-to-myphone-conversation-btn">‹</span> 
-          <span>联系人设置</span> 
-          <span style="width: 30px;"></span> 
-        </div>
-        <div class="list-container" style="padding: 20px;">
-          <div style="margin-bottom: 30px;">
-            <div style="text-align: center; margin-bottom: 20px;">
-              <div id="myphone-settings-avatar-preview" style="width: 80px; height: 80px; border-radius: 50%; margin: 0 auto; overflow: hidden; border: 2px solid var(--border-color);">
-                <img id="myphone-settings-avatar-img" src="" style="width: 100%; height: 100%; object-fit: cover;">
-              </div>
-              <button id="myphone-change-avatar-btn" style="margin-top: 15px; padding: 8px 20px; background: var(--accent-color); color: white; border: none; border-radius: 6px; cursor: pointer;">更换头像</button>
-            </div>
-          </div>
-          
-          <div style="margin-bottom: 20px;">
-            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-color);">联系人名称</label>
-            <input type="text" id="myphone-settings-name" style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--secondary-bg); color: var(--text-color); box-sizing: border-box;">
-          </div>
-          
-          <div style="margin-bottom: 20px;">
-            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-color);">备注</label>
-            <input type="text" id="myphone-settings-remark" style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--secondary-bg); color: var(--text-color); box-sizing: border-box;">
-          </div>
-          
-          <button id="myphone-save-contact-settings-btn" style="width: 100%; padding: 12px; background: var(--accent-color); color: white; border: none; border-radius: 8px; font-weight: 500; cursor: pointer; margin-bottom: 15px;">保存设置</button>
-          
-          <div style="border-top: 1px solid var(--border-color); padding-top: 20px; margin-top: 20px;">
-            <h3 style="margin: 0 0 15px 0; font-size: 16px; font-weight: 500; color: var(--text-color);">对话记录</h3>
-            <div id="myphone-conversation-list" style="max-height: 200px; overflow-y: auto;"></div>
-            <button id="myphone-add-message-btn" style="width: 100%; padding: 10px; background: var(--secondary-bg); color: var(--text-color); border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer; margin-top: 10px;">添加对话</button>
-          </div>
-        </div>
-      </div>
-      
-      <!-- MY Phone 相册 -->
-      <div id="myphone-album-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span data-lang-key="myphoneAlbumTitle">我的相册</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-album-btn" title="手动添加照片"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-album-btn" title="重新生成相册内容"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-album-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div class="list-container">
-          <div id="myphone-album-grid"></div>
-        </div>
-      </div>
-      
-      <!-- MY Phone 浏览器 -->
-      <div id="myphone-browser-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span data-lang-key="myphoneBrowserTitle">我的浏览器历史</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-browser-btn" title="手动添加浏览记录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-browser-btn" title="重新生成浏览记录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-browser-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-browser-list" class="list-container"> </div>
-      </div>
-      
-      <!-- MY Phone 浏览器文章详情 -->
-      <div id="myphone-browser-article-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" id="back-to-myphone-browser-list-btn">‹</span> <span id="myphone-article-title-header"></span> <span style="width: 30px;"></span> </div>
-        <div class="list-container" style="padding: 15px;">
-          <h2 id="myphone-article-title" style="font-size: 20px; margin-bottom: 10px;"></h2>
-          <div id="myphone-article-meta" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 20px;"></div>
-          <div id="myphone-article-content" style="font-size: 15px; line-height: 1.8; white-space: pre-wrap;"></div>
-        </div>
-      </div>
-      
-      <!-- MY Phone 淘宝 -->
-      <div id="myphone-taobao-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span data-lang-key="myphoneTaobaoTitle">我的淘宝</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-taobao-btn" title="手动添加购物记录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-taobao-btn" title="重新生成购物记录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-taobao-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-taobao-grid" class="list-container"> </div>
-      </div>
-      
-      <!-- MY Phone 钱包 -->
-      <div id="myphone-wallet-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span>钱包</span> <span style="width: 30px;"></span> </div>
-      </div>
-      
-      <!-- MY Phone 备忘录 -->
-      <div id="myphone-memo-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span data-lang-key="myphoneMemoTitle">我的备忘录</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-memo-btn" title="手动添加备忘录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-memo-btn" title="重新生成备忘录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-memo-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-memo-list" class="list-container"> </div>
-      </div>
-      
-      <!-- MY Phone 备忘录详情 -->
-      <div id="myphone-memo-detail-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" id="back-to-myphone-memo-list-btn">‹</span> <span id="myphone-memo-title-header"></span> <span style="width: 30px;"></span> </div>
-        <div class="list-container" style="padding: 15px;">
-          <h3 id="myphone-memo-detail-title" style="font-size: 18px; margin-bottom: 10px;"></h3>
-          <div id="myphone-memo-detail-date" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 15px;"></div>
-          <div id="myphone-memo-detail-content" style="font-size: 15px; line-height: 1.6; white-space: pre-wrap;"></div>
-        </div>
-      </div>
-      
-      <!-- MY Phone 日记 -->
-      <div id="myphone-diary-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span data-lang-key="myphoneDiaryTitle">我的日记</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-diary-btn" title="手动添加日记"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-diary-btn" title="重新生成日记"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-diary-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-diary-list" class="list-container"> </div>
-      </div>
-      
-      <!-- MY Phone 日记详情 -->
-      <div id="myphone-diary-detail-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" id="back-to-myphone-diary-list-btn">‹</span> <span id="myphone-diary-title-header"></span> <span style="width: 30px;"></span> </div>
-        <div class="list-container" style="padding: 15px;">
-          <h3 id="myphone-diary-detail-title" style="font-size: 18px; margin-bottom: 10px;"></h3>
-          <div id="myphone-diary-detail-date" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 5px;"></div>
-          <div id="myphone-diary-detail-weather" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 15px;"></div>
-          <div id="myphone-diary-detail-preface" style="font-size: 14px; font-style: italic; color: var(--text-secondary); margin-bottom: 15px; padding: 10px; background: rgba(0,0,0,0.05); border-radius: 8px;"></div>
-          <div id="myphone-diary-detail-content" style="font-size: 15px; line-height: 1.6; white-space: pre-wrap;"></div>
-        </div>
-      </div>
-      
-      <!-- MY Phone APP使用记录 -->
-      <div id="myphone-usage-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span data-lang-key="myphoneUsageTitle">我的APP使用记录</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-usage-btn" title="手动添加使用记录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-usage-btn" title="重新生成使用记录"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-usage-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-usage-list" class="list-container"> </div>
-      </div>
-      
-      <!-- MY Phone 音乐 -->
-      <div id="myphone-music-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span data-lang-key="myphoneMusicTitle">我的音乐</span>
-          <div class="header-actions"> 
-            <span class="action-btn" id="add-myphone-music-btn" title="手动添加歌曲"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg> 
-            </span>
-            <span class="action-btn" id="regenerate-myphone-music-btn" title="重新生成歌单"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"></path>
-                <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"></path>
-              </svg> 
-            </span>
-            <span class="action-btn" id="delete-myphone-music-btn" title="删除"> 
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              </svg> 
-            </span> 
-          </div>
-        </div>
-        <div id="myphone-music-list" class="list-container"> </div>
-      </div>
-      
-      <!-- MY Phone 设置 -->
-      <div id="myphone-settings-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span>设置</span> <span style="width: 30px;"></span> </div>
-        <div class="list-container" style="padding: 20px;">
-          <div class="settings-section" style="background: var(--secondary-bg); border-radius: 12px; padding: 0; overflow: hidden;">
-            <div class="settings-item" style="padding: 15px; border-bottom: 0.5px solid rgba(0,0,0,0.1);">
-              <label style="font-size: 15px;">启用锁屏密码</label>
-              <label class="toggle-switch">
-                <input type="checkbox" id="myphone-lock-screen-toggle">
-                <span class="slider"></span>
-              </label>
-            </div>
-            
-            <!-- 锁屏详情 (JS控制显示隐藏) -->
-            <div id="myphone-lock-screen-settings-detail" style="display: none;">
-              <div class="settings-item" style="padding: 15px; background-color: rgba(0,0,0,0.02); border-bottom: 0.5px solid rgba(0,0,0,0.1);">
-                <div style="display: flex; flex-direction: column; gap: 8px; width: 100%;">
-                  <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <label style="font-size: 14px; color: var(--text-secondary);">4位数字密码</label>
-                    <input type="tel" id="myphone-lock-screen-password-input" maxlength="4" placeholder="1234" 
-                           style="width: 100px; padding: 8px 12px; border: 1px solid rgba(0,0,0,0.1); border-radius: 8px; 
-                                  font-size: 14px; letter-spacing: 3px; text-align: center; background: white;">
-                  </div>
-                  <div style="font-size: 12px; color: var(--text-secondary); padding-left: 0;">
-                    开启后，点击MyPhone图标时需要输入密码才能进入
-                  </div>
-                </div>
-              </div>
-              
-              <div class="settings-item" style="padding: 15px; background-color: rgba(0,0,0,0.02);">
-                <div style="display: flex; flex-direction: column; gap: 8px; width: 100%;">
-                  <label style="font-size: 14px; color: var(--text-secondary);">锁屏壁纸</label>
-                  <div style="display: flex; align-items: center; gap: 10px;">
-                    <div id="myphone-lock-wallpaper-preview" class="wallpaper-thumbnail" 
-                         style="width: 60px; height: 80px; border-radius: 8px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
-                                display: flex; align-items: center; justify-content: center; color: white; font-size: 12px; text-align: center;">
-                      无
-                    </div>
-                    <div style="display: flex; gap: 8px;">
-                      <button class="settings-mini-btn" onclick="document.getElementById('myphone-lock-wallpaper-input').click()">本地</button>
-                      <button id="myphone-upload-lock-wallpaper-url-btn" class="settings-mini-btn">URL</button>
-                    </div>
-                    <input type="file" id="myphone-lock-wallpaper-input" accept="image/*" style="display: none;">
-                  </div>
-                  <div style="font-size: 12px; color: var(--text-secondary);">
-                    设置此角色MyPhone的锁屏壁纸
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      
-      <!-- MY Phone 查看记录（占位） -->
-      <div id="myphone-view-records-screen" class="char-screen">
-        <div class="header"> <span class="back-btn" onclick="switchToMyPhoneHomeScreen()">‹</span> <span>查看记录</span> <span style="width: 30px;"></span> </div>
-        <div class="list-container" style="padding: 50px 20px; text-align: center; color: var(--text-secondary);">
-          <p>此功能正在开发中...</p>
-        </div>
-      </div>
-    </div>
     
     <!-- 角色生成器屏幕将由character-generator.js动态创建 -->
     
@@ -3894,7 +3378,12 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
             <div class="text">被引用的消息内容...</div>
           </div> <span id="cancel-reply-btn">×</span>
         </div>
-        <div id="chat-input-actions-top"> <button id="open-cinema-sandbox-btn" class="chat-action-icon-btn action-button" title="影院·沙盒(临时验证)" style="border:1px solid #ffcf9c;box-shadow:0 0 0 1px rgba(255,207,156,.25)">
+        <div id="chat-input-actions-top"> <button id="tarot-room-btn" class="chat-action-icon-btn action-button" title="占卜屋" onclick="openTarotRoom()">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.5 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 20.5 12.8Z"></path>
+        <path d="M17.5 3.2l1.1 3 3 1.1-3 1.1-1.1 3-1.1-3-3-1.1 3-1.1 1.1-3Z"></path>
+    </svg>
+</button> <button id="open-cinema-sandbox-btn" class="chat-action-icon-btn action-button" title="影院·沙盒(临时验证)" style="border:1px solid #ffcf9c;box-shadow:0 0 0 1px rgba(255,207,156,.25)">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffcf9c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <rect x="2" y="4" width="20" height="16" rx="2" ry="2"></rect>
     <path d="M2 9h5M2 15h5M17 9h5M17 15h5"></path>
@@ -4318,19 +3807,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                 </div>
             </div>
 
-            <!-- MYphone 手机 -->
-            <div class="settings-item">
-                <label>MYphone 壁纸</label>
-                <div class="settings-right">
-                    <div id="myphone-wallpaper-preview" class="wallpaper-thumbnail">预览</div>
-                    <div class="action-btn-group">
-                        <button class="settings-mini-btn" onclick="document.getElementById('myphone-wallpaper-upload-input').click()">本地</button>
-                        <button id="upload-myphone-bg-url-btn" class="settings-mini-btn">URL</button>
-                        <button id="reset-myphone-bg-btn" class="settings-mini-btn">重置</button>
-                    </div>
-                    <input type="file" id="myphone-wallpaper-upload-input" accept="image/*" class="hidden-input">
-                </div>
-            </div>
 
             <!-- 全局聊天背景 -->
             <div class="settings-item">
@@ -4531,12 +4007,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
             <div class="settings-item-block" style="border-top: 0.5px solid #c6c6c8;">
                 <label style="margin-bottom: 10px; display:block; font-weight:600;">CPhone 应用图标</label>
                 <div id="cphone-icon-settings-grid" class="settings-icon-grid">
-                    <!-- JS 填充 -->
-                </div>
-            </div>
-            <div class="settings-item-block" style="border-top: 0.5px solid #c6c6c8;">
-                <label style="margin-bottom: 10px; display:block; font-weight:600;">MYphone 应用图标</label>
-                <div id="myphone-icon-settings-grid" class="settings-icon-grid">
                     <!-- JS 填充 -->
                 </div>
             </div>
@@ -4766,7 +4236,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
               <label class="font-scope-item"><input type="checkbox" data-scope="homeScreen" checked><span>主屏幕</span></label>
               <label class="font-scope-item"><input type="checkbox" data-scope="qq" checked><span>QQ (聊天)</span></label>
               <label class="font-scope-item"><input type="checkbox" data-scope="cphone" checked><span>Cphone</span></label>
-              <label class="font-scope-item"><input type="checkbox" data-scope="myphone" checked><span>Myphone</span></label>
               <label class="font-scope-item"><input type="checkbox" data-scope="worldBook" checked><span>世界书</span></label>
               <label class="font-scope-item"><input type="checkbox" data-scope="hotNews" checked><span>热点日报</span></label>
               <label class="font-scope-item"><input type="checkbox" data-scope="alipay" checked><span>支付宝</span></label>
@@ -5568,14 +5037,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                         </div>
                     </div>
 
-                    <!-- 偷看手机概率 (只在偷看开关开着时显示) -->
-                    <div class="settings-item" id="char-bg-peek-chance-row" style="display:none;">
-                        <label>偷看手机概率 (%)</label>
-                        <div class="settings-right">
-                            <input type="number" id="char-bg-peek-chance" min="0" max="100" placeholder="留空=AI自主决定" class="settings-num-input">
-                        </div>
-                    </div>
-
                     <!-- 情侣空间 -->
                     <div class="settings-item" style="border-top: 1px dashed rgba(255, 182, 193, 0.4); padding-top: 10px; margin-top: 6px;">
                         <div style="flex: 1; padding-right: 10px; display: flex; flex-direction: column; align-items: flex-start;">
@@ -5856,8 +5317,9 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
             </div>
             
             <!-- 🔴 2026-11-27 「启用动态功能」「查看User手机」两个角色级下拉删掉
-                 动态 / 看手机现在由下面那块「AI 后台活动」面板统一管
-                 (发自己的动态 / 互动别人的动态 / 偷看我的手机), 不再有两套开关打架 -->
+                 动态现在由下面那块「AI 后台活动」面板统一管
+                 (发自己的动态 / 互动别人的动态), 不再有两套开关打架
+                 ⚠️ 2026-12-24: 「偷看我的手机」随 MyPhone 一起删了 -->
 
             <div class="settings-item" id="ai-behavior-cross-chat-item">
                 <div>
@@ -8478,304 +7940,6 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
       </div>
     </div>
 
-    <!-- MyPhone 添加联系人选择弹窗 -->
-    <div id="myphone-add-choice-modal" class="modal">
-      <div class="modal-content" style="width: 300px; height: auto;">
-        <div class="modal-header">
-          <span>添加联系人</span>
-        </div>
-        <div class="modal-body" style="padding: 20px;">
-          <button id="myphone-manual-create-btn" class="form-button" style="width: 100%; margin-bottom: 15px; background-color: #333; color: #fff; border: none; padding: 15px; border-radius: 8px; font-size: 16px;">手动创建角色</button>
-          <button id="myphone-import-from-main-btn" class="form-button" style="width: 100%; background-color: #333; color: #fff; border: none; padding: 15px; border-radius: 8px; font-size: 16px;">导入主屏幕QQ对话</button>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-add-choice-btn">取消</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 导入角色弹窗 -->
-    <div id="myphone-import-characters-modal" class="modal">
-      <div class="modal-content" style="height: 70%;">
-        <div class="modal-header">
-          <span>导入主屏幕角色</span>
-          <label style="font-size: 14px; font-weight: normal; display: flex; align-items: center; gap: 5px;">
-            <input type="checkbox" id="select-all-myphone-import">
-            全选
-          </label>
-        </div>
-        <div class="modal-body" id="myphone-import-list" style="padding: 0;">
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-import-btn">取消</button>
-          <button class="save" id="confirm-myphone-import-btn">导入选中</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 相册添加弹窗 -->
-    <div id="myphone-add-album-modal" class="modal">
-      <div class="modal-content" style="height: auto;">
-        <div class="modal-header">
-          <span>添加照片</span>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>图片描述</label>
-            <textarea id="myphone-album-description-input" rows="4" placeholder="描述这张照片的内容..."></textarea>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-album-btn">取消</button>
-          <button class="save" id="save-myphone-album-btn">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 浏览器添加弹窗 -->
-    <div id="myphone-add-browser-modal" class="modal">
-      <div class="modal-content" style="height: auto;">
-        <div class="modal-header">
-          <span>添加浏览记录</span>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>标题</label>
-            <input type="text" id="myphone-browser-title-input" placeholder="网页标题">
-          </div>
-          <div class="form-group">
-            <label>内容</label>
-            <textarea id="myphone-browser-content-input" rows="5" placeholder="网页内容..."></textarea>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-browser-btn">取消</button>
-          <button class="save" id="save-myphone-browser-btn">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 淘宝添加弹窗 -->
-    <div id="myphone-add-taobao-modal" class="modal">
-      <div class="modal-content" style="height: auto; max-height: 80%;">
-        <div class="modal-header">
-          <span>添加购物记录</span>
-        </div>
-        <div class="modal-body" style="max-height: calc(80vh - 120px); overflow-y: auto;">
-          <div class="form-group">
-            <label>商品名称</label>
-            <input type="text" id="myphone-taobao-name-input" placeholder="商品名称">
-          </div>
-          <div class="form-group">
-            <label>商品描述</label>
-            <textarea id="myphone-taobao-description-input" rows="3" placeholder="描述这个商品..."></textarea>
-          </div>
-          <div class="form-group">
-            <label>购买想法</label>
-            <textarea id="myphone-taobao-thought-input" rows="3" placeholder="为什么买这个商品？有什么想法？"></textarea>
-          </div>
-          <div class="form-group">
-            <label>商品价格</label>
-            <input type="number" id="myphone-taobao-price-input" placeholder="价格" value="99">
-          </div>
-          <div class="form-group">
-            <label>物流状态</label>
-            <input type="text" id="myphone-taobao-status-input" placeholder="例如：已签收、送达中、待发货" value="已签收">
-          </div>
-          <div class="form-group">
-            <label style="display: flex; align-items: center; gap: 8px;">
-              <input type="checkbox" id="myphone-taobao-ai-image-checkbox">
-              <span>使用免费AI生成商品图</span>
-            </label>
-            <p style="font-size: 12px; color: #888; margin: 5px 0 0 0;">如果不勾选，将使用默认图片</p>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-taobao-btn">取消</button>
-          <button class="save" id="save-myphone-taobao-btn">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 日记添加弹窗 -->
-    <div id="myphone-add-diary-modal" class="modal">
-      <div class="modal-content" style="height: auto; max-height: 80%;">
-        <div class="modal-header">
-          <span>添加日记</span>
-        </div>
-        <div class="modal-body" style="max-height: calc(80vh - 120px); overflow-y: auto;">
-          <div class="form-group">
-            <label>日期</label>
-            <input type="date" id="myphone-diary-date-input">
-          </div>
-          <div class="form-group">
-            <label>天气</label>
-            <input type="text" id="myphone-diary-weather-input" placeholder="例如：晴天、多云">
-          </div>
-          <div class="form-group">
-            <label>日记标题</label>
-            <input type="text" id="myphone-diary-title-input" placeholder="今天的标题">
-          </div>
-          <div class="form-group">
-            <label>前言</label>
-            <textarea id="myphone-diary-preface-input" rows="2" placeholder="今天的心情、感受..."></textarea>
-          </div>
-          <div class="form-group">
-            <label>日记内容</label>
-            <textarea id="myphone-diary-content-input" rows="6" placeholder="写下今天发生的事情..."></textarea>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-diary-btn">取消</button>
-          <button class="save" id="save-myphone-diary-btn">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 备忘录添加弹窗 -->
-    <div id="myphone-add-memo-modal" class="modal">
-      <div class="modal-content" style="height: auto;">
-        <div class="modal-header">
-          <span>添加备忘录</span>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>标题</label>
-            <input type="text" id="myphone-memo-title-input" placeholder="备忘录标题">
-          </div>
-          <div class="form-group">
-            <label>内容</label>
-            <textarea id="myphone-memo-content-input" rows="6" placeholder="写下你的备忘内容..."></textarea>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-memo-btn">取消</button>
-          <button class="save" id="save-myphone-memo-btn">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 高德地图添加弹窗 -->
-    <div id="myphone-add-amap-modal" class="modal">
-      <div class="modal-content" style="height: auto;">
-        <div class="modal-header">
-          <span>添加足迹</span>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>地点</label>
-            <input type="text" id="myphone-amap-location-input" placeholder="去了哪里？">
-          </div>
-          <div class="form-group">
-            <label>地址</label>
-            <input type="text" id="myphone-amap-address-input" placeholder="详细地址（可选）">
-          </div>
-          <div class="form-group">
-            <label>当时的想法</label>
-            <textarea id="myphone-amap-thought-input" rows="4" placeholder="在这里有什么感受、想法？"></textarea>
-          </div>
-          <div class="form-group">
-            <label>什么时候</label>
-            <input type="text" id="myphone-amap-time-input" placeholder="例如：10小时前、18小时前、2天前">
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-amap-btn">取消</button>
-          <button class="save" id="save-myphone-amap-btn">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone APP使用记录添加弹窗 -->
-    <div id="myphone-add-usage-modal" class="modal">
-      <div class="modal-content" style="height: auto;">
-        <div class="modal-header">
-          <span>添加使用记录</span>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>应用名称</label>
-            <input type="text" id="myphone-usage-app-input" placeholder="例如：微信、抖音、原神">
-          </div>
-          <div class="form-group">
-            <label>应用分类</label>
-            <input type="text" id="myphone-usage-category-input" placeholder="例如：社交、游戏、影音">
-          </div>
-          <div class="form-group">
-            <label>应用图标URL（可选）</label>
-            <input type="text" id="myphone-usage-icon-input" placeholder="图标链接，留空则使用默认图标">
-          </div>
-          <div class="form-group">
-            <label>使用时长（分钟）</label>
-            <input type="number" id="myphone-usage-duration-input" placeholder="使用了多久？" value="30">
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-usage-btn">取消</button>
-          <button class="save" id="save-myphone-usage-btn">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MyPhone 音乐添加弹窗 -->
-    <div id="myphone-add-music-modal" class="modal">
-      <div class="modal-content" style="height: auto;">
-        <div class="modal-header">
-          <span>添加歌曲</span>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>添加方式</label>
-            <select id="myphone-music-source-select" style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--secondary-bg); color: var(--text-color);">
-              <option value="local">本地文件</option>
-              <option value="url">网络URL</option>
-              <option value="yiqiting">从一起听导入</option>
-            </select>
-          </div>
-          
-          <!-- 一起听歌曲选择列表 -->
-          <div id="myphone-yiqiting-list-group" style="display: none;">
-            <div class="form-group">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <label style="margin: 0;">选择要导入的歌曲</label>
-                <label style="margin: 0; font-size: 14px; color: var(--text-secondary); cursor: pointer;">
-                  <input type="checkbox" id="myphone-yiqiting-select-all" style="margin-right: 5px;">全选
-                </label>
-              </div>
-              <div id="myphone-yiqiting-song-list" style="max-height: 300px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 6px; padding: 10px; background: var(--bg-color);">
-                <!-- 歌曲列表将在这里动态生成 -->
-              </div>
-            </div>
-          </div>
-          
-          <!-- 本地文件上传 -->
-          <div class="form-group" id="myphone-music-file-group">
-            <label>选择音频文件</label>
-            <input type="file" id="myphone-music-file-input" accept="audio/*" style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px;">
-          </div>
-          
-          <!-- 手动输入信息（本地文件和URL模式） -->
-          <div id="myphone-music-manual-inputs">
-            <div class="form-group">
-              <label>歌曲标题</label>
-              <input type="text" id="myphone-music-title-input" placeholder="歌曲名">
-            </div>
-            <div class="form-group">
-              <label>歌手</label>
-              <input type="text" id="myphone-music-artist-input" placeholder="歌手名">
-            </div>
-            <div class="form-group" id="myphone-music-url-group">
-              <label>音乐链接</label>
-              <input type="text" id="myphone-music-url-input" placeholder="音乐文件URL">
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="cancel" id="cancel-myphone-music-btn">取消</button>
-          <button class="save" id="save-myphone-music-btn">保存</button>
-        </div>
-      </div>
-    </div>
 
     <!-- 🔴 2026-11-27 「API调用历史查看器」整个删掉 (连同上面对应的入口按钮) -->
 

@@ -98,9 +98,6 @@
     const panel = $('char-bg-activity-panel');
     if (panel) panel.style.display = cfg.enabled ? '' : 'none';
 
-    const peekRow = $('char-bg-peek-chance-row');
-    if (peekRow) peekRow.style.display = (cfg.enabled && cfg.acts && cfg.acts.peek) ? '' : 'none';
-
     const couplePanel = $('char-couple-space-panel');
     if (couplePanel) couplePanel.style.display = (cfg.enabled && cfg.couple && cfg.couple.enabled) ? '' : 'none';
 
@@ -131,9 +128,6 @@
     if (cd) cd.value = cfg.cooldownMinutes;
     const bc = $('char-bg-block-cooldown');
     if (bc) bc.value = cfg.blockCooldownHours;
-
-    const peek = $('char-bg-peek-chance');
-    if (peek) peek.value = (cfg.peekChance === null || cfg.peekChance === undefined) ? '' : cfg.peekChance;
 
     const csSwitch = $('char-couple-space-switch');
     if (csSwitch) csSwitch.checked = !!(cfg.couple && cfg.couple.enabled);
@@ -171,9 +165,6 @@
     if (cd) cfg.cooldownMinutes = parseInt(cd.value) || 15;
     const bc = $('char-bg-block-cooldown');
     if (bc) cfg.blockCooldownHours = parseFloat(bc.value) || 1;
-
-    const peek = $('char-bg-peek-chance');
-    if (peek) cfg.peekChance = peek.value.trim() === '' ? null : (parseInt(peek.value) || 0);
 
     const csSwitch = $('char-couple-space-switch');
     if (csSwitch) cfg.couple.enabled = csSwitch.checked;

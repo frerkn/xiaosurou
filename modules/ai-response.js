@@ -3952,6 +3952,14 @@ ${linkedContents}
 
         systemPrompt = replaceTemplateVars(systemPromptTemplate, contextMap);
 
+        // 占卜屋 (2026-12-24): 群聊里也一样让 AI 知道这次占卜
+        try {
+          if (globalThis.TarotRoomState && typeof TarotRoomState.buildPromptSection === 'function') {
+            const _tarotSectionGroup = TarotRoomState.buildPromptSection(chat);
+            if (_tarotSectionGroup) systemPrompt += '\n\n' + _tarotSectionGroup;
+          }
+        } catch (e) { /* 占卜屋没开就别影响主聊天 */ }
+
         systemPrompt = processPromptWithSettings(systemPrompt, 'group');
 
         // 热点日报注入（群聊：注入到每个角色，但不强制群聊主角使用）
@@ -4879,8 +4887,8 @@ ${taskListString}
 ${getActiveThoughtsPrompt()}
 ` : '';
           // 新增：判断是否启用动态功能
-          // 2026-11-27: 动态/查看手机改读【角色级】新开关 (原来读全局 enableQzoneActions / enableViewMyPhone)
-          //   新开关同时管【后台活动】和【普通聊天回复】两条路 → 主设置里那俩全局键可以彻底删掉。
+          // 2026-11-27: 动态改读【角色级】新开关 (原来读全局 enableQzoneActions)
+          //   新开关同时管【后台活动】和【普通聊天回复】两条路 → 主设置里那个全局键可以彻底删掉。
           const chatBgCfg = (window.BgActivityConfig && typeof window.BgActivityConfig.getBgActivityConfig === 'function')
             ? window.BgActivityConfig.getBgActivityConfig(chat)
             : { acts: {} };
@@ -4905,32 +4913,6 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
 -   **转发动态**: \`[{"type": "repost", "postId": 动态ID, "comment": "转发评论"}]\`` : ''}${chatBgActs.qzoneInteract ? `
 -   **评论动态**: \`[{"type": "qzone_comment", "name": "\${chat.originalName}", "postId": 123, "commentText": "评论内容"}]\` (name必须填你自己的本名"\${chat.originalName}"，绝对不能填用户的名字)
 -   **点赞动态**: \`{"type": "qzone_like", "postId": 456}\`` : ''}
-` : '';
-
-          // 新增：判断是否启用查看User手机功能 (2026-11-27 改读角色级 acts.peek)
-          const enableViewMyPhone = !!chatBgActs.peek;
-
-          // 新增：构建查看User手机的prompt部分
-          const viewMyPhonePrompt = enableViewMyPhone ? `
-### D. 查看${myNickname}的手机 (MyPhone)
-你可以主动查看${myNickname}的手机APP，了解TA的生活动态。查看后，你可以根据看到的内容给出感想、询问或关心。
--   **查看手机**: \`{"type": "view_myphone", "apps": ["qq", "album", "taobao", "amap", "browser", "memo", "diary", "music", "app_usage"]}\`
-    - **apps参数说明**:
-      - \`"qq"\`: 查看TA的QQ聊天记录（可能发现TA和别人的聊天）
-      - \`"album"\`: 查看TA的相册（可能发现新照片）
-      - \`"taobao"\`: 查看TA的淘宝订单（可能发现TA买了什么）
-      - \`"amap"\`: 查看TA的高德地图足迹（可能发现TA去了哪里）
-      - \`"browser"\`: 查看TA的浏览器历史（可能发现TA在看什么）
-      - \`"memo"\`: 查看TA的备忘录（可能发现TA的计划）
-      - \`"diary"\`: 查看TA的日记（可能发现TA的心情）
-      - \`"music"\`: 查看TA的音乐播放列表（可能发现TA在听什么歌）
-      - \`"app_usage"\`: 查看TA的APP使用记录（可能发现TA最近在用什么APP）
-      - 或使用 \`"all"\` 查看所有APP
-    - **使用建议**: 根据你的人设和当前情绪，选择性查看。例如：
-      - 如果你是醋坛子，可能会想看TA的QQ聊天
-      - 如果你关心TA，可能会想看TA的淘宝订单，主动给TA报销
-      - 如果你想了解TA的生活，可能会查看相册或地图足迹
-    - **重要**: 查看后的数据是${myNickname}手机的【真实数据】，你必须基于这些真实数据做出反应，不能凭空编造！
 ` : '';
 
           // 月经周期信息注入（如果角色开启了记忆权限）
@@ -5136,7 +5118,6 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             'novelAiImageContext': novelAiImageContext,
             'googleImagenContext': googleImagenContext,
             'qzoneActionsPrompt': qzoneActionsPrompt,
-            'viewMyPhonePrompt': viewMyPhonePrompt,
             'crossChatInstruction': crossChatInstruction,
             'todoInstruction': todoInstruction,
             'stickerContext': stickerContext,
@@ -5145,6 +5126,16 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           };
 
           systemPrompt = replaceTemplateVars(systemPromptTemplate, contextMapSingle);
+
+          // 占卜屋 (2026-12-24): 让主聊天 AI 全程知道这次占卜。
+          //   光写消息不够 —— 消息历史只是"它自己说过的话", 用户追问细节时不一定接得住。
+          //   这一节写进 system prompt, 进行中/结束后都在 (见 modules/tarot-room.js)。
+          try {
+            if (globalThis.TarotRoomState && typeof TarotRoomState.buildPromptSection === 'function') {
+              const _tarotSection = TarotRoomState.buildPromptSection(chat);
+              if (_tarotSection) systemPrompt += '\n\n' + _tarotSection;
+            }
+          } catch (e) { /* 占卜屋没开就别影响主聊天 */ }
 
           // 变量记忆移到 system 最前面 (v0.2.30.5+)
           // 原因:之前塞在 "## 3. 你的长期记忆" 下面,被两个"长期记忆"标题夹住,LLM 注意力掉到中后段
@@ -6394,165 +6385,6 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
 
             continue; // 继续处理下一条指令
           }
-          case 'view_myphone':
-            // 处理查看User手机的请求
-            if (!chat.isGroup && msgData.apps) {
-              const userChat = state.chats[chatId]; // 当前聊天就是User的角色
-              let appsToView = Array.isArray(msgData.apps) ? msgData.apps : [msgData.apps];
-
-              // 如果包含"all"，则查看所有APP
-              if (appsToView.includes('all')) {
-                appsToView = ['qq', 'album', 'taobao', 'amap', 'browser', 'memo', 'diary', 'music', 'app_usage'];
-              }
-
-              let viewResults = [];
-
-              // 遍历要查看的APP
-              for (const app of appsToView) {
-                let appData = null;
-                let appName = '';
-
-                switch (app) {
-                  case 'qq':
-                    appName = 'QQ';
-                    appData = userChat.myPhoneSimulatedQQConversations || [];
-                    if (appData.length > 0) {
-                      const qqSummary = appData.slice(0, 5).map(conv => {
-                        const latestMsg = conv.messages && conv.messages.length > 0
-                          ? conv.messages[conv.messages.length - 1]
-                          : null;
-                        return `- ${conv.name}: ${latestMsg ? latestMsg.content.substring(0, 30) + '...' : '暂无消息'}`;
-                      }).join('\n');
-                      viewResults.push(`**QQ聊天列表** (共${appData.length}个联系人):\n${qqSummary}`);
-                    } else {
-                      viewResults.push(`**QQ聊天列表**: 空的`);
-                    }
-                    break;
-
-                  case 'album':
-                    appName = '相册';
-                    appData = userChat.myPhoneAlbum || [];
-                    if (appData.length > 0) {
-                      const albumSummary = appData.slice(0, 5).map(photo =>
-                        `- ${new Date(photo.timestamp).toLocaleString()}: ${photo.description || '无描述'}`
-                      ).join('\n');
-                      viewResults.push(`**相册** (共${appData.length}张照片):\n${albumSummary}`);
-                    } else {
-                      viewResults.push(`**相册**: 空的`);
-                    }
-                    break;
-
-                  case 'taobao':
-                    appName = '淘宝';
-                    appData = userChat.myPhoneTaobaoHistory || [];
-                    if (appData.length > 0) {
-                      const taobaoSummary = appData.slice(0, 5).map(order =>
-                        `- ${order.productName}: ¥${order.price} (${order.status})`
-                      ).join('\n');
-                      viewResults.push(`**淘宝订单** (共${appData.length}个订单):\n${taobaoSummary}`);
-                    } else {
-                      viewResults.push(`**淘宝订单**: 空的`);
-                    }
-                    break;
-
-                  case 'amap':
-                    appName = '高德地图';
-                    appData = userChat.myPhoneAmapHistory || [];
-                    if (appData.length > 0) {
-                      const amapSummary = appData.slice(0, 5).map(record =>
-                        `- ${new Date(record.timestamp).toLocaleString()}: ${record.location}`
-                      ).join('\n');
-                      viewResults.push(`**高德地图足迹** (共${appData.length}条记录):\n${amapSummary}`);
-                    } else {
-                      viewResults.push(`**高德地图足迹**: 空的`);
-                    }
-                    break;
-
-                  case 'browser':
-                    appName = '浏览器';
-                    appData = userChat.myPhoneBrowserHistory || [];
-                    if (appData.length > 0) {
-                      const browserSummary = appData.slice(0, 5).map(record =>
-                        `- ${new Date(record.timestamp).toLocaleString()}: ${record.title}`
-                      ).join('\n');
-                      viewResults.push(`**浏览器历史** (共${appData.length}条记录):\n${browserSummary}`);
-                    } else {
-                      viewResults.push(`**浏览器历史**: 空的`);
-                    }
-                    break;
-
-                  case 'memo':
-                    appName = '备忘录';
-                    appData = userChat.myPhoneMemos || [];
-                    if (appData.length > 0) {
-                      const memoSummary = appData.slice(0, 5).map(memo =>
-                        `- ${memo.title || '无标题'}: ${memo.content.substring(0, 30)}...`
-                      ).join('\n');
-                      viewResults.push(`**备忘录** (共${appData.length}条):\n${memoSummary}`);
-                    } else {
-                      viewResults.push(`**备忘录**: 空的`);
-                    }
-                    break;
-
-                  case 'diary':
-                    appName = '日记';
-                    appData = userChat.myPhoneDiaries || [];
-                    if (appData.length > 0) {
-                      const diarySummary = appData.slice(0, 3).map(diary =>
-                        `- ${diary.date}: ${diary.content.substring(0, 50)}...`
-                      ).join('\n');
-                      viewResults.push(`**日记** (共${appData.length}篇):\n${diarySummary}`);
-                    } else {
-                      viewResults.push(`**日记**: 空的`);
-                    }
-                    break;
-
-                  case 'music':
-                    appName = '网易云音乐';
-                    appData = userChat.myPhoneMusicPlaylist || [];
-                    if (appData.length > 0) {
-                      const musicSummary = appData.slice(0, 5).map(song =>
-                        `- ${song.title} - ${song.artist}`
-                      ).join('\n');
-                      viewResults.push(`**网易云音乐播放列表** (共${appData.length}首歌):\n${musicSummary}`);
-                    } else {
-                      viewResults.push(`**网易云音乐播放列表**: 空的`);
-                    }
-                    break;
-
-                  case 'app_usage':
-                    appName = 'APP使用记录';
-                    appData = userChat.myPhoneAppUsage || [];
-                    if (appData.length > 0) {
-                      const usageSummary = appData.slice(0, 5).map(record => {
-                        const hours = Math.floor(record.usageTimeMinutes / 60);
-                        const minutes = record.usageTimeMinutes % 60;
-                        let timeString = '';
-                        if (hours > 0) timeString += `${hours}小时`;
-                        if (minutes > 0) timeString += `${minutes}分钟`;
-                        if (!timeString) timeString = '小于1分钟';
-                        return `- ${record.appName} (${record.category || '其他'}): ${timeString}`;
-                      }).join('\n');
-                      viewResults.push(`**APP使用记录** (共${appData.length}条):\n${usageSummary}`);
-                    } else {
-                      viewResults.push(`**APP使用记录**: 空的`);
-                    }
-                    break;
-                }
-              }
-
-              // 将查看结果作为隐藏的系统消息注入到对话中
-              const viewResultMessage = {
-                role: 'system',
-                content: `[系统提示：你查看了${chat.settings.myNickname || '用户'}的手机，以下是真实数据]\n\n${viewResults.join('\n\n')}\n\n[请基于以上真实数据给出你的感想和反应，不要编造内容]`,
-                timestamp: Date.now(),
-                isHidden: true
-              };
-
-              chat.history.push(viewResultMessage);
-              console.log(`📱 AI查看了User手机: ${appsToView.join(', ')}`);
-            }
-            continue;
           case 'update_thoughts':
             if (!chat.isGroup) {
               if (msgData.heartfelt_voice) {
@@ -9086,7 +8918,6 @@ ${linkedContents}
         'novelAiImageContext': '',
         'googleImagenContext': '',
         'qzoneActionsPrompt': '',
-        'viewMyPhonePrompt': '',
         'crossChatInstruction': '',
         'todoInstruction': '',
         'stickerContext': stickerContext,

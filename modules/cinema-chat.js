@@ -496,7 +496,6 @@
       'novelAiImageContext': '',
       'googleImagenContext': '',
       'qzoneActionsPrompt': '',
-      'viewMyPhonePrompt': '',
       'crossChatInstruction': '',
       'todoInstruction': '',
       'bilingualModeContext': '',

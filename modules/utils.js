@@ -609,8 +609,10 @@ const DEFAULT_APP_ICONS = {
     'period-tracker': '',
     'focus-timer': '',
 
+    // 占卜屋 (2026-12-24): 首页第 1 页的「联机」位置换成占卜屋
+    'tarot-room': '',
+
     // 第三页的APP
-    'myphone': '',
     'draw-guess': '',
     'char-generator': '',
     'online-app': '',
@@ -630,24 +632,9 @@ const DEFAULT_APP_ICONS = {
     'usage': '',
     'music': '',
     'bilibili': '',
-    'reddit': '',
-    'ephone': ''
+    'reddit': ''
   };
 
-  const DEFAULT_MYPHONE_ICONS = {
-    'qq': '',
-    'album': '',
-    'browser': '',
-    'taobao': '',
-    'memo': '',
-    'diary': '',
-    'amap': '',
-    'usage': '',
-    'music': '',
-    'settings': '',
-    'records': '',
-    'ephone': ''
-  };
 
   const STICKER_REGEX = /(^https:\/\/i\.postimg\.cc\/.+|^https:\/\/files\.catbox\.moe\/.+|^https?:\/\/sharkpan\.xyz\/.+|^data:image|\.(png|jpg|jpeg|gif|webp)\?.*$|\.(png|jpg|jpeg|gif|webp)$)/i;
 
@@ -728,11 +715,6 @@ var activeCharacterId = null;
 var cphoneRenderedCount = 0;
 var cphoneActiveConversationType = null;
 var isLoadingMoreCphoneMessages = false;
-
-// MyPhone 相关
-var myphoneRenderedCount = 0;
-var myphoneActiveConversationIndex = null;
-var isLoadingMoreMyPhoneMessages = false;
 
 // 查看状态
 var activeDiaryForViewing = null;

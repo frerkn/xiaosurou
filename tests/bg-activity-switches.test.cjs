@@ -164,8 +164,6 @@ function staticCheck() {
   const fnBody = aiGroup.slice(fnStart, fnEnd > 0 ? fnEnd : undefined);
 
   // ② 抠出这个函数 switch 里所有的 case 动作类型
-  //    ⚠️ 函数体里还有 view_myphone 那个【内层 switch】(case 'qq' / 'album' / ...),
-  //    它 switch 的是 app 名不是 action.type —— 必须按大括号深度只取外层。
   const caseTypes = new Set();
   const swIdx = fnBody.indexOf('switch (action.type) {');
   if (swIdx >= 0) {
@@ -212,11 +210,11 @@ function staticCheck() {
   // ⑥ 十个开关都要有对应动作 (clearCart 走的是非 LLM 通道, 例外)
   const expected = {
     msg: 'msg', call: 'call', avatar: 'avatar', sing: 'sing', buy: 'buy',
-    peek: 'peek', qzonePost: 'qzonePost', qzoneInteract: 'qzoneInteract', qzoneDelete: 'qzoneDelete'
+    qzonePost: 'qzonePost', qzoneInteract: 'qzoneInteract', qzoneDelete: 'qzoneDelete'
   };
   const values = new Set(Object.values(mapEntries));
   const noAct = Object.keys(expected).filter(k => !values.has(k));
-  check('9 个走 LLM 的开关都有动作类型挂在表里 (clearCart 不走 LLM)',
+  check('8 个走 LLM 的开关都有动作类型挂在表里 (clearCart 不走 LLM)',
     noAct.length === 0, noAct.length ? '缺: ' + noAct.join(', ') : '');
 
   // ⑦ 迁移逻辑不许再硬编码那五项 = true
@@ -262,7 +260,6 @@ const ALL_ACTIONS = [
   { type: 'change_avatar', name: '测试头像' },
   { type: 'sing_song', title: '测试歌', prompt: '流行' },
   { type: 'buy_item', item_name: '测试礼物', price: 1, reason: '想买' },
-  { type: 'view_myphone', apps: ['qq'] },
   { type: 'qzone_post', postType: 'shuoshuo', content: '测试动态' },
   { type: 'repost', postId: 999999, comment: '转' },
   { type: 'qzone_like', postId: 999999 },
@@ -561,7 +558,7 @@ async function browserCheck() {
       const chat = window.__installChat();
       chat.settings.bgActivity.acts = {
         msg: true, call: true, avatar: true, sing: true, buy: true,
-        clearCart: true, peek: true, qzonePost: true, qzoneInteract: true, qzoneDelete: true
+        clearCart: true, qzonePost: true, qzoneInteract: true, qzoneDelete: true
       };
       chat.history = [];
       chat.status = { text: '', isBusy: false };
@@ -629,7 +626,7 @@ async function browserCheck() {
             enabled: true, cooldownMinutes: 15, blockCooldownHours: 1,
             acts: {
               msg: true, call: true, avatar: true, sing: true, buy: true,
-              clearCart: false, peek: false,
+              clearCart: false,
               qzonePost: false, qzoneInteract: false, qzoneDelete: false
             }
             // actsVersion 缺失 = 老版迁移出来的

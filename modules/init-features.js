@@ -3,7 +3,7 @@
 // 功能模块：init() 函数后半段
 // 从 init-and-state.js 约 10164~17200 行拆分
 // 包含：提示音设置、壁纸设置、外观保存、贴纸分类、
-//       角色手机功能（CPhone/MYphone）、快捷回复、
+//       角色手机功能（CPhone）、快捷回复、
 //       旁白功能、真心话游戏、一起看电影功能（含播放列表、影视搜索）、
 //       阅读室功能、你画我猜功能、预设管理功能、
 //       狼人杀功能、锁屏/更新检查等收尾初始化前的所有事件绑定
@@ -298,7 +298,6 @@ window.initFeatures = function(state, db) {
       newWallpaperBase64 = null;
       applyAppIcons();
       applyCPhoneAppIcons();
-      applyMyPhoneAppIconsGlobal();
       applyGlobalCss(state.globalSettings.globalCss);
       applyStatusBarVisibility();
       initLockScreen();
@@ -350,21 +349,6 @@ window.initFeatures = function(state, db) {
     });
 
 
-    document.getElementById('upload-myphone-bg-url-btn').addEventListener('click', async () => {
-      const url = await showCustomPrompt("网络图片 (MYphone)", "请输入MYphone的背景图片URL", "", "url");
-      if (url && url.trim()) {
-
-        state.globalSettings.myphoneWallpaper = url.trim();
-
-        renderWallpaperScreen();
-        applyMyPhoneWallpaper();
-      } else if (url !== null) {
-        alert("请输入有效的URL。");
-      }
-    });
-
-
-
     // 重置主屏幕壁纸
     document.getElementById('reset-ephone-bg-btn').addEventListener('click', async () => {
       const confirmed = await showCustomConfirm("重置确认", "确定要重置主屏幕壁纸为默认吗？");
@@ -383,17 +367,6 @@ window.initFeatures = function(state, db) {
         state.globalSettings.cphoneWallpaper = '';
         renderWallpaperScreen();
         await showCustomAlert("已重置", "CPhone壁纸已恢复为默认（白色）！");
-      }
-    });
-
-    // 重置MYphone壁纸
-    document.getElementById('reset-myphone-bg-btn').addEventListener('click', async () => {
-      const confirmed = await showCustomConfirm("重置确认", "确定要重置MYphone壁纸为默认吗？");
-      if (confirmed) {
-        state.globalSettings.myphoneWallpaper = '';
-        renderWallpaperScreen();
-        applyMyPhoneWallpaper();
-        await showCustomAlert("已重置", "MYphone壁纸已恢复为默认（白色）！");
       }
     });
 
@@ -621,427 +594,6 @@ window.initFeatures = function(state, db) {
     document.getElementById('regenerate-char-music-btn').addEventListener('click', () => runCPhoneInternalRefresh('music', handleGenerateSimulatedMusic));
     document.getElementById('close-char-music-player-btn').addEventListener('click', closeCharMusicPlayer);
 
-    // MY Phone 重新生成按钮事件监听
-    document.getElementById('regenerate-myphone-qq-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的模拟聊天记录...");
-      try {
-        await handleGenerateMyPhoneQQ();
-        renderMyPhoneSimulatedQQ();
-        showCustomAlert("完成", "我的QQ聊天记录已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    // MY Phone QQ 添加按钮事件监听
-    document.getElementById('add-myphone-qq-btn')?.addEventListener('click', () => {
-      showMyPhoneAddContactDialog();
-    });
-
-    // MY Phone 添加联系人选择弹窗按钮
-    document.getElementById('myphone-manual-create-btn')?.addEventListener('click', () => {
-      manualCreateMyPhoneContact();
-    });
-
-    document.getElementById('myphone-import-from-main-btn')?.addEventListener('click', () => {
-      showImportMainScreenCharacters();
-    });
-
-    document.getElementById('cancel-myphone-add-choice-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-choice-modal')?.classList.remove('visible');
-    });
-
-    // MY Phone 导入角色弹窗按钮
-    document.getElementById('select-all-myphone-import')?.addEventListener('change', (e) => {
-      const isChecked = e.target.checked;
-      document.querySelectorAll('.myphone-import-checkbox').forEach(cb => {
-        cb.checked = isChecked;
-      });
-    });
-
-    document.getElementById('confirm-myphone-import-btn')?.addEventListener('click', () => {
-      importSelectedCharacters();
-    });
-
-    document.getElementById('cancel-myphone-import-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-import-characters-modal')?.classList.remove('visible');
-    });
-
-    // MY Phone 联系人设置按钮
-    document.getElementById('myphone-conversation-settings-btn')?.addEventListener('click', () => {
-      openMyPhoneContactSettings();
-    });
-
-    // MY Phone 设置界面按钮
-    document.getElementById('back-to-myphone-conversation-btn')?.addEventListener('click', async () => {
-      const index = window.currentMyPhoneConversationIndex;
-      if (index !== undefined) {
-        await openMyPhoneConversation(index);
-      }
-    });
-
-    document.getElementById('myphone-change-avatar-btn')?.addEventListener('click', () => {
-      changeMyPhoneContactAvatar();
-    });
-
-    document.getElementById('myphone-save-contact-settings-btn')?.addEventListener('click', () => {
-      saveMyPhoneContactSettings();
-    });
-
-    document.getElementById('myphone-add-message-btn')?.addEventListener('click', () => {
-      addMyPhoneMessage();
-    });
-
-    // MyPhone 锁屏设置事件监听
-    document.getElementById('myphone-lock-screen-toggle')?.addEventListener('change', async (e) => {
-      if (!activeMyPhoneCharacterId) return;
-      const char = state.chats[activeMyPhoneCharacterId];
-      if (!char) return;
-
-      const detail = document.getElementById('myphone-lock-screen-settings-detail');
-      if (detail) {
-        detail.style.display = e.target.checked ? 'block' : 'none';
-      }
-
-      char.settings.myPhoneLockScreenEnabled = e.target.checked;
-      await db.chats.put(char);
-    });
-
-    document.getElementById('myphone-lock-screen-password-input')?.addEventListener('change', async (e) => {
-      if (!activeMyPhoneCharacterId) return;
-      const char = state.chats[activeMyPhoneCharacterId];
-      if (!char) return;
-
-      const password = e.target.value.trim();
-      if (password && password.length !== 4) {
-        showCustomAlert('提示', '密码必须是4位数字');
-        e.target.value = char.settings.myPhoneLockScreenPassword || '';
-        return;
-      }
-
-      if (password && !/^\d{4}$/.test(password)) {
-        showCustomAlert('提示', '密码必须是4位数字');
-        e.target.value = char.settings.myPhoneLockScreenPassword || '';
-        return;
-      }
-
-      char.settings.myPhoneLockScreenPassword = password;
-      await db.chats.put(char);
-
-      if (password) {
-        showCustomAlert('成功', '锁屏密码已设置');
-      }
-    });
-
-    // MY Phone QQ 对话消息点击事件监听（图片、语音、转账）
-    document.getElementById('myphone-conversation-messages')?.addEventListener('click', async (e) => {
-      // 1. 处理 AI 生成的图片点击 - 显示描述
-      const aiImage = e.target.closest('.ai-generated-image');
-      if (aiImage) {
-        const description = aiImage.dataset.description;
-        if (description) {
-          showCustomAlert('照片描述', description);
-        }
-        return;
-      }
-
-      // 2. 处理语音消息点击 - 显示/隐藏文字
-      const voiceBody = e.target.closest('.voice-message-body[data-text]');
-      if (voiceBody) {
-        const bubble = voiceBody.closest('.message-bubble');
-        if (!bubble) return;
-
-        const transcriptEl = bubble.querySelector('.voice-transcript');
-        const text = decodeURIComponent(voiceBody.dataset.text);
-
-        if (transcriptEl.style.display === 'block') {
-          // 隐藏文字
-          transcriptEl.style.display = 'none';
-        } else {
-          // 显示文字
-          transcriptEl.textContent = text;
-          transcriptEl.style.display = 'block';
-        }
-        return;
-      }
-
-      // 3. 处理转账点击 - 显示接收/拒绝弹窗
-      const bubble = e.target.closest('.message-bubble');
-      if (bubble && bubble.classList.contains('ai') && bubble.classList.contains('is-transfer') && bubble.dataset.status === 'pending') {
-        const timestamp = parseInt(bubble.dataset.timestamp);
-        if (!isNaN(timestamp)) {
-          // 显示转账操作弹窗
-          showMyPhoneTransferActionModal(timestamp);
-        }
-        return;
-      }
-    });
-
-    // MY Phone QQ 对话滚动加载事件监听
-    const myphoneConversationMessages = document.getElementById('myphone-conversation-messages');
-    if (myphoneConversationMessages) {
-      const myphoneScrollHandler = () => {
-        // 只有在查看真实对话（index === -1）时才支持滚动加载
-        if (myphoneActiveConversationIndex !== -1) {
-          return;
-        }
-
-        // 滚动到顶部时加载更多消息
-        if (myphoneConversationMessages.scrollTop < 1 && !isLoadingMoreMyPhoneMessages) {
-          const char = state.chats[activeMyPhoneCharacterId];
-          if (!char) return;
-
-          const totalMessages = char.history.filter(m => !m.isHidden).length;
-
-          if (totalMessages > myphoneRenderedCount) {
-            loadMoreMyPhoneMessages();
-          }
-        }
-      };
-
-      myphoneConversationMessages.addEventListener('scroll', myphoneScrollHandler);
-    }
-
-    document.getElementById('regenerate-myphone-album-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的相册...");
-      try {
-        await handleGenerateMyPhoneAlbum();
-        renderMyPhoneAlbum();
-        showCustomAlert("完成", "我的相册已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    document.getElementById('regenerate-myphone-browser-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的浏览记录...");
-      try {
-        await handleGenerateMyPhoneBrowserHistory();
-        renderMyPhoneBrowserHistory();
-        showCustomAlert("完成", "我的浏览记录已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    document.getElementById('regenerate-myphone-taobao-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的淘宝记录...");
-      try {
-        await handleGenerateMyPhoneTaobao();
-        renderMyPhoneTaobao();
-        showCustomAlert("完成", "我的淘宝记录已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    document.getElementById('regenerate-myphone-memo-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的备忘录...");
-      try {
-        await handleGenerateMyPhoneMemos();
-        renderMyPhoneMemoList();
-        showCustomAlert("完成", "我的备忘录已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    document.getElementById('regenerate-myphone-diary-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的日记...");
-      try {
-        await handleGenerateMyPhoneDiaries();
-        renderMyPhoneDiaryList();
-        showCustomAlert("完成", "我的日记已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    document.getElementById('regenerate-myphone-amap-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的足迹...");
-      try {
-        await handleGenerateMyPhoneAmap();
-        renderMyPhoneAmap();
-        showCustomAlert("完成", "我的足迹已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    document.getElementById('regenerate-myphone-usage-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的APP使用记录...");
-      try {
-        await handleGenerateMyPhoneAppUsage();
-        renderMyPhoneAppUsage();
-        showCustomAlert("完成", "我的APP使用记录已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    document.getElementById('regenerate-myphone-music-btn')?.addEventListener('click', async () => {
-      showCustomAlert("正在执行...", "正在生成我的音乐歌单...");
-      try {
-        await handleGenerateMyPhoneMusic();
-        renderMyPhoneMusicScreen();
-        showCustomAlert("完成", "我的音乐歌单已生成！");
-      } catch (error) {
-        showCustomAlert("错误", "生成失败：" + error.message);
-      }
-    });
-
-    // MY Phone 手动添加按钮事件监听
-    document.getElementById('add-myphone-album-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-album-modal')?.classList.add('visible');
-    });
-
-    document.getElementById('add-myphone-browser-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-browser-modal')?.classList.add('visible');
-    });
-
-    document.getElementById('add-myphone-taobao-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-taobao-modal')?.classList.add('visible');
-    });
-
-    document.getElementById('add-myphone-diary-btn')?.addEventListener('click', () => {
-      const today = new Date().toISOString().split('T')[0];
-      document.getElementById('myphone-diary-date-input').value = today;
-      document.getElementById('myphone-add-diary-modal')?.classList.add('visible');
-    });
-
-    document.getElementById('add-myphone-memo-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-memo-modal')?.classList.add('visible');
-    });
-
-    document.getElementById('add-myphone-amap-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-amap-modal')?.classList.add('visible');
-    });
-
-    document.getElementById('add-myphone-usage-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-usage-modal')?.classList.add('visible');
-    });
-
-    document.getElementById('add-myphone-music-btn')?.addEventListener('click', () => {
-      // 重置为本地文件模式
-      document.getElementById('myphone-music-source-select').value = 'local';
-      toggleMyPhoneMusicInputs();
-      document.getElementById('myphone-add-music-modal')?.classList.add('visible');
-    });
-
-    // 监听添加方式切换
-    document.getElementById('myphone-music-source-select')?.addEventListener('change', toggleMyPhoneMusicInputs);
-
-    // MY Phone 删除按钮事件监听
-    document.getElementById('delete-myphone-qq-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('qq');
-    });
-
-    document.getElementById('delete-myphone-album-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('album');
-    });
-
-    document.getElementById('delete-myphone-browser-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('browser');
-    });
-
-    document.getElementById('delete-myphone-taobao-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('taobao');
-    });
-
-    document.getElementById('delete-myphone-memo-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('memo');
-    });
-
-    document.getElementById('delete-myphone-diary-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('diary');
-    });
-
-    document.getElementById('delete-myphone-usage-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('usage');
-    });
-
-    document.getElementById('delete-myphone-music-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('music');
-    });
-
-    document.getElementById('delete-myphone-amap-btn')?.addEventListener('click', () => {
-      toggleMyPhoneDeleteMode('amap');
-    });
-
-    // 一起听歌曲全选功能
-    document.getElementById('myphone-yiqiting-select-all')?.addEventListener('change', (e) => {
-      const checkboxes = document.querySelectorAll('.yiqiting-song-checkbox');
-      checkboxes.forEach(checkbox => {
-        checkbox.checked = e.target.checked;
-      });
-    });
-
-    // MY Phone 模态框取消按钮
-    document.getElementById('cancel-myphone-album-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-album-modal')?.classList.remove('visible');
-    });
-
-    document.getElementById('cancel-myphone-browser-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-browser-modal')?.classList.remove('visible');
-    });
-
-    document.getElementById('cancel-myphone-taobao-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-taobao-modal')?.classList.remove('visible');
-    });
-
-    document.getElementById('cancel-myphone-diary-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-diary-modal')?.classList.remove('visible');
-    });
-
-    document.getElementById('cancel-myphone-memo-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-memo-modal')?.classList.remove('visible');
-    });
-
-    document.getElementById('cancel-myphone-amap-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-amap-modal')?.classList.remove('visible');
-    });
-
-    document.getElementById('cancel-myphone-usage-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-usage-modal')?.classList.remove('visible');
-    });
-
-    document.getElementById('cancel-myphone-music-btn')?.addEventListener('click', () => {
-      document.getElementById('myphone-add-music-modal')?.classList.remove('visible');
-    });
-
-    // MY Phone 模态框保存按钮
-    document.getElementById('save-myphone-album-btn')?.addEventListener('click', () => {
-      saveMyPhoneAlbum();
-    });
-
-    document.getElementById('save-myphone-browser-btn')?.addEventListener('click', () => {
-      saveMyPhoneBrowser();
-    });
-
-    document.getElementById('save-myphone-taobao-btn')?.addEventListener('click', () => {
-      saveMyPhoneTaobao();
-    });
-
-    document.getElementById('save-myphone-diary-btn')?.addEventListener('click', () => {
-      saveMyPhoneDiary();
-    });
-
-    document.getElementById('save-myphone-memo-btn')?.addEventListener('click', () => {
-      saveMyPhoneMemo();
-    });
-
-    document.getElementById('save-myphone-amap-btn')?.addEventListener('click', () => {
-      saveMyPhoneAmap();
-    });
-
-    document.getElementById('save-myphone-usage-btn')?.addEventListener('click', () => {
-      saveMyPhoneUsage();
-    });
-
-    document.getElementById('save-myphone-music-btn')?.addEventListener('click', () => {
-      saveMyPhoneMusic();
-    });
-
     // 旧豆瓣详情按钮（已删除）
 
     document.getElementById('cphone-wallpaper-upload-input').addEventListener('change', async (event) => {
@@ -1071,33 +623,6 @@ window.initFeatures = function(state, db) {
       event.target.value = null; // 清空 input
     });
 
-    document.getElementById('myphone-wallpaper-upload-input').addEventListener('change', async (event) => {
-      const file = event.target.files[0];
-      if (file) {
-        const dataUrl = await new Promise((res) => {
-          const reader = new FileReader();
-          reader.onload = () => res(reader.result);
-          reader.readAsDataURL(file);
-        });
-
-        // 1. 立即保存和显示
-        state.globalSettings.myphoneWallpaper = dataUrl;
-        renderWallpaperScreen(); // This will update the preview
-        applyMyPhoneWallpaper(); // Apply to actual screen
-        await showCustomAlert("成功", "MYphone 壁纸已更新！\n\n图片将在后台静默上传到图床... (保存设置后生效)");
-
-        // 2. 启动静默上传
-        (async () => {
-          await silentlyUpdateDbUrl(
-            db.globalSettings,
-            'main',
-            'myphoneWallpaper',
-            dataUrl
-          );
-        })();
-      }
-      event.target.value = null; // 清空 input
-    });
 
 
 
@@ -1111,15 +636,6 @@ window.initFeatures = function(state, db) {
       }
     });
 
-    document.getElementById('myphone-icon-settings-grid').addEventListener('click', (e) => {
-      if (e.target.classList.contains('change-icon-btn')) {
-        const item = e.target.closest('.icon-setting-item');
-        const iconId = item.dataset.iconId;
-        if (iconId) {
-          handleIconChange(iconId, 'myphone', item);
-        }
-      }
-    });
     document.getElementById('import-appearance-btn').addEventListener('click', () => {
       document.getElementById('import-appearance-input').click();
     });
@@ -2210,6 +1726,8 @@ window.initFeatures = function(state, db) {
     // ============================================================
     (function applyChatActionLabels() {
       const LABELS = {
+        // 2026-12-24: 占卜屋快捷入口 (图标下面的中文名)
+        'tarot-room-btn': '占卜屋',
         'open-cinema-sandbox-btn': '影院',
         'open-sticker-panel-btn': '表情',
         'upload-image-btn': '图片',

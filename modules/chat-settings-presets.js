@@ -27,8 +27,6 @@
         ? JSON.parse(JSON.stringify(window.BgActivityConfig.getBgActivityConfig(chat)))
         : null,
       allowAutoCartClear: chat.settings.allowAutoCartClear || false,
-      viewMyPhoneInBackground: chat.settings.viewMyPhoneInBackground || null,
-      viewMyPhoneChance: chat.settings.viewMyPhoneChance || null,
       groupBackgroundActivity: chat.settings.groupBackgroundActivity || false,
       actionCooldownMinutes: chat.settings.actionCooldownMinutes || 60,
       groupActionCooldownMinutes: chat.settings.groupActionCooldownMinutes || 30,

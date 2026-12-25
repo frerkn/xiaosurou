@@ -5,12 +5,10 @@
 //   改造前, 后台活动的开关散在 4 个存储里:
 //     · 全局 state.globalSettings
 //         enableBackgroundActivity / backgroundActivityInterval / blockCooldownHours
-//         enableQzoneActions / enableViewMyPhone / enableViewMyPhoneInBackground
-//         viewMyPhoneChance
+//         enableQzoneActions
 //     · 角色级 chat.settings
 //         enableBackgroundActivity / actionCooldownMinutes / enableAutoCartClear
-//         enableQzoneActions / enableViewMyPhone / enableViewMyPhoneInBackground
-//         viewMyPhoneChance
+//         enableQzoneActions
 //     · NPC 级 db.npcs.enableBackgroundActivity
 //     · 情侣空间 localStorage: 13 个功能 × 4 个开关 = 52 个
 //   → 光「一个角色」的影响面就散在 3 处、约 67 个开关, 用户根本找不到在哪设。
@@ -35,7 +33,6 @@
     sing:          { label: '主动唱歌',     desc: '后台给你唱一首歌' },
     buy:           { label: '亲属卡购物',   desc: '用你的亲属卡额度买东西' },
     clearCart:     { label: '帮我清购物车', desc: '用自己的余额帮你清空购物车' },
-    peek:          { label: '偷看我的手机', desc: '后台偷看你的手机 APP (QQ/相册/淘宝/高德…)' },
     qzonePost:     { label: '发自己的动态', desc: '发说说、发文字图、转发别人的动态' },
     qzoneInteract: { label: '互动别人的动态', desc: '评论、回复、点赞别人的动态' },
     qzoneDelete:   { label: '删自己的旧动态', desc: '觉得某条动态过时了, 自己删掉' }
@@ -147,7 +144,6 @@
       blockCooldownHours: 1,
       acts: defaultActs(),
       actsVersion: ACTS_VERSION,
-      peekChance: null,
       couple: defaultCouple()
     };
   }
@@ -160,9 +156,6 @@
     const g = globalSettings();
 
     const qzone = pickCharOrGlobal(s.enableQzoneActions, g.enableQzoneActions) === true;
-    const peek = pickCharOrGlobal(s.enableViewMyPhone, g.enableViewMyPhone) === true;
-    const rawChance = pickCharOrGlobal(s.viewMyPhoneChance, g.viewMyPhoneChance);
-    const peekChance = (typeof rawChance === 'number' && rawChance >= 0) ? rawChance : null;
 
     const acts = defaultActs();
     // 🔴 2026-11-29 修: 这里原来把 msg / call / avatar / sing / buy 五项【硬编码成 true】,
@@ -174,7 +167,6 @@
     //   (已经迁移过的老角色, 那 5 项的脏数据由下面 getBgActivityConfig 里的
     //    actsVersion 一次性自愈来清 —— 这里只管【还没迁移过】的角色)
     acts.clearCart = !!s.enableAutoCartClear;
-    acts.peek = peek;
     acts.qzonePost = qzone;
     acts.qzoneInteract = qzone;
     // 旧代码里「删自己的动态」写在 qzone 开关模板【外面】= 越权常开。
@@ -197,7 +189,6 @@
       acts: acts,
       // ★ 2026-11-29: 打上新版本标记 → 以后不会再被当成"老版脏数据"重置。
       actsVersion: ACTS_VERSION,
-      peekChance: peekChance,
       couple: migrateLegacyCouple(chat)
     };
   }
@@ -285,7 +276,6 @@
     if (typeof cfg.enabled !== 'boolean') cfg.enabled = false;
     if (typeof cfg.cooldownMinutes !== 'number' || cfg.cooldownMinutes <= 0) cfg.cooldownMinutes = 15;
     if (typeof cfg.blockCooldownHours !== 'number' || cfg.blockCooldownHours <= 0) cfg.blockCooldownHours = 1;
-    if (cfg.peekChance !== null && (typeof cfg.peekChance !== 'number' || cfg.peekChance < 0)) cfg.peekChance = null;
     if (!cfg.couple || typeof cfg.couple !== 'object') cfg.couple = defaultCouple();
     else {
       if (typeof cfg.couple.enabled !== 'boolean') cfg.couple.enabled = false;
