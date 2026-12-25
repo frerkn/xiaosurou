@@ -2816,6 +2816,12 @@ export class RoomScene extends Phaser.Scene {
       this.releaseActorSlot(actor);
     }
     this.restoreActorFootAnchor(actor);
+    // ⚠️ 2026-12-25 紧急修复 (用户实测: 男娃走到画面最下方就再也挪不动了)
+    //   角色当前格在墙里 / 房间外时, 必须先【瞬移】脱困, 不能「走过去」:
+    //   角色 sprite 被 setCollideWorldBounds 夹在物理边界 (1600), 而墙 collider 在
+    //   边界内侧 —— 想走到最近的合法格必须先穿墙, 被 collider 挡住,
+    //   updateActor 里 distance 永远不收敛 → 走路动画一直播 = 「原地踏步」。
+    this.escapeToWalkable(actor);
     const current = { ...actor.state.position };
     const nextPath = this.findPath(current, target);
 
@@ -2858,27 +2864,76 @@ export class RoomScene extends Phaser.Scene {
    * 找不到 (整间房都被占满) 时返回 null。
    */
   nearestWalkableTile(start) {
-    const seen = new Set([this.tileKey(start.x, start.y)]);
-    const queue = [{ x: start.x, y: start.y }];
+    if (!start) return null;
+    // ⚠️ 2026-12-25 探针实测 (probe_room_bounds.mjs): 起点在地图外时 (如 y=102, 地图只有
+    //   0..99 行), 四邻全是越界点 → BFS 一步都走不出去 → 返回 null → 角色永久卡死。
+    //   所以先把起点【夹回合法范围】再 BFS; 夹完如果是墙, BFS 会继续往外找。
+    const startX = Math.min(Math.max(0, Math.round(Number(start.x) || 0)), this.map.width - 1);
+    const startY = Math.min(Math.max(0, Math.round(Number(start.y) || 0)), this.map.height - 1);
+    const seen = new Set([this.tileKey(startX, startY)]);
+    const queue = [{ x: startX, y: startY }];
     const neighbors = [
       { x: 0, y: -1 },
       { x: -1, y: 0 },
       { x: 1, y: 0 },
       { x: 0, y: 1 },
     ];
-    while (queue.length) {
+    // 上限 = 整张地图格子数, 防意外死循环
+    const maxSteps = this.map.width * this.map.height;
+    let steps = 0;
+    while (queue.length && steps < maxSteps) {
       const current = queue.shift();
+      steps += 1;
       for (const offset of neighbors) {
         const next = { x: current.x + offset.x, y: current.y + offset.y };
         const key = this.tileKey(next.x, next.y);
         if (seen.has(key)) continue;
-        if (next.x < 0 || next.y < 0 || next.x >= this.map.width || next.y >= this.map.height) continue;
+        const inside = next.x >= 0 && next.y >= 0
+          && next.x < this.map.width && next.y < this.map.height;
         seen.add(key);
-        if (this.isWalkable(next.x, next.y)) return next;
-        queue.push(next);
+        if (inside && this.isWalkable(next.x, next.y)) return next;
+        if (inside) queue.push(next);
       }
     }
     return null;
+  }
+
+  /**
+   * 角色当前格在【墙里 / 房间外】时, 直接瞬移到最近的可走格。
+   *
+   * ⚠️ 2026-12-25 用户实测 bug (紧急):
+   *   「主 AI 男娃突然走到了画面下方, 然后就一直卡在那个位置挪不了了,
+   *     怎么走都在那原地踏步。家具挪开也走不了。」
+   *
+   *   根因链 (home 房间):
+   *     · home 地图 100×100 格, 可走区只到 y=97 —— y=98 / y=99 整行都是墙砖。
+   *     · 角色被放到 y=100 (越界), tileCenter 给到世界 y=1608, 而房间只有 1600 高。
+   *     · sprite 有 setCollideWorldBounds(true) → body 被夹在 1600;
+   *       墙 collider 在 y<1600 那一侧 —— 角色想走到最近的合法格 (65,97)
+   *       必须先【穿过墙】, 被 collider 挡住。
+   *     · updateActor 里 distance 永远 > arrivalDistance → 走路动画一直播
+   *       = 用户看到的「原地踏步」, 且点哪儿都没反应。
+   *
+   *   所以: 当前位置不可走时不能「走过去」, 必须【瞬移】脱困。
+   *   放在 moveCharacter 开头, 每次寻路前先救一次。
+   *
+   * @returns {boolean} 是否真的做了瞬移
+   */
+  escapeToWalkable(actor) {
+    const pos = actor?.state?.position;
+    if (!pos || !actor.sprite) return false;
+    const x = Math.round(pos.x);
+    const y = Math.round(pos.y);
+    if (this.isWalkable(x, y)) return false;
+    const nearest = this.nearestWalkableTile({ x, y });
+    if (!nearest) return false;
+    actor.path = [];
+    actor.sprite.setVelocity(0, 0);
+    actor.state.position = { x: nearest.x, y: nearest.y };
+    const center = this.tileCenter(nearest);
+    this.setActorPosition(actor, center.x, center.y);
+    this.publishState();
+    return true;
   }
 
   findPath(start, target) {
@@ -2937,7 +2992,23 @@ export class RoomScene extends Phaser.Scene {
   isWalkable(x, y) {
     if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
     const wall = this.wallLayer.getTileAt(x, y);
-    return (!wall || wall.index < 0) && !this.furnitureTiles.has(this.tileKey(x, y));
+    if (wall && wall.index >= 0) return false;
+    if (this.furnitureTiles.has(this.tileKey(x, y))) return false;
+    // ⚠️ 2026-12-25 其他房间排查 (用户:「其他房间也都检查一下」):
+    //   占位 tilemap 一律 100×100 (garden 125×100), 但 bedroom/study/bathroom 的
+    //   **物理世界 bounds** 只有 currentDimensions 那么大 (如 bedroom 1345×1310 =
+    //   84×81 格)。地图里「没画墙」的格子可能在物理边界外 —— 寻路算得过去,
+    //   角色却被 setCollideWorldBounds 夹住, 表现同样是「原地踏步」。
+    //   所以这里再按物理边界筛一道: 格子中心落在物理世界外 = 不可走。
+    const bounds = this.physics?.world?.bounds;
+    if (bounds) {
+      const cx = x * TILE_SIZE + TILE_SIZE * 0.5;
+      const cy = y * TILE_SIZE + TILE_SIZE * 0.5;
+      if (cx < bounds.left || cy < bounds.top || cx > bounds.right || cy > bounds.bottom) {
+        return false;
+      }
+    }
+    return true;
   }
 
   finishMovement(actor) {
@@ -4475,7 +4546,7 @@ export class RoomScene extends Phaser.Scene {
 
   stopActorForBuilding(actor) {
     if (actor.path.length === 0) return;
-    const tile = this.map.worldToTileXY(actor.sprite.x, actor.sprite.y, true);
+    const tile = this.sanitizeTile(this.map.worldToTileXY(actor.sprite.x, actor.sprite.y, true));
     const center = this.tileCenter(tile);
     actor.path = [];
     actor.sprite.setVelocity(0, 0).setPosition(center.x, center.y);
@@ -4512,11 +4583,11 @@ export class RoomScene extends Phaser.Scene {
     if (actor.state.action === "idle" || actor.state.action === "walking") {
       // 站着或走着: 位置归到当前所在的格 (可能停在两格中间)。
       const layout = this.layoutForActor(actor);
-      const tile = this.map.worldToTileXY(
+      const tile = this.sanitizeTile(this.map.worldToTileXY(
         actor.sprite.x - layout.dx,
         actor.sprite.y - layout.dy,
         true,
-      );
+      ));
       const center = this.tileCenter(tile);
       this.setActorPosition(actor, center.x, center.y);
       actor.state.position = { x: tile.x, y: tile.y };
@@ -5649,6 +5720,9 @@ export class RoomScene extends Phaser.Scene {
     this.releaseActorSlot(actor);
     actor.state.position = { ...remote.position };
     actor.state.direction = remote.direction ?? actor.state.direction;
+    // 2026-12-25: SSE 直接下发越界坐标时也要救 —— 不救的话角色被放到墙外,
+    //   下一次 moveCharacter 才会脱困, 中间这段时间它是「卡住」的状态。
+    this.escapeToWalkable(actor);
     const center = this.tileCenter(actor.state.position);
     this.setActorPosition(actor, center.x, center.y);
     // 阶段 9 (2026-09-23): enter 分支检测已搬到 main 分支 (movement?.target 为真时也覆盖 enter),
@@ -5803,6 +5877,37 @@ export class RoomScene extends Phaser.Scene {
       x: tile.x * TILE_SIZE + TILE_SIZE / 2,
       y: tile.y * TILE_SIZE + TILE_SIZE / 2,
     };
+  }
+
+  /**
+   * 把格子坐标夹回房间合法范围 (0 .. width-1 / 0 .. height-1)。
+   *
+   * ⚠️ 2026-12-25 用户实测 bug 的根源之一 —— 【世界坐标合法 ≠ 格子坐标合法】:
+   *   角色 sprite 有 setCollideWorldBounds(true), 会被夹在物理世界边界 (1600)。
+   *   而 worldToTileXY(1600) 算出来是第 100 格 —— home 可走区只到 y=97,
+   *   y=98 / y=99 整行是墙, y=100 是越界。
+   *   于是「站在世界边界上」被翻译成「站在第 100 格」, 角色落到墙外,
+   *   之后 moveCharacter 走不出去 (墙 collider 挡着) → 永久卡死。
+   *
+   *   所有 worldToTileXY 的结果都要过这一道。
+   */
+  clampTileToRoom(tile) {
+    if (!tile) return null;
+    return {
+      x: Math.min(Math.max(0, Math.round(tile.x)), this.map.width - 1),
+      y: Math.min(Math.max(0, Math.round(tile.y)), this.map.height - 1),
+    };
+  }
+
+  /**
+   * 把 worldToTileXY 的结果变成【真正可走的格子】。
+   *   先夹回房间范围, 夹完还在墙里/家具上就再找最近的可走格。
+   */
+  sanitizeTile(tile) {
+    const clamped = this.clampTileToRoom(tile);
+    if (!clamped) return null;
+    if (this.isWalkable(clamped.x, clamped.y)) return clamped;
+    return this.nearestWalkableTile(clamped) ?? clamped;
   }
 
   tileKey(x, y) {
