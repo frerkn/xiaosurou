@@ -24,7 +24,7 @@
 
   // 2026-12-25: bump 到 0.1.15 —— 小屋侧 room-garden-night.js 加了「夜里窗户/落地门变黑」,
   //   沙盒壳要重新拉一次才会带上新的脚本版本号。
-  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.15';
+  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.19';
   var frame = null;
   var ready = false;
   var visible = false;

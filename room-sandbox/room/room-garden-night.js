@@ -9,19 +9,29 @@
  *     · 两盏路灯点起暖光晕 (光晕是代码画的, 图上没有 —— 图里的灯本身已经画好了)
  *   到点自动切, 不用手点开关。白天 (06:00 ~ 18:00) 切回原来的地面/墙。
  *
- *   同一套时间里, 房子里的【窗户 / 落地门】也一起变黑 (2026-12-25 加的):
- *     · 卧室窗户   → 叠一张 night-glass.png (夜色遮罩)
- *     · 客厅落地门 → 叠一张 wall-3door-night-glass.png
+ *   同一套时间里, 房子里的【窗户 / 落地门】也一起变暗 (2026-12-25 加的):
+ *     · 卧室窗户   → 换成调暗版背景 background-night.png
+ *     · 客厅落地门 → 换成调暗版背景 wall-3door-night.png
  *   这两处白天是大天白亮的 (玻璃里透出蓝天/绿树), 夜里不处理就太假了。
  *
- * 【为什么窗户/落地门要用「遮罩贴图」而不是换背景】
+ * 【🔴 2026-12-26 改法: 叠遮罩 → 换贴图】
+ *   上一版是【在背景上面叠一层不透明的深色遮罩】, 用户原话:
+ *     「这个黑色涂得也太难看了啊? 像一个黑条胶布, 关键还是边缘锯齿的,
+ *       你别直接涂黑, 只是给白天那个门光线调暗点?」
+ *   → 遮罩是"盖"上去的, 玻璃原有的反光/树影全没了, 边缘还是硬的多边形 → 像贴胶布。
+ *   → 现在改成: 在【原图自己的像素】上把玻璃那块调暗 (乘暗 + 一点夜色冷调),
+ *     玻璃原有的反光/层次全留着, 边缘做羽化 → 是"光线暗了", 不是"贴了块黑"。
+ *   → 遮罩贴图 (night-glass.png / wall-3door-night-glass.png) 已删, 不用了。
+ *   → 附带好处: 背景贴图不是可交互对象, 客厅落地门的点击热点一点不受影响。
+ *
+ * 【为什么窗户/落地门要换整张背景】
  *   窗户和落地门都【烤在背景贴图里】, 不是独立的家具/贴图:
  *     · 卧室窗户   → room/assets/rooms/bedroom/background.png (原图 1184×880)
  *     · 客厅落地门 → room/assets/room-v2/game/background/wall-3door.png (原图 1606×941)
- *   所以给每张背景配一张【同尺寸】的遮罩贴图: 只有玻璃区域有像素 (深蓝夜色),
- *   其余全透明。运行时把这张遮罩按【和背景一模一样的变换】叠上去 ——
- *   不管背景被 cover 裁切还是被缩放, 玻璃都严丝合缝地对上。
- *   窗框/窗棂/纱帘在遮罩里是透明的 → 保持原样 (纱帘还是亮白的, 玻璃才是黑的)。
+ *   所以给每张背景配一张【同尺寸的夜间版】: 只有玻璃那块被调暗, 其余一个像素没动。
+ *   运行时把 backgroundImage 的纹理换掉 —— 位置/尺寸/原点全不变,
+ *   背景被 cover 裁切还是被缩放, 玻璃都还是严丝合缝的。
+ *   窗框/窗棂/纱帘在夜间版里是原样 → 保持原样 (纱帘还是亮白的, 玻璃才是暗的)。
  *
  * 【为什么背景能直接换】
  *   院子背景是两层贴图: ground (depth 0) + wall (depth 0.5)。
@@ -91,23 +101,42 @@
 
   // ---------------------------------------------------------------- 房子里的玻璃
   //
-  // 卧室窗户 / 客厅落地门 —— 都烤在背景贴图里, 各配一张同尺寸的「夜色遮罩」。
-  // 遮罩跟背景原图一样大 (1184×880 / 1606×941), 玻璃区域是深色, 其余透明。
+  // 卧室窗户 / 客厅落地门 —— 都烤在背景贴图里, 夜里换成【调暗版】的同一张背景。
+  //
+  // dayKey  = 白天那张 (RoomScene.js / furniture-manifest.json 里定的)
+  // nightKey= 夜间版 (玻璃那块在原图上被调暗+羽化, 其余像素一个没动)
   //
   // ⚠️ 必须带 ?v= : sw.js 对 '/room-sandbox/' 的规则是「带 ?v= 才 network-first」,
   //    不带的话走 cache-first, 手机上改了还是旧的。
   var GLASS_NIGHT = {
     bedroom: {
-      key: 'bg-bedroom-night-glass',
-      path: 'room/assets/rooms/bedroom/night-glass.png?v=1',
+      dayKey: 'bg-bedroom',
+      nightKey: 'bg-bedroom-night',
+      path: 'room/assets/rooms/bedroom/background-night.png?v=5',
     },
     home: {
-      key: 'bg-home-night-glass',
-      path: 'room/assets/room-v2/game/background/wall-3door-night-glass.png?v=1',
+      dayKey: 'wall-3door',
+      nightKey: 'wall-3door-night',
+      path: 'room/assets/room-v2/game/background/wall-3door-night.png?v=2',
     },
   };
-  // 遮罩压在背景上面的一点点 (背景 depth + 0.05) —— 不会盖住家具/人物。
-  var GLASS_DEPTH_OFFSET = 0.05;
+
+  // ---------------------------------------------------------------- 卧室窗外的路灯
+  //
+  // 用户原话 (2026-12-26):
+  //   「卧室窗外虽然黑了, 但窗帘上映着的光还是白色的, 能不能给窗外加点类似于路灯的暖光,
+  //     然后让窗帘上映的光线换成偏暖黄的」
+  //   「外面那个灯能不能亮一点, 有点形状, 最好像院子里的那种灯的轮廓?」
+  //
+  // ⚠️ 这一整套 (窗帘的暖黄 + 窗外那盏【有形状的】复古路灯 + 暖光晕)
+  //    现在全部【烘进夜间版背景贴图】了 —— 见 _reports/_make_night_backgrounds.py。
+  //    原因: 灯的形状必须画在像素里才画得出; 而之前那个"圆形光晕 sprite"
+  //    的位置 (世界 660,470) 换算回原图是 (581,414), 跟烘进去的灯 (原图 657,490)
+  //    对不上 → 场上会出现两团光, 一团在灯旁边一团在灯上面。
+  //    所以运行时那套 (WINDOW_LAMP / createWindowGlow / destroyWindowGlow) 整个删掉了。
+  //
+  // 坐标参考 (原图 1184×880): 灯在窗格2 (x 624..690) 里, 横窗棂 y 418..421 下面,
+  //   站在窗台 (y 548) 上, 灯芯在原图 (657, 490)。
 
   // ---------------------------------------------------------------- 状态
 
@@ -118,10 +147,10 @@
     glowTextureReady: false,
   };
 
-  // 房子里的玻璃遮罩 (只可能有一张: 一次只在一个房间里)
+  // 房子里的玻璃 (只可能有一张: 一次只在一个房间里)
   var glassState = {
-    overlay: null,       // 当前叠在背景上的遮罩 sprite
-    roomId: null,        // 它属于哪个房间 (换房时要重建)
+    roomId: null,        // 当前用的是哪间房的夜间版
+    key: null,           // 当前 backgroundImage 的纹理 key
   };
 
   // ---------------------------------------------------------------- 纯函数
@@ -139,7 +168,7 @@
 
   // ---------------------------------------------------------------- 贴图
 
-  /** 预载两张夜景贴图 + 房子里的两张玻璃遮罩 (RoomScene.js 的 preload 钩子调)。 */
+  /** 预载两张夜景贴图 + 房子里的两张夜间版背景 (RoomScene.js 的 preload 钩子调)。 */
   function preload(scene) {
     if (!scene || !scene.load) return;
     scene.load.image(GROUND_NIGHT_KEY, GROUND_NIGHT_PATH);
@@ -147,7 +176,7 @@
     for (var id in GLASS_NIGHT) {
       if (!Object.prototype.hasOwnProperty.call(GLASS_NIGHT, id)) continue;
       var g = GLASS_NIGHT[id];
-      scene.load.image(g.key, g.path);
+      scene.load.image(g.nightKey, g.path);
     }
   }
 
@@ -229,44 +258,41 @@
     }
   }
 
-  // ---------------------------------------------------------------- 玻璃遮罩
-
-  /** 收掉当前叠着的玻璃遮罩 (换房 / 天亮了 / 进了没窗户的房间)。 */
-  function destroyGlass(scene) {
-    if (glassState.overlay) {
-      try { if (glassState.overlay.destroy) glassState.overlay.destroy(); } catch (e) { /* ignore */ }
-    }
-    glassState.overlay = null;
-    glassState.roomId = null;
-  }
+  // ---------------------------------------------------------------- 玻璃 (换贴图)
 
   /**
-   * 把夜色遮罩叠到当前房间的背景上。
+   * 房子里的窗户/落地门: 夜里用【夜间版背景】, 白天换回原来那张。
    *
-   * 关键: 遮罩用的是【和背景完全一样的变换】(位置/尺寸/原点),
-   * 所以背景被 cover 裁切、缩放, 玻璃都还是严丝合缝的。
+   * 关键: 换的是 backgroundImage 的**纹理**, 位置/尺寸/原点一个都不动
+   * → 背景被 cover 裁切、缩放, 玻璃都还是严丝合缝的。
+   *
+   * 换成"整张背景"而不是"叠一层东西":
+   *   ① 叠遮罩 = 盖, 玻璃原有的反光/树影全没了, 边缘还有硬边 → 像贴胶布;
+   *   ② 贴图不是可交互对象 → 客厅落地门的点击热点一点不受影响。
    */
-  function applyGlass(scene, night) {
+  function swapGlass(scene, night) {
     if (!scene) return;
     var cfg = GLASS_NIGHT[scene.currentRoomId];
-    // 不是有窗户的房间, 或者白天 → 不叠。
-    if (!cfg || !night) { destroyGlass(scene); return; }
-    // 已经叠好了 (同一个房间) → 什么都不用做。
-    if (glassState.overlay && glassState.roomId === scene.currentRoomId) return;
-    destroyGlass(scene);
+    // 不是有窗户的房间 → 什么都不用做 (院子/书房/浴室的 backgroundImage 不归这儿管)。
+    if (!cfg) return;
+    var target = night ? cfg.nightKey : cfg.dayKey;
     try {
-      if (!scene.textures || !scene.textures.exists(cfg.key)) return;
-      var base = scene.backgroundImage;
-      if (!base) return;
-      var img = scene.add.image(base.x, base.y, cfg.key)
-        .setOrigin(base.originX ?? 0, base.originY ?? 0)
-        .setDisplaySize(base.displayWidth, base.displayHeight)
-        .setDepth((base.depth ?? 0) + GLASS_DEPTH_OFFSET);
-      glassState.overlay = img;
+      if (!scene.textures || !scene.textures.exists(target)) return;
+      var bg = scene.backgroundImage;
+      if (!bg) return;
+      if (bg.texture && bg.texture.key === target) return;   // 已经是这张了
+      bg.setTexture(target);
       glassState.roomId = scene.currentRoomId;
-    } catch (e) {
-      destroyGlass(scene);
-    }
+      glassState.key = target;
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 收掉夜间版 (换房 / 天亮时用)。 */
+  function destroyGlass(scene) {
+    if (!scene) return;
+    swapGlass(scene, false);
+    glassState.roomId = null;
+    glassState.key = null;
   }
 
   // ---------------------------------------------------------------- 切换
@@ -291,7 +317,7 @@
 
   /**
    * 背景建好之后调一次 (RoomScene.js 的 loadRoomData 钩子调)。
-   * 干三件事: 按当前时间换院子的纹理 + 点/灭路灯 + 给房子里的窗户/落地门叠夜色遮罩。
+   * 干三件事: 按当前时间换院子的纹理 + 点/灭路灯 + 换房子里窗户/落地门的背景贴图。
    */
   function applyBackground(scene) {
     if (!scene) return;
@@ -304,7 +330,8 @@
       // 离开院子 → 收掉光晕 (纹理不用管, 下次进来会重建 backgroundImage)。
       destroyGlows(scene);
     }
-    applyGlass(scene, night);
+    // 卧室窗外那盏路灯 (暖光晕 + 灯体) 已经烘在夜间版背景贴图里了, 运行时不用管。
+    swapGlass(scene, night);
   }
 
   /**
@@ -325,7 +352,8 @@
     } else {
       destroyGlows(scene);
     }
-    applyGlass(scene, night);
+    // 卧室窗外那盏路灯 (暖光晕 + 灯体) 已经烘在夜间版背景贴图里了, 运行时不用管。
+    swapGlass(scene, night);
   }
 
   // ---------------------------------------------------------------- 导出
@@ -338,7 +366,7 @@
     createGlows: createGlows,
     destroyGlows: destroyGlows,
     swapTextures: swapTextures,
-    applyGlass: applyGlass,
+    swapGlass: swapGlass,
     destroyGlass: destroyGlass,
     LAMPS: LAMPS,
     GLASS_NIGHT: GLASS_NIGHT,
@@ -346,19 +374,20 @@
     NIGHT_END_HOUR: NIGHT_END_HOUR,
     // 探针用 (2026-12-24): 只读, 不改变任何状态。
     _debug: {
-      state: function () {
+      state: function (scene) {
+        var bg = scene && scene.backgroundImage;
         return {
           night: state.night,
           glowCount: state.glows.length,
           glassRoomId: glassState.roomId,
-          glassOverlay: glassState.overlay ? {
-            x: glassState.overlay.x,
-            y: glassState.overlay.y,
-            depth: glassState.overlay.depth,
-            visible: glassState.overlay.visible,
-            texture: glassState.overlay.texture && glassState.overlay.texture.key,
-            displayWidth: glassState.overlay.displayWidth,
-            displayHeight: glassState.overlay.displayHeight,
+          glassKey: glassState.key,
+          background: bg ? {
+            texture: bg.texture && bg.texture.key,
+            x: bg.x,
+            y: bg.y,
+            displayWidth: bg.displayWidth,
+            displayHeight: bg.displayHeight,
+            depth: bg.depth,
           } : null,
           glows: state.glows.map(function (g) {
             return {
