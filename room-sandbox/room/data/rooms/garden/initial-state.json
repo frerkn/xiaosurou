@@ -676,6 +676,7 @@
     },
     {
       "id": "garden-fish-pond-1",
+      "layer": "floor",
       "position": {
         "x": 1802,
         "y": 1321

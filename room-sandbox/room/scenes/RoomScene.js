@@ -464,7 +464,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-21 S4: 花园加 3 个花箱 (2 横 1 竖, 各自独立), 横向缩到竖向的量级 → v=50 破缓存
       // 2026-12-23: 堆肥小屋加 interactions (compost_add/compost_collect), AI 也能投料取肥 → v=67 破缓存
       // 2026-12-23: 花园加鱼池 (garden-fish-pond-1, openPanel:fishpond) → v=68 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=79`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=80`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -3949,7 +3949,19 @@ export class RoomScene extends Phaser.Scene {
     if (interaction === "toggle_tv" && options.toggleTexture !== false) {
       this.toggleFurnitureState(entry);
     }
-    actor.actionDepth = this.actionDepthFor(entry, interaction, slot?.depthOffset);
+    // ⚠️ 2026-12-25 用户实测 (钓鱼挡人):
+//   「AI 在花园钓鱼的时候, 我明明想站在他前面看他钓鱼, 但我一站过去,
+//     他就挡住我了, 也是顺序错误, 应该我挡住他。」
+//   根因: 钓鱼的人 actionDepth = 鱼塘 sortY (1312) + depthOffset (8) = 1320,
+//   而他实际位置只有 y = 1321 + (-420) = 901 —— 被整个池塘的 sortY 硬拉前 419px,
+//   于是站在他前面的人 (脚底 984) 反而被他挡住。
+//   修法: 钓鱼不设 actionDepth, 让 syncActorDecorations 用【他自己的脚底 y】排序。
+//   (配套: 鱼塘已加 layer:"floor" → depth 2, 否则男娃 901 会被池塘 1310 挡住。)
+    if (interaction === "fish") {
+      delete actor.actionDepth;
+    } else {
+      actor.actionDepth = this.actionDepthFor(entry, interaction, slot?.depthOffset);
+    }
     actor.sprite.clearTint();
     actor.actionBadge.setText(ACTION_BADGES[action]).setVisible(true);
     // 动作刚开始时, 如果这件家具没被完整看到, 把相机横向挪过去 (不然只看得见半个人)。
@@ -4897,8 +4909,19 @@ export class RoomScene extends Phaser.Scene {
    * 床有两层 (back = sortY-2, blanket-front = sortY+2), 而旧写法让 sleep 的
    * 角色正好落在 sortY, 被夹在两层中间, 位置不对时就表现成「人消失」。
    * 摆位工具正是靠这个值把角色抬到被子之上 / 压到被子之下。
+   *
+   * ⚠️ 2026-12-25 用户实测 (钓鱼挡人): 返回 null 的交互
+   *   「AI 在花园钓鱼的时候, 我明明想站在他前面看他钓鱼, 但我一站过去,
+   *     他就挡住我了, 也是顺序错误, 应该我挡住他。」
+   *   根因: 钓鱼的人 actionDepth = 鱼塘 sortY (1312) + depthOffset (8) = 1320,
+   *   而他实际位置只有 y = 1321 + (-420) = 901 —— 被整个池塘的 sortY 硬拉前 419px,
+   *   于是站在他前面的人 (脚底 984) 反而被他挡住。
+   *   返回 null → 调用方不设 actionDepth → syncActorDecorations 用【他自己的脚底 y】。
+   *   (配套: 鱼塘已加 layer:"floor" → depth 2, 否则男娃 901 会被池塘 1310 挡住。)
    */
   actionDepthFor(entry, interaction, depthOffset) {
+    // 按【演员自己的脚底】排序的交互: 人坐在家具边缘, 不该用整个家具的 sortY。
+    if (interaction === "fish") return null;
     const offset = optionalNumber(depthOffset);
     const base = offset === null
       ? (ACTION_POSES[interaction]?.depthBoost || 0)
