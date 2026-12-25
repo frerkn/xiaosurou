@@ -155,8 +155,10 @@
   <script src="room/room-chat.js?v=0.2.0"></script>
   <!-- 2026-12-24: 院子夜间模式 —— 18:00 ~ 次日 06:00 自动把院子换成夜景
        (地面 tint + 用户画的夜景墙, 月亮星星都在那张图里), 并点亮两盏路灯的暖光晕。
+       2026-12-25: 同一套时间里, 房子里的【卧室窗户】和【客厅落地门】也叠夜色遮罩变黑
+       (那两处玻璃是烤在背景贴图里的, 靠一张同尺寸的遮罩贴图盖上去)。
        必须在 main.js 之前加载: main.js 建场景时 preload 就要它把夜景贴图预载进去。 -->
-  <script src="room/room-garden-night.js?v=0.1.0"></script>
+  <script src="room/room-garden-night.js?v=0.2.0"></script>
   <script type="module" src="room/main.js?v=pose127"></script>
   <!-- 📌 2026-12-07: 本地文件版 (file://) 的降级方案已做完但暂时挂着 ——
        file:// 下 <script type="module"> 会被 CORS 拦死 (origin=null), 数据也不能 fetch 本地文件。

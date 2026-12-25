@@ -9,10 +9,29 @@
  *     · 两盏路灯点起暖光晕 (光晕是代码画的, 图上没有 —— 图里的灯本身已经画好了)
  *   到点自动切, 不用手点开关。白天 (06:00 ~ 18:00) 切回原来的地面/墙。
  *
+ *   同一套时间里, 房子里的【窗户 / 落地门】也一起变黑 (2026-12-25 加的):
+ *     · 卧室窗户   → 叠一张 night-glass.png (夜色遮罩)
+ *     · 客厅落地门 → 叠一张 wall-3door-night-glass.png
+ *   这两处白天是大天白亮的 (玻璃里透出蓝天/绿树), 夜里不处理就太假了。
+ *
+ * 【为什么窗户/落地门要用「遮罩贴图」而不是换背景】
+ *   窗户和落地门都【烤在背景贴图里】, 不是独立的家具/贴图:
+ *     · 卧室窗户   → room/assets/rooms/bedroom/background.png (原图 1184×880)
+ *     · 客厅落地门 → room/assets/room-v2/game/background/wall-3door.png (原图 1606×941)
+ *   所以给每张背景配一张【同尺寸】的遮罩贴图: 只有玻璃区域有像素 (深蓝夜色),
+ *   其余全透明。运行时把这张遮罩按【和背景一模一样的变换】叠上去 ——
+ *   不管背景被 cover 裁切还是被缩放, 玻璃都严丝合缝地对上。
+ *   窗框/窗棂/纱帘在遮罩里是透明的 → 保持原样 (纱帘还是亮白的, 玻璃才是黑的)。
+ *
  * 【为什么背景能直接换】
  *   院子背景是两层贴图: ground (depth 0) + wall (depth 0.5)。
  *   这两层【完全不参与寻路】—— 地图是 room-map.json 那套, 跟贴图无关。
  *   所以换纹理不影响走路、不影响家具站位, 纯粹是换张皮。
+ *
+ * 【遮罩贴图也不影响寻路】
+ *   遮罩是纯贴图 (不参与寻路/不响应点击), 深度就压在背景上面一点点:
+ *   客厅墙 depth 0.5 → 遮罩 0.55; 卧室背景 depth 0 → 遮罩 0.05。
+ *   家具/人物深度都是几百几千 → 不会被遮罩挡住。
  *
  * 【为什么单独一个文件】
  *   RoomScene.js 已经 6000 行, 夜间这摊事 (纹理切换 + 光晕 + 时间判定)
@@ -70,6 +89,26 @@
   // 每 20 秒查一次时间就够了 —— 切的是小时级别的事, 不用每帧算 new Date()。
   var CHECK_INTERVAL_MS = 20000;
 
+  // ---------------------------------------------------------------- 房子里的玻璃
+  //
+  // 卧室窗户 / 客厅落地门 —— 都烤在背景贴图里, 各配一张同尺寸的「夜色遮罩」。
+  // 遮罩跟背景原图一样大 (1184×880 / 1606×941), 玻璃区域是深色, 其余透明。
+  //
+  // ⚠️ 必须带 ?v= : sw.js 对 '/room-sandbox/' 的规则是「带 ?v= 才 network-first」,
+  //    不带的话走 cache-first, 手机上改了还是旧的。
+  var GLASS_NIGHT = {
+    bedroom: {
+      key: 'bg-bedroom-night-glass',
+      path: 'room/assets/rooms/bedroom/night-glass.png?v=1',
+    },
+    home: {
+      key: 'bg-home-night-glass',
+      path: 'room/assets/room-v2/game/background/wall-3door-night-glass.png?v=1',
+    },
+  };
+  // 遮罩压在背景上面的一点点 (背景 depth + 0.05) —— 不会盖住家具/人物。
+  var GLASS_DEPTH_OFFSET = 0.05;
+
   // ---------------------------------------------------------------- 状态
 
   var state = {
@@ -77,6 +116,12 @@
     checkAcc: 0,         // 距离上次查时间过了多少毫秒
     glows: [],           // 两盏灯的光晕 sprite
     glowTextureReady: false,
+  };
+
+  // 房子里的玻璃遮罩 (只可能有一张: 一次只在一个房间里)
+  var glassState = {
+    overlay: null,       // 当前叠在背景上的遮罩 sprite
+    roomId: null,        // 它属于哪个房间 (换房时要重建)
   };
 
   // ---------------------------------------------------------------- 纯函数
@@ -94,11 +139,16 @@
 
   // ---------------------------------------------------------------- 贴图
 
-  /** 预载两张夜景贴图 (RoomScene.js 的 preload 钩子调)。 */
+  /** 预载两张夜景贴图 + 房子里的两张玻璃遮罩 (RoomScene.js 的 preload 钩子调)。 */
   function preload(scene) {
     if (!scene || !scene.load) return;
     scene.load.image(GROUND_NIGHT_KEY, GROUND_NIGHT_PATH);
     scene.load.image(WALL_NIGHT_KEY, WALL_NIGHT_PATH);
+    for (var id in GLASS_NIGHT) {
+      if (!Object.prototype.hasOwnProperty.call(GLASS_NIGHT, id)) continue;
+      var g = GLASS_NIGHT[id];
+      scene.load.image(g.key, g.path);
+    }
   }
 
   /** 造一张暖光晕的径向渐变纹理 (两盏灯共用一张, 只换位置/大小)。 */
@@ -179,6 +229,46 @@
     }
   }
 
+  // ---------------------------------------------------------------- 玻璃遮罩
+
+  /** 收掉当前叠着的玻璃遮罩 (换房 / 天亮了 / 进了没窗户的房间)。 */
+  function destroyGlass(scene) {
+    if (glassState.overlay) {
+      try { if (glassState.overlay.destroy) glassState.overlay.destroy(); } catch (e) { /* ignore */ }
+    }
+    glassState.overlay = null;
+    glassState.roomId = null;
+  }
+
+  /**
+   * 把夜色遮罩叠到当前房间的背景上。
+   *
+   * 关键: 遮罩用的是【和背景完全一样的变换】(位置/尺寸/原点),
+   * 所以背景被 cover 裁切、缩放, 玻璃都还是严丝合缝的。
+   */
+  function applyGlass(scene, night) {
+    if (!scene) return;
+    var cfg = GLASS_NIGHT[scene.currentRoomId];
+    // 不是有窗户的房间, 或者白天 → 不叠。
+    if (!cfg || !night) { destroyGlass(scene); return; }
+    // 已经叠好了 (同一个房间) → 什么都不用做。
+    if (glassState.overlay && glassState.roomId === scene.currentRoomId) return;
+    destroyGlass(scene);
+    try {
+      if (!scene.textures || !scene.textures.exists(cfg.key)) return;
+      var base = scene.backgroundImage;
+      if (!base) return;
+      var img = scene.add.image(base.x, base.y, cfg.key)
+        .setOrigin(base.originX ?? 0, base.originY ?? 0)
+        .setDisplaySize(base.displayWidth, base.displayHeight)
+        .setDepth((base.depth ?? 0) + GLASS_DEPTH_OFFSET);
+      glassState.overlay = img;
+      glassState.roomId = scene.currentRoomId;
+    } catch (e) {
+      destroyGlass(scene);
+    }
+  }
+
   // ---------------------------------------------------------------- 切换
 
   /** 换地面/墙的纹理 (白天图 ↔ 夜景图)。 */
@@ -201,20 +291,20 @@
 
   /**
    * 背景建好之后调一次 (RoomScene.js 的 loadRoomData 钩子调)。
-   * 干两件事: 按当前时间换纹理 + 点/灭路灯。
+   * 干三件事: 按当前时间换院子的纹理 + 点/灭路灯 + 给房子里的窗户/落地门叠夜色遮罩。
    */
   function applyBackground(scene) {
     if (!scene) return;
-    if (scene.currentRoomId !== 'garden') {
-      // 离开院子 → 收掉光晕 (纹理不用管, 下次进来会重建 backgroundImage)。
-      destroyGlows(scene);
-      state.night = false;
-      return;
-    }
     var night = isNight(new Date());
     state.night = night;
-    swapTextures(scene, night);
-    if (night) createGlows(scene); else destroyGlows(scene);
+    if (scene.currentRoomId === 'garden') {
+      swapTextures(scene, night);
+      if (night) createGlows(scene); else destroyGlows(scene);
+    } else {
+      // 离开院子 → 收掉光晕 (纹理不用管, 下次进来会重建 backgroundImage)。
+      destroyGlows(scene);
+    }
+    applyGlass(scene, night);
   }
 
   /**
@@ -226,12 +316,16 @@
     state.checkAcc += delta || 0;
     if (state.checkAcc < CHECK_INTERVAL_MS) return;
     state.checkAcc = 0;
-    if (scene.currentRoomId !== 'garden') return;
     var night = isNight(new Date());
     if (night === state.night) return;
     state.night = night;
-    swapTextures(scene, night);
-    if (night) createGlows(scene); else destroyGlows(scene);
+    if (scene.currentRoomId === 'garden') {
+      swapTextures(scene, night);
+      if (night) createGlows(scene); else destroyGlows(scene);
+    } else {
+      destroyGlows(scene);
+    }
+    applyGlass(scene, night);
   }
 
   // ---------------------------------------------------------------- 导出
@@ -244,7 +338,10 @@
     createGlows: createGlows,
     destroyGlows: destroyGlows,
     swapTextures: swapTextures,
+    applyGlass: applyGlass,
+    destroyGlass: destroyGlass,
     LAMPS: LAMPS,
+    GLASS_NIGHT: GLASS_NIGHT,
     NIGHT_START_HOUR: NIGHT_START_HOUR,
     NIGHT_END_HOUR: NIGHT_END_HOUR,
     // 探针用 (2026-12-24): 只读, 不改变任何状态。
@@ -253,6 +350,16 @@
         return {
           night: state.night,
           glowCount: state.glows.length,
+          glassRoomId: glassState.roomId,
+          glassOverlay: glassState.overlay ? {
+            x: glassState.overlay.x,
+            y: glassState.overlay.y,
+            depth: glassState.overlay.depth,
+            visible: glassState.overlay.visible,
+            texture: glassState.overlay.texture && glassState.overlay.texture.key,
+            displayWidth: glassState.overlay.displayWidth,
+            displayHeight: glassState.overlay.displayHeight,
+          } : null,
           glows: state.glows.map(function (g) {
             return {
               x: g.x,
