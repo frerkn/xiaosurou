@@ -297,6 +297,10 @@ const INTERACTION_ACTIONS = {
   harvest: "harvesting",
   // 2026-12-24: 鱼池的「挥杆」—— 坐到岸边钓鱼。
   fish: "fishing",
+  // 2026-12-25: 咖啡吧台的「吃饭」—— 角色坐吧凳, 吧台上摆菜。
+  //   ⚠️ 这个表是 executeFurnitureAction 的第一道门: 不在这里直接 return,
+  //      动作根本不会执行 (贴图/菜/扣库存全都不发生)。
+  eat: "eating",
 };
 const ACTION_BADGES = {
   sleeping: "Zzz",
@@ -312,6 +316,7 @@ const ACTION_BADGES = {
   fertilizing: "施肥",
   harvesting: "收获",
   fishing: "钓鱼",
+  eating: "吃饭",
 };
 const ACTION_POSES = {
   sleep: { pose: "sleep", anchor: "pillowAnchor", canvas: "lying" },
@@ -346,6 +351,12 @@ const ACTION_POSES = {
   //   贴图: owner/poses/fish.png (女娃) / companion/poses/fish.png (男娃),
   //   两张都自带折叠椅 + 鱼竿, 朝右。位置/大小全看鱼池的 interactionSlots。
   fish: { pose: "fish", free: true },
+  // 「吃饭」(2026-12-25): 坐到吧台前吃饭, 同样走 free (原图尺寸) 通道。
+  //   贴图: owner/poses/eat-bar.png (女娃) / companion/poses/eat-bar.png (男娃),
+  //   两张都自带饭碗 + 筷子, 朝右。位置/大小全看咖啡台的 interactionSlots。
+  //   ⚠️ 吃饭时【吧台上还要出现几盘菜】—— 那是家具的 actionSprite, 不是角色贴图,
+  //      见 refreshFurnitureActionVisual 里 eat 的分支。
+  eat: { pose: "eat", free: true },
 };
 
 /**
@@ -464,7 +475,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-21 S4: 花园加 3 个花箱 (2 横 1 竖, 各自独立), 横向缩到竖向的量级 → v=50 破缓存
       // 2026-12-23: 堆肥小屋加 interactions (compost_add/compost_collect), AI 也能投料取肥 → v=67 破缓存
       // 2026-12-23: 花园加鱼池 (garden-fish-pond-1, openPanel:fishpond) → v=68 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=80`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=81`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -546,7 +557,7 @@ export class RoomScene extends Phaser.Scene {
         // 🔴 2026-12-24 用户报「点挥杆没看见女娃的钓鱼图」——
         //   根因就是这个白名单里没有 "fish": 贴图压根没预载 → 场景里没这张图。
         //   加动作贴图时【必须】同步这里, 不然菜单点得出来、人走得过去、就是没图。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook", "water", "fish"]) {
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook", "water", "fish", "eat"]) {
           const path = this.characterActionPathIfPresent(outfit, pose);
           if (!path) continue;
           loadCharacterTexture(
@@ -3962,6 +3973,12 @@ export class RoomScene extends Phaser.Scene {
     } else {
       actor.actionDepth = this.actionDepthFor(entry, interaction, slot?.depthOffset);
     }
+    // 2026-12-25 吃饭: 扣冰箱里一份成品菜。
+    //   用户拍板:「点吧台吃饭，显示人物和菜图，然后冰箱扣减成菜」
+    //   ⚠️ 只在【真的开始吃】时扣 (publish === false 是读档还原, 不能重复扣)。
+    if (interaction === "eat" && options.publish !== false) {
+      this.consumeOneDish();
+    }
     actor.sprite.clearTint();
     actor.actionBadge.setText(ACTION_BADGES[action]).setVisible(true);
     // 动作刚开始时, 如果这件家具没被完整看到, 把相机横向挪过去 (不然只看得见半个人)。
@@ -4500,6 +4517,63 @@ export class RoomScene extends Phaser.Scene {
     return 0;
   }
 
+  /**
+   * 2026-12-25 吃饭: 咖啡吧台上摆几盘菜 (用户画的一张图, 汤/鱼/青菜)。
+   *
+   * 用户拍板:「点吧台吃饭，显示人物和菜图，然后冰箱扣减成菜」
+   *   · 角色坐【吧凳】(actor.sprite, 走 eat 槽位)
+   *   · 菜摆【吧台】(this 方法, 走 entry.actionSprite)
+   * 两者是两套贴图, 互不干扰 —— 这就是「一个交互出两张图」。
+   *
+   * 位置/大小是照效果图量的 (见 _reports/_preview_eat2.py):
+   *   吧台面中心 x = position.x - 66, 菜底 = position.y - 330, 显示高 90px。
+   */
+  /**
+   * 2026-12-25 吃饭: 从冰箱扣一份成品菜。
+   *
+   * 扣哪一份: listInventory() 按「类别 → 名称」排好序, 取第一份 cat==="dish" 且数量>0 的。
+   * 扣到 0 时整行删掉 (addItem 只减到 0 不删行, 不删会在冰箱里留「×0」)。
+   * 冰箱没菜就静默 —— 吃饭动作照样演 (用户点了就该有反应), 只是不扣。
+   */
+  consumeOneDish() {
+    const store = globalThis.GardenStore;
+    if (!store || typeof store.listInventory !== "function") return;
+    Promise.resolve(store.listInventory()).then((items) => {
+      const dish = (items || []).filter(
+        (it) => it && it.cat === "dish" && (Number(it.qty) || 0) > 0,
+      )[0];
+      if (!dish) return null;
+      return Promise.resolve(store.addItem(dish.itemKey, -1)).then((left) => {
+        if ((Number(left) || 0) <= 0 && typeof store.removeItem === "function") {
+          return store.removeItem(dish.itemKey);
+        }
+        return null;
+      });
+    }).catch(() => { /* 库存读不到就跳过, 不影响吃饭动作 */ });
+  }
+
+  placeDishesAtBar(entry) {
+    // ⚠️ manifest.textures 的键在 configureFurnitureTextures 里会加 "furniture-" 前缀,
+    //    所以这里必须是 furniture-v2-coffee-bar-dishes (少了前缀 textures.exists 直接 false)。
+    const key = "furniture-v2-coffee-bar-dishes";
+    if (!this.textures.exists(key)) return;
+    if (!entry.actionSprite) {
+      entry.actionSprite = this.add.image(0, 0, key).setOrigin(0.5, 1);
+    } else {
+      entry.actionSprite.setTexture(key);
+    }
+    const DISH_DX = -66;
+    const DISH_DY = -330;
+    const DISH_H = 90;
+    const src = this.textures.get(key)?.getSourceImage();
+    const srcH = src?.height || 1024;
+    entry.actionSprite
+      .setPosition(entry.state.position.x + DISH_DX, entry.state.position.y + DISH_DY)
+      .setScale(DISH_H / srcH)
+      .setDepth(this.furnitureSortY(entry) + 4)
+      .setVisible(true);
+  }
+
   refreshFurnitureActionVisual(furnitureId) {
     const entry = this.furniture.get(furnitureId);
     if (!entry) return;
@@ -4513,6 +4587,10 @@ export class RoomScene extends Phaser.Scene {
       return;
     }
     this.clearFurnitureActionVisual(entry);
+    // 吃饭: 角色坐吧凳, 吧台上再摆一盘菜 (两套贴图同时显示)
+    if (actors.some((actor) => actor.activeFurnitureAction?.interaction === "eat")) {
+      this.placeDishesAtBar(entry);
+    }
     for (const actor of actors) {
       this.placeActorAtFurnitureAction(actor, entry);
     }
@@ -6221,7 +6299,7 @@ export class RoomScene extends Phaser.Scene {
         //   整间房直接白屏。
         //   宠物「渺渺」只画了 抬手打招呼/笑/吃饭/睡觉/趴地上 (猫不搓泡泡、不泡澡、不坐吧台),
         //   少几个姿势是正常情况, 不该把整间房弄白屏。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "scrub"]) {
+        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "scrub", "eat"]) {
           const key = this.characterActionTextureKey(id, pose, null, outfitId);
           if (!this.textures.exists(key)) continue;
           this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
