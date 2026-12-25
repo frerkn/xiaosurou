@@ -872,9 +872,15 @@
     '#room-vegplot .vp-seed.vp-picked{background:linear-gradient(180deg,#fffbee 0%,#ffeec6 100%);box-shadow:0 4px 12px rgba(190,150,70,.28),inset 0 0 0 2px #f0b95c;}',
     '#room-vegplot .vp-seed-ico{width:30px;height:30px;flex:0 0 auto;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#fff,#e8f7e2);box-shadow:inset 0 0 0 1.5px #bfe3b4;}',
     '#room-vegplot .vp-seed-ico svg{width:16px;height:16px;fill:#5fa353;}',
+    // 2026-12-25: 品种名 / 说明文字改成【上下两行】。
+    //   以前两个 span 都是行内元素 → 「生菜90 小时 · 每坑 1 个 · 可收 2 次」全挤在一行,
+    //   中间连空格都没有 (CSS 里给 .vp-seed-meta 写的 margin-top:2px 在行内元素上无效,
+    //   说明作者本意就是上下两行)。
+    //   顺带: .vp-seed-name 上的 white-space:nowrap + overflow:hidden + text-overflow:ellipsis
+    //   也只有在块级元素上才生效, 改完长名字会被正确省略而不是撑破卡片。
     '#room-vegplot .vp-seed-main{flex:1 1 auto;min-width:0;}',
-    '#room-vegplot .vp-seed-name{font-size:13.5px;font-weight:800;color:#456b41;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-    '#room-vegplot .vp-seed-meta{margin-top:2px;font-size:10.5px;color:#8aa585;}',
+    '#room-vegplot .vp-seed-name{display:block;font-size:13.5px;font-weight:800;color:#456b41;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+    '#room-vegplot .vp-seed-meta{display:block;margin-top:2px;font-size:10.5px;color:#8aa585;}',
     '#room-vegplot .vp-seed-pick{flex:0 0 auto;width:16px;height:16px;border-radius:50%;border:2px solid #c6dcc0;background:#fff;}',
     '#room-vegplot .vp-seed.vp-picked .vp-seed-pick{border-color:#e0a23f;background:radial-gradient(circle,#f0b95c 55%,#fff 60%);}',
     '#room-vegplot .vp-slots{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;}',
