@@ -411,7 +411,7 @@
       },
       "footprint": {
         "x": 14,
-        "y": 70,
+        "y": 56,
         "width": 17,
         "height": 29
       },
@@ -445,7 +445,7 @@
       },
       "default_footprint": {
         "x": 14,
-        "y": 70,
+        "y": 56,
         "width": 17,
         "height": 29
       },
