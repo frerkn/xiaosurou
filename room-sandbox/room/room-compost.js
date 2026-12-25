@@ -41,7 +41,7 @@
   // ---------------------------------------------------------------- 样式
 
   var CSS = [
-    '#room-compost{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
+    '#room-compost{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:46px 12px 14px;padding:max(46px,calc(12px + env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(14px,calc(10px + env(safe-area-inset-bottom))) max(12px,env(safe-area-inset-left));box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
     '#room-compost[hidden]{display:none;}',
     '#room-compost .cp-backdrop{position:absolute;inset:0;background:radial-gradient(circle at 16% 6%,rgba(206,236,200,.6),transparent 52%),radial-gradient(circle at 88% 94%,rgba(255,226,160,.5),transparent 52%),rgba(72,74,60,.42);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}',
     '#room-compost .cp-panel{position:relative;width:min(100%,420px);max-height:100%;display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#fffdf6 0%,#f0f8e8 46%,#ffe9c8 100%);box-shadow:0 20px 50px rgba(90,104,74,.4),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(168,206,140,.5);overflow:hidden;}',

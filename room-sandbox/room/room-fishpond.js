@@ -145,7 +145,7 @@
   // ---------------------------------------------------------------- 样式
 
   var CSS = [
-    '#room-fishpond{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
+    '#room-fishpond{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:46px 12px 14px;padding:max(46px,calc(12px + env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(14px,calc(10px + env(safe-area-inset-bottom))) max(12px,env(safe-area-inset-left));box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
     '#room-fishpond[hidden]{display:none;}',
     '#room-fishpond .fp2-backdrop{position:absolute;inset:0;background:radial-gradient(circle at 20% 10%,rgba(170,224,236,.55),transparent 55%),radial-gradient(circle at 86% 92%,rgba(196,232,196,.5),transparent 55%),rgba(58,72,80,.46);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}',
     '#room-fishpond .fp2-panel{position:relative;width:min(100%,460px);max-height:100%;display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#f4fdff 0%,#eaf6ff 44%,#eef7e6 100%);box-shadow:0 20px 50px rgba(60,96,110,.38),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(150,206,224,.45);overflow:hidden;}',

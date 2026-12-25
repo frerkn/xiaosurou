@@ -97,7 +97,7 @@
   // ---------------------------------------------------------------- 样式 (跟衣柜同一套粉黄风, 冰箱点缀一点薄荷绿)
 
   var CSS = [
-    '#room-fridge{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
+    '#room-fridge{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:46px 12px 14px;padding:max(46px,calc(12px + env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(14px,calc(10px + env(safe-area-inset-bottom))) max(12px,env(safe-area-inset-left));box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
     '#room-fridge[hidden]{display:none;}',
     '#room-fridge .fr-backdrop{position:absolute;inset:0;background:radial-gradient(circle at 18% 8%,rgba(196,240,226,.55),transparent 52%),radial-gradient(circle at 86% 92%,rgba(255,226,160,.55),transparent 52%),rgba(86,74,72,.42);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}',
     '#room-fridge .fr-panel{position:relative;width:min(100%,440px);max-height:100%;display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#fffdf7 0%,#eefaf4 46%,#ffe7c4 100%);box-shadow:0 20px 50px rgba(96,104,88,.42),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(150,222,196,.5);overflow:hidden;}',

@@ -107,7 +107,7 @@
   // ---------------------------------------------------------------- 样式 (粉黄系 · 奇迹暖暖风 · 纯 CSS 花纹)
 
   var CSS = [
-    '#room-wardrobe{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
+    '#room-wardrobe{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:46px 12px 14px;padding:max(46px,calc(12px + env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(14px,calc(10px + env(safe-area-inset-bottom))) max(12px,env(safe-area-inset-left));box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
     '#room-wardrobe[hidden]{display:none;}',
     '#room-wardrobe .wb-backdrop{position:absolute;inset:0;background:radial-gradient(circle at 18% 8%,rgba(255,196,222,.55),transparent 52%),radial-gradient(circle at 86% 92%,rgba(255,226,160,.6),transparent 52%),rgba(104,58,72,.42);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}',
     '#room-wardrobe .wb-panel{position:relative;width:min(100%,440px);max-height:100%;display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#fffbf1 0%,#ffeef4 44%,#ffe7c4 100%);box-shadow:0 20px 50px rgba(150,64,88,.42),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(255,158,190,.5);overflow:hidden;}',

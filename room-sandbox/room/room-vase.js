@@ -139,7 +139,7 @@
   // ---------------------------------------------------------------- 样式
 
   var CSS = [
-    '#room-vase{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
+    '#room-vase{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:46px 12px 14px;padding:max(46px,calc(12px + env(safe-area-inset-top))) max(12px,env(safe-area-inset-right)) max(14px,calc(10px + env(safe-area-inset-bottom))) max(12px,env(safe-area-inset-left));box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;}',
     '#room-vase[hidden]{display:none;}',
     '#room-vase .vs-backdrop{position:absolute;inset:0;background:radial-gradient(circle at 16% 6%,rgba(255,214,226,.6),transparent 52%),radial-gradient(circle at 88% 94%,rgba(226,206,255,.55),transparent 52%),rgba(86,72,78,.42);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}',
     '#room-vase .vs-panel{position:relative;width:min(100%,440px);max-height:100%;display:flex;flex-direction:column;border-radius:26px 26px 22px 22px;background:linear-gradient(168deg,#fffdfb 0%,#fff1f4 46%,#ffe9d6 100%);box-shadow:0 20px 50px rgba(120,90,104,.36),inset 0 0 0 2px rgba(255,255,255,.9),0 0 0 3px rgba(240,170,196,.45);overflow:hidden;}',
@@ -185,7 +185,7 @@
     '#room-vase .vs-toast{position:absolute;left:50%;bottom:70px;transform:translateX(-50%);max-width:86%;padding:7px 13px;border-radius:999px;background:rgba(70,40,52,.86);color:#fff;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;}',
     '#room-vase .vs-toast[hidden]{display:none;}',
     // ---- 送花卡片 ----
-    '#room-vase-card{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}',
+    '#room-vase-card{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:46px 14px 14px;padding:max(46px,calc(12px + env(safe-area-inset-top))) max(14px,env(safe-area-inset-right)) max(14px,calc(10px + env(safe-area-inset-bottom))) max(14px,env(safe-area-inset-left));box-sizing:border-box;font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}',
     '#room-vase-card[hidden]{display:none;}',
     '#room-vase-card .vc-backdrop{position:absolute;inset:0;background:rgba(60,36,48,.5);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);}',
     '#room-vase-card .vc-card{position:relative;width:min(100%,320px);border-radius:24px;background:linear-gradient(170deg,#fffdf8 0%,#fff0f4 55%,#ffe9dd 100%);box-shadow:0 22px 60px rgba(90,50,70,.45),inset 0 0 0 2px #fff,0 0 0 3px rgba(240,170,196,.5);padding:18px 18px 16px;text-align:center;animation:vcPop .3s cubic-bezier(.2,.9,.3,1.15);}',
