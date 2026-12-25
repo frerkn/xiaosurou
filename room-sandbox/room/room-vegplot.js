@@ -1099,6 +1099,11 @@
       return;
     }
 
+    // footer 的「肥料 N 份」标签 (2026-12-25): 施肥段搬去 body 之后,
+    // footer 只剩这个标签 + 主按钮。以前只有「未翻土」分支设过它,
+    // 翻土后就是空的 —— 顺手补上。
+    fertBox.innerHTML = fertHtml(fertCount, 0);
+
     // ---- 2026-12-20: 六个坑各自一份 (可以种不同的菜) ----
     var bySlot = {};
     for (var i = 0; i < crops.length; i += 1) bySlot[crops[i].slotIndex] = crops[i];
@@ -1245,14 +1250,20 @@
     body.appendChild(tip);
 
     // ---- ④ 肥料: 4 种各一份库存, 点一种选中, 再点坑施 ----
-    fertBox.innerHTML = '';
+    // ⚠️ 2026-12-25 修: 这里以前用的是 els.fert —— 那是【footer 里「肥料 N 份」那个小标签】
+    //   (CSS: .vp-fert{display:flex;flex:1 1 auto;min-width:0;font-size:11px}), 宽度只有 footer 的一小半。
+    //   施肥段 (标题 + 4 张肥料卡) 全塞进去 → 「施肥」被压成竖排、肥料卡挤成窄列,
+    //   还跟旁边「正在长…」按钮叠在一起 (窄屏 390px 下尤其明显)。
+    //   现在改成跟「这块地」「种点什么」一样, 建一个独立的 .vp-sec 放进 body。
     if (catalog.FERT && catalog.FERT.length) {
+      var secFert = document.createElement('div');
+      secFert.className = 'vp-sec';
       var head = document.createElement('div');
       head.className = 'vp-sec-head';
       head.innerHTML = '<span class="vp-sec-ico">' + svgIcon('seed') + '</span>'
         + '<span class="vp-sec-name">施肥</span>'
         + '<span class="vp-sec-count">选一种，再点坑</span>';
-      fertBox.appendChild(head);
+      secFert.appendChild(head);
       var frow = document.createElement('div');
       frow.className = 'vp-seeds';
       catalog.FERT.forEach(function (f) {
@@ -1272,7 +1283,8 @@
         });
         frow.appendChild(b);
       });
-      fertBox.appendChild(frow);
+      secFert.appendChild(frow);
+      body.appendChild(secFert);
     }
 
     // ---- ⑤ 主按钮: 有熟的→收获 / 有渴的→浇水 / 否则正在长 ----
