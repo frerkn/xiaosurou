@@ -291,6 +291,16 @@ const FURNITURE_NAMES = {
   "christmas-tree": "圣诞树",
   // 2026-12-20: 沙发墙上的壁画 (用户画的)
   "wall-mural": "壁画",
+  // 🔴 2026-12-26: 补上这批 —— 以前全都不在表里, 家具名一路兜底成字面量「家具」,
+  //   播报里就出现「走到花园，在家具旁边待着」(用户原话:「这个家具就太宽泛了」)。
+  //   现在种子里的 label 优先 (见 furnitureLabel), 这里只作兜底。
+  "fish-pond": "鱼池",
+  "compost-hut": "堆肥小屋",
+  "flower-box-h": "花箱",
+  "flower-box-v": "花箱",
+  swing: "秋千",
+  vase: "花瓶",
+  "study-desk": "书桌",
 };
 const INTERACTION_ACTIONS = {
   sleep: "sleeping",
@@ -2114,8 +2124,19 @@ export class RoomScene extends Phaser.Scene {
    * 家具显示名。实例 ID 形如 `bedroom-bed-1` 不在 FURNITURE_NAMES 里,
    * 所以按 id 查不到时回退到 asset (类型 ID), 再回退到通用「家具」。
    * v3 Step 11 (2026-10-01) 随 addFurniture 引入。
+   *
+   * 🔴 2026-12-26: 【优先用种子文件里写的 label】。
+   *   用户原话:「男娃去钓鱼会播报走到家具旁边, 这个家具就太宽泛了啊,
+   *   应该他走去交互什么就说明是什么, 去钓鱼应该是走到水池边吧?」
+   *   根因: 鱼池的 asset 是 `fish-pond`, 而 FURNITURE_NAMES 里【没有】这一条
+   *   → 一路兜底到字面量 "家具" → 播报成「在家具旁边待着」。
+   *   (秋千 / 堆肥小屋 / 花瓶 / 花箱 也都不在表里, 同样退化成「家具」。)
+   *   → 种子 initial-state.json 里每件家具本来就写了人话 label (鱼池/秋千/…),
+   *     直接用它最准; 表里那套只作为兜底。
    */
   furnitureLabel(state) {
+    const seedLabel = state?.label;
+    if (typeof seedLabel === "string" && seedLabel.trim()) return seedLabel.trim();
     return FURNITURE_NAMES[state?.id]
       ?? FURNITURE_NAMES[state?.asset]
       ?? FURNITURE_NAMES[state?.runtime_id]
@@ -3432,8 +3453,12 @@ export class RoomScene extends Phaser.Scene {
       const id = st.id || entry.id || "";
       // 中文名按【asset】查 (家具类型), 查不到再按 id 查 (老家具 id 直接就是类型名)。
       // 例: id='home-stool-1' asset='stool' → 「吧凳」, 不是「home-stool-1」。
+      // 🔴 2026-12-26: 优先用种子里的 label —— 见 furnitureLabel() 的说明。
+      //   (鱼池/秋千/堆肥小屋/花瓶/花箱 的 asset 都不在 FURNITURE_NAMES 里,
+      //    以前这里会一路兜底成 id 或「家具」→ 播报里出现「在家具旁边待着」。)
       const asset = st.asset || "";
-      const label = (asset && FURNITURE_NAMES[asset]) || FURNITURE_NAMES[id] || id;
+      const seedLabel = typeof st.label === "string" ? st.label.trim() : "";
+      const label = seedLabel || (asset && FURNITURE_NAMES[asset]) || FURNITURE_NAMES[id] || id;
       // 2026-12-11: 家具坐标以前取 st.x / st.y —— 但家具 state 里【从来没有】这两个字段
       //   (位置在 state.position = 贴图底边中点的【世界像素】, state.footprint = 16px 一格的【格子坐标】),
       //   所以 x / y 永远是 null → 宿主拼给主 API 的上下文里「家具位置」一直是空的。

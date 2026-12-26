@@ -941,7 +941,7 @@
 
     // 【主屏幕QQ undefined过滤】如果是AI消息且内容为空或undefined，直接返回null不显示
     if (msg.role === 'assistant' && msg.type !== 'recalled_message' && msg.type !== 'post_deleted_notice' &&
-      msg.type !== 'narration' && msg.type !== 'room_autonomy' && msg.type !== 'pat_message' && !msg.type?.startsWith('waimai_') &&
+      msg.type !== 'narration' && msg.type !== 'room_autonomy' && msg.type !== 'room_say' && msg.type !== 'pat_message' && !msg.type?.startsWith('waimai_') &&
       msg.type !== 'red_packet' && msg.type !== 'transfer' && msg.type !== 'poll' && msg.type !== 'gift' &&
       msg.type !== 'kinship_request' && msg.type !== 'synth_music' && msg.type !== 'naiimag' && msg.type !== 'realimag' && msg.type !== 'googleimag' && msg.type !== 'openaiimag' &&
       msg.type !== 'ai_image' && msg.type !== 'user_photo' && msg.type !== 'couple_invite' && msg.type !== 'couple_invite_response') {
@@ -1006,6 +1006,33 @@
       who.textContent = (msg.displayName || 'AI') + '：';
       const body = document.createElement('span');
       body.className = 'room-autonomy-text';
+      body.textContent = msg.content;
+      bubble.appendChild(who);
+      bubble.appendChild(body);
+      wrapper.appendChild(bubble);
+      addLongPressListener(wrapper, () => showMessageActions(msg.timestamp));
+      wrapper.addEventListener('click', () => {
+        if (isSelectionMode) toggleMessageSelection(msg.timestamp);
+      });
+      return wrapper;
+    }
+    // 🔴 2026-12-26: 男娃巡视时【说的话】(心里话) —— 单独一条气泡。
+    //   用户原话: 「一排单用小字播报走到哪里做什么去了, 一排把说的语言不放小字里了,
+    //   像宠物一样单开一个气泡, 气泡样式改成和小屋里一样, 男娃用蓝白, 宠物用黄白」
+    //   → 上面那条 room_autonomy 只管"走到哪、干了什么"(小字虚线框);
+    //     这条是"他自己说的"(蓝白气泡), 跟宠物的黄白气泡并排一眼能分清谁说的。
+    if (msg.type === 'room_say') {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'message-wrapper system-pat room-say-wrapper';
+      wrapper.dataset.timestamp = msg.timestamp;
+      const bubble = document.createElement('div');
+      bubble.className = 'message-bubble system-bubble room-say-bubble';
+      bubble.dataset.timestamp = msg.timestamp;
+      const who = document.createElement('span');
+      who.className = 'room-say-name';
+      who.textContent = (msg.displayName || 'AI') + '：';
+      const body = document.createElement('span');
+      body.className = 'room-say-text';
       body.textContent = msg.content;
       bubble.appendChild(who);
       bubble.appendChild(body);

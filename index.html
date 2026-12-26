@@ -165,7 +165,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/message-store.js?v=0.0.38" defer></script>
   <!-- 第三层：核心聊天功能 -->
   <script src="modules/chat-list.js?v=0.0.40" defer></script>
-  <script src="modules/chat-interface.js?v=0.0.44" defer></script>
+  <script src="modules/chat-interface.js?v=0.0.45" defer></script>
   <script src="modules/chat-input.js?v=0.0.36" defer></script>
   <!-- 聊天文件 (2026-12-17): 文件格式读写 + 收发/预览/下载 + 给模型的文件资料。
        两个模块都只定义 window.* 全局, 运行时才被调用, 排在 ai-response.js 前面即可。 -->
@@ -179,7 +179,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
   <script src="modules/style-selfcheck.js?v=0.0.12" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.3" defer></script>
-  <script src="modules/ai-response.js?v=0.0.84" defer></script>
+  <script src="modules/ai-response.js?v=0.0.85" defer></script>
   <script src="modules/ai-group.js?v=0.0.55" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
@@ -248,7 +248,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
        (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
        2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
-  <script src="modules/room-host.js?v=0.4.31" defer></script>
+  <script src="modules/room-host.js?v=0.4.32" defer></script>
   <!-- AI 的话 → 花园小屋指令 (2026-12-07):
        AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
        这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
@@ -260,7 +260,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        (2026-12-10: 10 分钟 → 5 分钟; 主聊天在聊的时候整轮不巡视, 停聊 5 分钟才恢复;
         PWA 激活立刻先跑一次 —— 跟宠物屋一个套路。)
        跟现有的应用内主动消息巡视 (in-app-proactive-patrol.js) 一个套路。 -->
-  <script src="modules/room-proactive.js?v=0.3.9" defer></script>
+  <script src="modules/room-proactive.js?v=0.3.10" defer></script>
   <!-- 2026-12-12: 猫 (渺渺) 的巡视从主聊天框搬进小屋体系 —— 跟「AI 自主生活」一个开关 -->
   <script src="modules/room-pet-proactive.js?v=0.2.8" defer></script>
   <!-- 我的人物 (2026-12-07): 花园小屋的人物素材上传页。
@@ -515,7 +515,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 宠物说话系统 (宠物自己开口)
        必须在 pet-nest.js 之后 —— 它要拿 PetNest.listPets() 和 rules.dimensionScores()。 -->
   <script src="modules/pet-speech.js?v=0.1.5" defer></script>
-  <link rel="stylesheet" href="css/pet-nest.css?v=0.0.22">
+  <link rel="stylesheet" href="css/pet-nest.css?v=0.0.23">
   <!-- 主入口（最后加载，调用 init） -->
   <script src="modules/init-and-state.js?v=0.0.87" defer></script>
   <!-- 第九层：DOMContentLoaded 外部的独立模块 -->

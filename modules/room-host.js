@@ -24,7 +24,7 @@
 
   // 2026-12-25: bump 到 0.1.15 —— 小屋侧 room-garden-night.js 加了「夜里窗户/落地门变黑」,
   //   沙盒壳要重新拉一次才会带上新的脚本版本号。
-  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.19';
+  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.20';
   var frame = null;
   var ready = false;
   var visible = false;
@@ -989,12 +989,22 @@
       }
     }
 
-    // ---- ②.5 渺渺 (宠物) 在哪 ----
+    // ---- ②.5 宠物 (猫) 在哪 ----
     //   【用户 2026-12-12】「男娃现在的坐标也要加上渺渺的位置」
     //   猫会自己巡视全屋 (包括大花园), 所以它跟你们不在同一间房是正常的 ——
     //   这里明说, 免得男娃以为"猫应该一直在我脚边"。
+    //
+    // 🔴 2026-12-26 名字: 【以用户填的为准】。
+    //   用户原话:「有的其他名字的宠物, 角色名都改成安安了, 还偶尔会播报渺渺走到哪里去了,
+    //   不会是内置提示词里有渺渺的名字吧? 宠物名改成以填的名字为准」
+    //   → 根因就是下面这行: 沙盒报上来的 display_name 偶尔是空的
+    //     (沙盒侧名字还没生效 / 刚换房重建角色), 于是兜底成硬编码的「渺渺」。
+    //   → 现在优先级: 宿主身份里的名字 (用户在「我的人物」里填的, 权威)
+    //                 > 沙盒报上来的 display_name > 通用词「宠物」(不再硬编码任何名字)。
     if (pet) {
-      var petLabel = pet.display_name || '渺渺';
+      var petLabel = (identity && identity.pet && identity.pet.name)
+        || pet.display_name
+        || '宠物';
       var petRoomId = pet.current_room || '';
       var petRoom = ROOM_LABELS[petRoomId] || petRoomId || '';
       var petPos = pet.position || null;

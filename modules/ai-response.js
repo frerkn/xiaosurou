@@ -3985,6 +3985,14 @@ ${linkedContents}
                 content: `(${formatTimestampForHistory(msg.timestamp)}) 你${msg.content}`
               };
             }
+            // 🔴 2026-12-26: 男娃巡视时【他自己说的话】(心里话, 现在单独一条气泡)
+            //   → 转成「你心里嘀咕：…」, 明确是他自己想的, 不是别人说的。
+            if (msg.type === 'room_say') {
+              return {
+                role: 'user',
+                content: `(${formatTimestampForHistory(msg.timestamp)}) 你心里嘀咕：${msg.content}`
+              };
+            }
             if (msg.type === 'narration') {
               return {
                 role: 'user',
@@ -5203,6 +5211,14 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
                 return {
                   role: 'user',
                   content: `(${formatTimestampForHistory(msg.timestamp)}) 你${msg.content}`
+                };
+              }
+              // 🔴 2026-12-26: 男娃巡视时【他自己说的话】(心里话, 现在单独一条气泡)
+              //   → 转成「你心里嘀咕：…」, 明确是他自己想的, 不是别人说的。
+              if (msg.type === 'room_say') {
+                return {
+                  role: 'user',
+                  content: `(${formatTimestampForHistory(msg.timestamp)}) 你心里嘀咕：${msg.content}`
                 };
               }
               if (msg.type === 'narration') {

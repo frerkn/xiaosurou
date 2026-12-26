@@ -119,7 +119,14 @@
     // 2026-12-19 (S2b): 菜畦农活的播报 —— 第一人称, 跟别的动作一个句式
     water: (f) => '给' + f + '浇水',
     fertilize: (f) => '给' + f + '施肥',
-    harvest: (f) => '把' + f + '的菜收了'
+    harvest: (f) => '把' + f + '的菜收了',
+    // 🔴 2026-12-26: 钓鱼 —— 以前这里【没有 fish】→ 一路兜底成
+    //   「在鱼池旁边待着」(用户原话:「去钓鱼应该是走到水池边吧?」)。
+    fish: (f) => '在' + f + '边钓鱼',
+    // 2026-12-25: 吧台吃饭
+    eat: (f) => '在' + f + '前吃饭',
+    // 2026-12-22: 花瓶插花
+    arrange: (f) => '在' + f + '前插花'
   };
 
   // ---------------------------------------------------------------- 宠物照顾
@@ -541,14 +548,22 @@
     return out;
   }
 
-  /** 「我现在在哪 / 在干什么」—— AI 得知道自己现在的状态, 才知道该不该接着睡。 */
-  /** 「渺渺在哪」—— 男娃得知道猫在不在自己身边 (用户 2026-12-12)。 */
-  function formatPetState(state) {
+  /**
+   * 「宠物在哪」—— 男娃得知道猫在不在自己身边 (用户 2026-12-12)。
+   *
+   * 🔴 2026-12-26 名字: 【以用户填的为准】。
+   *   用户原话:「有的其他名字的宠物, 角色名都改成安安了, 还偶尔会播报渺渺走到哪里去了,
+   *   不会是内置提示词里有渺渺的名字吧? 宠物名改成以填的名字为准」
+   *   → 根因: 这里原来写的是 `c.display_name || '渺渺'` —— 沙盒报上来的
+   *     display_name 偶尔是空的 (刚换房重建角色 / 名字还没同步), 就兜底成硬编码的「渺渺」。
+   *   → 现在由调用方 (askLLM) 先 await 宿主身份, 把用户填的名字传进来。
+   */
+  function formatPetState(state, petName) {
     var chars = (state && state.characters) || [];
     for (var i = 0; i < chars.length; i++) {
       var c = chars[i];
       if (!c || c.id !== 'pet') continue;
-      var name = c.display_name || '渺渺';
+      var name = petName || c.display_name || '宠物';
       var room = roomLabel(c.current_room) || c.current_room || '';
       var pos = c.position || {};
       var where = room
@@ -561,7 +576,46 @@
     return '';
   }
 
-  function formatSelfState(state, companion) {
+  /**
+   * 「宠物最近说了什么」—— 2026-12-26 新增。
+   *
+   * 【用户原话】
+   *   「都在巡视的时候, 宠物能看见AI男娃的行动和语言, 在那爸爸爸爸的喊个不停,
+   *     但AI从来不回应它, 难道是AI男娃看不到宠物的巡视内容和语言?」
+   *   → 用户猜对了: 宠物说的话【确实进了主聊天的上下文】(ai-response.js 会把它转成
+   *     「[宠物 安安] …」), 但【巡视】走的是另一条路 —— buildAutonomyPrompt 里
+   *     只有宠物的【状态】(饿不饿、在哪), 没有它【说过的话】。
+   *     男娃巡视时压根不知道猫刚喊了它 → 当然不回应。
+   *   → 现在把最近几条 pet_say 捞出来塞进巡视提示词。
+   *
+   * ⚠️ 消息真源是 messageStore (chat.history 已经被拆表了, 只剩个窗口缓存)。
+   */
+  async function formatRecentPetSpeech(chat, limit) {
+    if (!chat) return '';
+    let msgs = [];
+    try {
+      if (window.messageStore && typeof window.messageStore.loadRecentMessages === 'function') {
+        msgs = await window.messageStore.loadRecentMessages(chat.id, limit || 40) || [];
+      } else if (Array.isArray(chat.history)) {
+        msgs = chat.history.slice(-(limit || 40));
+      }
+    } catch (e) { return ''; }
+    if (!Array.isArray(msgs) || !msgs.length) return '';
+    const lines = [];
+    for (const m of msgs) {
+      if (!m || m.type !== 'pet_say') continue;
+      const text = String(m.content || '').trim();
+      if (!text) continue;
+      const who = m.petName || m.senderName || '宠物';
+      // patrol:true = 它巡视时播报的"我走到哪了"; 否则是它主动跟人说话
+      lines.push('- 「' + who + '」' + (m.patrol ? '播报：' : '说：') + '「' + text + '」');
+    }
+    if (!lines.length) return '';
+    return '【宠物最近说的话】\n' + lines.slice(-6).join('\n')
+      + '\n（它就在这屋里。它喊你的时候你可以应一声, 也可以走过去陪它。）';
+  }
+
+  function formatSelfState(state, companion, petName) {
     const roomId = (state && state.scene && state.scene.id)
       || (companion && companion.current_room) || '';
     const lines = [];
@@ -573,7 +627,7 @@
       const act = (companion && companion.activity) || 'idle';
       lines.push('- 你现在' + (ACTIVITY_LABELS[act] || act) + ', 没在做别的事。');
     }
-    const petLine = formatPetState(state);
+    const petLine = formatPetState(state, petName);
     if (petLine) lines.push(petLine);
     return lines.join('\n');
   }
@@ -960,6 +1014,8 @@ ${(p && p.houseMapText) || ''}
 
 ${(p && p.petText) || ''}
 
+${(p && p.petSayText) || ''}
+
 ${(p && p.cookText) || ''}
 
 ${(p && p.vaseText) || ''}
@@ -980,6 +1036,9 @@ ${(p && p.fishText) || ''}
    不写也行 (那就只做动作)。
 4. **宠物饿了就去喂它** —— 上面「你的宠物」里写着「它饿了」的那只,
    这一轮可以喂它。没写「饿了」的别喂 (喂了它不吃, 白费粮食)。
+5. **宠物刚跟你说过话 → 你可以应它一声** —— 上面「宠物最近说的话」里有的话,
+   这一轮可以挑一件它提到的东西做 (它说想去哪, 你就过去), 心里话里顺口应一句。
+   它没说话就别硬接。
 
 【如果你正在睡觉】
 - 你现在躺在床上睡着的话, 这一轮可以选「继续睡」——
@@ -1043,15 +1102,25 @@ ${(p && p.fishText) || ''}
     const ctx = await window.buildProactiveContext(chat, { queryText: '花园小屋自主生活' });
 
     const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
+    // 2026-12-26: 宠物的名字【以用户填的为准】—— 先 await 宿主身份拿一次。
+    //   (沙盒报上来的 display_name 偶尔是空的 → 以前会兜底成硬编码的「渺渺」。)
+    let petName = '';
+    try {
+      if (typeof window.gardenRoomIdentity === 'function') {
+        const identity = await window.gardenRoomIdentity();
+        petName = (identity && identity.pet && identity.pet.name) || '';
+      }
+    } catch (e) { /* ignore */ }
     // 2026-12-20: 宠物现状 (谁饿了) —— 读不到就这一段不出现, 不影响巡视
     const petInfo = await fetchPetNestStatus();
     const prompt = buildAutonomyPrompt({
       scene: scene,
       visible: visible,
       houseMapText: formatHouseMap(info && info.houseMap),
-      selfState: formatSelfState(info && info.state, info && info.companion),
+      selfState: formatSelfState(info && info.state, info && info.companion, petName),
       clock: formatClock(),
       petText: formatPetNestStatus(petInfo),
+      petSayText: await formatRecentPetSpeech(chat),
       cookText: formatCookStatus(window.gardenRoomCookStatus ? window.gardenRoomCookStatus() : null),
       vaseText: formatVaseStatus(window.gardenRoomVaseStatus ? window.gardenRoomVaseStatus() : null),
       compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null),
@@ -1235,18 +1304,24 @@ ${(p && p.fishText) || ''}
   }
 
   /**
-   * 往 330 主聊天框发一条【动作播报】。
+   * 往 330 主聊天框发一条【动作播报】—— 只说"走到哪、干了什么"。
    *
    * 【用户原话】(2026-12-10)
    *   「每次后台活动API自主做了什么，都发一跳通知消息去宿主主聊天框,
    *    播报格式就是（角色名字）走到客厅/书房/浴室，坐到沙发上/躺到床上/浴缸泡澡，
    *    这样的，让用户没进小屋也知道他在干什么」
    *
-   * 消息形态用【旁白】(role:'system' + type:'narration'):
-   *   · 界面上是居中灰色斜体那一行 —— 一眼看出是「通知」, 不是 AI 在说话
-   *   · 进 API 历史时 ai-response.js 会把它转成「[旁白] xxx」的 user 行, 不会变成非法 role
+   * 🔴【2026-12-26 拆成两半】用户原话:
+   *   「一排单用小字播报走到哪里做什么去了, 一排把说的语言不放小字里了,
+   *     像宠物一样单开一个气泡 … 只把行动播报保留小字,
+   *     AI 的行动播报样式改成和原来的宠物那个虚线框一样」
+   *   → 这里只发【行动】(小字 + 虚线框); 心里话走 broadcastAutonomySpeech()。
+   *
+   * 消息形态: role:'system' + type:'room_autonomy'
+   *   · 界面上是居中一条小字虚线框 (跟宠物巡视播报一个造型, 换成蓝白)
+   *   · 进 API 历史时 ai-response.js 会把它转成「你走到卧室…」的第一人称 user 行
    */
-  async function broadcastAutonomyAction(chat, action, houseMap, roomId, thought) {
+  async function broadcastAutonomyAction(chat, action, houseMap, roomId) {
     if (!chat) return null;
     const body = describeAutonomyAction(action, houseMap, roomId);
     if (!body) return null;
@@ -1258,22 +1333,18 @@ ${(p && p.fishText) || ''}
       }
     } catch (e) { /* ignore */ }
     if (!name) name = chat.name || 'AI';
-    // 心理活动跟在后面: 「走到卧室，躺到床上 —— 想睡一会儿」
-    //   【用户 2026-12-10】「把台词换成一句简单的心理活动, 并把这句一起发进播报」
-    const tail = cleanThought(thought);
     // 🔴 2026-12-11 用户原话: 「在主聊天框里看见后台巡视的后台API做了什么举动,
     //   主API不会认为那是自己干的, 会说那是系统巡视按他上去的, 太出戏了」
     //   → 原来是「（沈清越）走到卧室」+ type:'narration' → 进历史变成「[旁白] …」
     //     【旁白】= 第三方视角 → 主 AI 觉得是「别人/系统」干的。
     //   → 现在改成【他自己的口吻】: 正文去掉「（名字）」前缀, 变成第一人称;
     //     type 换成独立的 'room_autonomy' —— ai-response.js 那边转成
-    //     「(ts) 你走到卧室，躺到床上 —— 想睡一会儿」→ 一读就懂是自己干的。
+    //     「(ts) 你走到卧室，躺到床上」→ 一读就懂是自己干的。
     //   → 角色名还是要留着 (给用户看的界面用), 所以放 displayName 字段。
-    const content = body + (tail ? ' —— ' + tail : '');
     const msg = {
       role: 'system',
       type: 'room_autonomy',
-      content,
+      content: body,
       displayName: name,
       timestamp: Date.now(),
       proactive: true,
@@ -1285,8 +1356,48 @@ ${(p && p.fishText) || ''}
       //   → ai-response.js 会把 role:'system' 的消息转成 user 行, 不会变成非法 role。
     };
     const ok = await pushChatMessage(chat, msg);
-    if (ok) console.log('[花园小屋] 📢 播报: ' + content);
-    return content;
+    if (ok) console.log('[花园小屋] 📢 播报: ' + body);
+    return body;
+  }
+
+  /**
+   * 往 330 主聊天框发一条【他自己说的话】(气泡)。
+   *
+   * 【用户原话】(2026-12-26)
+   *   「一排把说的语言不放小字里了, 像宠物一样单开一个气泡,
+   *     气泡样式改成和小屋里一样, 男娃用蓝白, 宠物用黄白」
+   *   → 以前心里话是跟在行动播报后面用「—— 」接在同一行小字里
+   *     (「走到花园，在鱼池边钓鱼 —— 安安睡着了，我去鱼塘边坐坐」),
+   *     又长又看不清。现在拆出来单独一条气泡。
+   *
+   * 用【独立 type 'room_say'】而不是复用 pet_say:
+   *   · 界面上男娃是蓝白气泡、宠物是黄白气泡 → 一眼分清谁说的
+   *   · 进 AI 历史时转成「你(心里)…」—— 是他自己想的, 不是别人说的
+   */
+  async function broadcastAutonomySpeech(chat, thought) {
+    if (!chat) return null;
+    const text = cleanThought(thought);
+    if (!text) return null;
+    let name = '';
+    try {
+      if (typeof window.gardenRoomIdentity === 'function') {
+        const identity = await window.gardenRoomIdentity();
+        name = (identity && identity.companion && identity.companion.name) || '';
+      }
+    } catch (e) { /* ignore */ }
+    if (!name) name = chat.name || 'AI';
+    const msg = {
+      role: 'system',
+      type: 'room_say',
+      content: text,
+      displayName: name,
+      timestamp: Date.now(),
+      proactive: true,
+      source: 'room-autonomy-speech'
+    };
+    const ok = await pushChatMessage(chat, msg);
+    if (ok) console.log('[花园小屋] 💬 他说: ' + text);
+    return text;
   }
 
   async function persistAutonomyMessage(chat, message) {
@@ -1578,27 +1689,25 @@ ${(p && p.fishText) || ''}
       const currentRoomId = (state && state.scene && state.scene.id) || '';
       const results = await runAutonomyActions(parsed.actions, houseMap, currentRoomId, chat);
 
-      // 播报: 「（沈清越）走到卧室, 躺到床上」——
+      // 播报【行动】: 「走到卧室, 躺到床上」——
       //   用户没进小屋也知道他在干什么 (用户 2026-12-10 要求)。
       //   只播报真正执行成功的动作 (跳过/失败的不播)。
-      const hasBroadcast = results.some(r => r && r.ok);
       for (const item of results) {
         if (item && item.ok) {
-          await broadcastAutonomyAction(chat, item.action, houseMap, item.roomId, parsed.text);
+          await broadcastAutonomyAction(chat, item.action, houseMap, item.roomId);
         }
       }
 
-      // 用户在小屋里 → 心里话冒气泡 (applyEmbeddedRoomActions 没参与, 这里自己来)
-      //   用户不在小屋里时【不再】把心里话单独写成一条 AI 消息 ——
-      //   播报里已经带上了, 再写一遍就重复了 (用户 2026-12-10)。
+      // 播报【他说的话】: 单独一条气泡 (2026-12-26 用户要求, 见 broadcastAutonomySpeech)。
+      //   以前是跟在行动播报后面用「—— 」接在同一行小字里 → 又长又看不清。
+      //   ⚠️ 不管有没有动作执行成功都发 —— 心里话是"他说的话", 不该因为动作失败就丢掉。
       const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
       if (parsed.text) {
+        // 用户在小屋里 → 顺带头顶也冒个气泡 (applyEmbeddedRoomActions 没参与, 这里自己来)
         if (visible && typeof window.gardenRoomSay === 'function') {
           await window.gardenRoomSay(parsed.text);
-        } else if (!hasBroadcast) {
-          // 这一轮没有任何动作执行成功 → 播报里没有心里话, 单独写一条, 别把它丢了
-          await persistAutonomyMessage(chat, parsed.text);
         }
+        await broadcastAutonomySpeech(chat, parsed.text);
       }
 
       lastActionAt = Date.now();
@@ -1687,6 +1796,8 @@ ${(p && p.fishText) || ''}
     formatSelfState: formatSelfState,
     formatClock: formatClock,
     formatPetState: formatPetState,
+    // 2026-12-26: 巡视时把「宠物最近说了什么」带进提示词 (男娃才应得了它)
+    formatRecentPetSpeech: formatRecentPetSpeech,
     // 2026-12-20: 宠物照顾 (喂宠物)
     formatPetNestStatus: formatPetNestStatus,
     fetchPetNestStatus: fetchPetNestStatus,
@@ -1706,6 +1817,7 @@ ${(p && p.fishText) || ''}
     formatCompostStatus: formatCompostStatus,
     describeAutonomyAction: describeAutonomyAction,
     broadcastAutonomyAction: broadcastAutonomyAction,
+    broadcastAutonomySpeech: broadcastAutonomySpeech,
     isMainChatBusy: isMainChatBusy,
     cleanThought: cleanThought,
     getConfig: getConfig,
