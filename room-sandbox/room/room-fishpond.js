@@ -1247,6 +1247,11 @@ var POND_BASE_SCALE = 0.56;
     if (!sceneRef || sceneRef.currentRoomId !== 'garden') return;
     scene = sceneRef;
     attach();
+    // 2026-12-26: 进花园就把池子里的碗莲读出来画到水面上。
+    //   以前只有点开「种植」面板时 load() → loadLotus() 才读库, 所以不进面板
+    //   水面上一直是空的 (用户: 「每次进花园看水池, 都没有莲花, 要点一下种植面板
+    //   水面才出现莲花」)。detach() 会把 lotusList 清空, 所以每次进花园都得重读一次。
+    loadLotus();
   }
 
   function onRoomCleanup() {

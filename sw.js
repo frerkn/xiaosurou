@@ -5800,7 +5800,13 @@
 //      不存 chat.settings —— 摊主不是 chat 对象。沙盒与宿主同源, 读同一份。
 //   ?v= bump: tarot-sandbox/index.html 0.9.2→0.9.3。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.369.0';
+// v0.2.370.0 (2026-12-26): 修「进花园看水池没有莲花, 要点一下种植面板水面才出现」。
+//   真根因: room-fishpond.js 的 onRoomReady() 只 attach() 建碗莲图层, 从没读过库,
+//   而 loadLotus() 只在点开种植面板时 (load()) 才调 → lotusList 一直是空的, 画面上没莲花。
+//   改法: onRoomReady() 里补一次 loadLotus() (不打开面板, 只读库画图)。
+//   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.5.11→0.5.12。
+//   ⚠️ CACHE_VERSION 必须 bump。
+const CACHE_VERSION = 'v0.2.370.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
