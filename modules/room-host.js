@@ -1539,6 +1539,12 @@
       try {
         await global.RoomPetProactive.runPetCommand(cmd);
       } catch (e) { /* ignore */ }
+    } else if (global.RoomPetProactive
+        && typeof global.RoomPetProactive.shoutUnrecognized === 'function'
+        && global.RoomPetProactive.shoutUnrecognized(mention.body)) {
+      // 2026-12-26: 听着像在喊它, 但规则没认出来 → 给屋里提示条说一声,
+      //   别让用户以为功能坏了 (他原话:「喊宠物和AI都喊不过来」)。
+      notifyRoom('它没听清你要它干什么 —— 试试说「过来」「到这儿来」「去客厅」。');
     }
   }
 
@@ -1569,6 +1575,32 @@
 
   /** 「让他过去」的动词。 */
   var COMPANION_GO_WORDS = /(去|到|回|过来|过去|走进|出来|出去|溜|跑|钻|回屋)/;
+
+  /**
+   * 「到我这儿来」的各种说法 (2026-12-26 补齐)。
+   *
+   * 【为什么补】用户原话 (2026-12-26):
+   *   「之前做了我在屋里的时候隔空喊话, 结果这次试了又喊不动了,
+   *     喊宠物和AI都喊不过来, 比如我在花园喊其他房间的他们过来, 就来不了」
+   *   → 老词表只认「过来 / 回来 / 到我这儿 / 到我这里 / 到我身边 / 到我旁 / 来我 / 回我这」,
+   *     但「到这儿来 / 到这儿 / 来这儿 / 到我这边来 / 来我这边」这些更口语的说法一个都不认
+   *     → 【男娃和猫一起失灵】(所以用户说「两个都喊不过来」)。
+   *   探针 _reports/probe_shout_words.mjs 实测: 补之前这四种说法
+   *     男娃和猫【都】返回 null (认不出来 → 谁也不动)。
+   *
+   * 【顺带】猫那边的同一张表在 modules/room-pet-proactive.js (PET_COME_WORDS),
+   *   两边要一起改 —— 改一边的话会出现「男娃动、猫不动」。
+   */
+  var COMPANION_COME_WORDS = /(过来|回来|回我这|来我|到我(?:身边|旁边|旁)|(?:到|来)(?:我)?(?:这|那)(?:儿|里|边))/;
+
+  /**
+   * 「听着像在喊人过来」的宽松检测 —— 【只用来给提示, 不用来执行】。
+   *
+   * 【为什么要有】用户喊了但规则没认出来时, 以前是【完全没反应】:
+   *   用户只看到 AI 回了一句话, 人却不动 → 根本不知道是没听懂还是功能坏了。
+   *   现在给一句提示: 「他没听清你要他去哪儿 …」。
+   */
+  var COMPANION_COME_HINT = /(过来|回来|回来吧|出来|出去|离开|到这|来这|到我|来我|回我)/;
 
   /**
    * 「出来 / 出去 / 离开 / 走出」—— 【出口】语义。
@@ -1642,8 +1674,8 @@
     // 问句不是命令 —— 「你回卧室了吗?」不该把他赶回卧室
     if (/吗\s*[?？]?\s*$/.test(body)) return null;
 
-    // ① 「过来 / 到我这儿」→ 去用户现在所在的那间房
-    if (/(到我(这|那)儿|到我这里|到我身边|过来|回来|回我这|来我|到我旁)/.test(body)) {
+    // ① 「过来 / 到我这儿 / 到这儿来」→ 去用户现在所在的那间房
+    if (COMPANION_COME_WORDS.test(body)) {
       return { kind: 'enter', toOwner: true, label: '到你那儿' };
     }
 
@@ -1721,6 +1753,27 @@
       };
     }
     return null;
+  }
+
+  /**
+   * 用户这句话【听着像在喊人过来】, 但规则没认出来 → 该给屋里的提示条说一声。
+   *
+   * 【为什么要这个】2026-12-26 用户原话: 「喊宠物和AI都喊不过来 … 就来不了」
+   *   → 以前是完全没反应: 用户只看到 AI 回了一句话, 人却不动,
+   *     根本分不清是【功能坏了】还是【我这句没说对】。
+   *   → 现在给一句提示, 用户自己就知道该换个说法。
+   *
+   * @param {string} text 用户原话
+   * @returns {boolean} 像是在喊人, 但没认出来
+   */
+  function shoutUnrecognized(text) {
+    var body = String(text == null ? '' : text);
+    if (!body) return false;
+    // 征询/问句是【商量】不是命令 → 不该提示「没听清」(跟 recognizeCompanionCommand 同一套判据)
+    if (/(好不好|行不行|行吗|可以吗|好吗|可不可以)\s*[?？]?\s*$/.test(body)) return false;
+    if (/吗\s*[?？]?\s*$/.test(body)) return false;
+    if (recognizeCompanionCommand(body)) return false;   // 认出来了 → 不用提示
+    return COMPANION_COME_HINT.test(body);
   }
 
   /**
@@ -2119,6 +2172,16 @@
   /** 当前会话里用户最后说的那句话 (同步)。 */
   global.gardenRoomLastUserText = function () {
     return lastUserText();
+  };
+  /**
+   * 这句话像是在喊人过来, 但规则没认出来 (2026-12-26) —— 给 ai-response.js 决定要不要提示。
+   */
+  global.gardenRoomShoutUnrecognized = function (text) {
+    try { return shoutUnrecognized(text); } catch (e) { return false; }
+  };
+  /** 往小屋里喊一句话 (状态条) —— 给 ai-response.js 用。 */
+  global.gardenRoomNotice = function (text) {
+    notifyRoom(text);
   };
   /** 同步认出「让他去哪」(不需要屋子状态) —— 给 ai-response.js 判断「要不要让模型那条 enter 靠边」。 */
   global.gardenRoomRecognizeCompanionCommand = function (text) {

@@ -69,6 +69,28 @@
 (function () {
   'use strict';
 
+  /**
+   * 「到我这儿来」的各种说法 (2026-12-26 补齐) —— 跟 modules/room-host.js 的
+   * COMPANION_COME_WORDS 是同一张表 (两边要一起改, 改一边就会出现「男娃动、猫不动」)。
+   *
+   * 【为什么补】用户原话 (2026-12-26):
+   *   「之前做了我在屋里的时候隔空喊话, 结果这次试了又喊不动了,
+   *     喊宠物和AI都喊不过来, 比如我在花园喊其他房间的他们过来, 就来不了」
+   *   → 老词表只认「过来 / 到我这儿 / 到我这里 / 到我身边 / 到我旁 / 回我这 / 来我」,
+   *     「到这儿来 / 到这儿 / 来这儿 / 到我这边来」这些更口语的说法一个都不认
+   *     → 猫【和男娃一起】失灵 (所以用户说「两个都喊不过来」)。
+   *   探针 _reports/probe_shout_words.mjs 实测: 补之前这些说法两边都返回 null。
+   *
+   * 【顺带】把「出来 / 出去 / 离开」也认上 —— 猫以前只认「过来」,
+   *   用户说「安安出来」它不动, 而男娃那边是认的 (两边不一致)。
+   */
+  var PET_COME_WORDS = /(过来|回来|出来|出去|离开|回我这|来我|到我(?:身边|旁边|旁)|(?:到|来)(?:我)?(?:这|那)(?:儿|里|边))/;
+
+  /**
+   * 「听着像在喊猫过来」的宽松检测 —— 只用来给提示, 不用来执行。
+   */
+  var PET_COME_HINT = /(过来|回来|出来|出去|离开|到这|来这|到我|来我|回我)/;
+
   // 跟 pet-speech.js 的默认值一致 (那边是 10 分钟)。
   var DEFAULT_INTERVAL_MIN = 10;
 
@@ -499,6 +521,20 @@
    *
    * @returns {object|null} { kind:'travel'|'wander', roomId?, furnitureId?, interaction?, label }
    */
+
+  /**
+   * 这句话像是在喊猫过来, 但规则没认出来 (2026-12-26) —— 给宿主决定要不要提示。
+   *
+   * 【为什么要这个】以前是完全没反应: 用户喊了, 猫不动, 也没任何提示
+   *   → 分不清是【功能坏了】还是【我这句没说对】。
+   */
+  function shoutUnrecognized(text) {
+    var body = String(text == null ? '' : text);
+    if (!body) return false;
+    if (PET_COME_WORDS.test(body)) return false;   // 认出来了 → 不用提示
+    return PET_COME_HINT.test(body);
+  }
+
   function parsePetCommand(text, state, houseMap) {
     var body = String(text == null ? '' : text);
     if (!body) return null;
@@ -509,7 +545,7 @@
     //   → 以前这里一律发 petTravel(主人的房间) —— 宠物跟主人在【同一间房】时,
     //     travelPet 直接 return {moved:false} → 它压根不动 (用户看到的就是「没动」)。
     //   → 现在分两种: 同一间房 → 走过来 (come); 不同间房 → 先过去, 再走过来。
-    if (/(到我(这|那)儿|到我这里|到我身边|过来|回我这|来我|到我旁)/.test(body)) {
+    if (PET_COME_WORDS.test(body)) {
       var owner = null;
       var petNow = null;
       var chars = (state && state.characters) || [];
@@ -1115,6 +1151,7 @@
     petRoomContext: petRoomContext,
     // 2026-12-13: 用户命令 + 巡视动作 (探针和宿主都要用)
     parsePetCommand: parsePetCommand,
+    shoutUnrecognized: shoutUnrecognized,
     runPetCommand: runPetCommand,
     patrolMove: patrolMove,
     describeMove: describeMove,

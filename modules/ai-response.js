@@ -1820,7 +1820,16 @@ ${interjectionList}
     try {
       if (typeof window.gardenRoomLastUserText === 'function'
           && typeof window.gardenRoomRecognizeCompanionCommand === 'function') {
-        userRoomCommand = window.gardenRoomRecognizeCompanionCommand(window.gardenRoomLastUserText());
+        var lastUserText = window.gardenRoomLastUserText();
+        userRoomCommand = window.gardenRoomRecognizeCompanionCommand(lastUserText);
+        // 2026-12-26: 听着像在喊人过来, 但规则没认出来 → 屋里提示条说一声,
+        //   别让用户以为功能坏了 (他原话:「喊宠物和AI都喊不过来」)。
+        if (!userRoomCommand
+            && typeof window.gardenRoomShoutUnrecognized === 'function'
+            && window.gardenRoomShoutUnrecognized(lastUserText)
+            && typeof window.gardenRoomNotice === 'function') {
+          window.gardenRoomNotice('他没听清你要他去哪儿 —— 试试说「过来」「到这儿来」「去客厅」。');
+        }
       }
     } catch (e) { userRoomCommand = null; }
 
