@@ -5806,7 +5806,17 @@
 //   改法: onRoomReady() 里补一次 loadLotus() (不打开面板, 只读库画图)。
 //   ?v= bump: room-sandbox/index.html 里 room-fishpond.js 0.5.11→0.5.12。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.370.0';
+// v0.2.371.0 (2026-12-26): 修花箱「点已种的坑会把那棵覆盖掉」+ 单坑施肥。
+//   真根因: room-flowerplot.js 渲染坑卡片时绑的是 plantInto (种花), 而 store.saveCrops
+//   是按 (plotId, slotIndex) upsert → 往已占的坑里种 = 直接覆盖
+//   (用户实测: 点了快要开花的无尽夏, 立刻被换成当前选中的雏菊)。
+//   改法: ① 已种的坑不再整卡可点, 改成两个明确的小按钮 —— 「施肥」(只施这个坑)
+//   / 「拔掉」(想换花先拔, 两段式确认); ② plantBox/plantInto 双层护栏, 坑里
+//   有花就不许种; ③ 肥料区从面板最底下挪到最上面, 「本箱全部施肥」跟着走 ——
+//   用户原话「我拉到最下面才看见有个施肥按钮」。
+//   ?v= bump: room-sandbox/index.html 里 room-flowerplot.js 0.2.11→0.2.12。
+//   ⚠️ CACHE_VERSION 必须 bump。
+const CACHE_VERSION = 'v0.2.371.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

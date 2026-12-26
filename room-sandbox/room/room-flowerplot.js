@@ -39,6 +39,9 @@
   var panelOpen = false;
   var selectedFlower = 'flower_daisy';
   var selectedFertKey = 'fert_normal';   // 2026-12-23: 4 种肥, 面板里选中的那种
+  // 2026-12-26: 拔花要两段确认 —— 记着「正等着确认拔哪个坑」
+  var pullSlot = null;
+  var pullTimer = null;
 
   // ---------------------------------------------------------------- 宿主
 
@@ -401,12 +404,20 @@
     var slot = Number(slotIndex);
     if (!Number.isInteger(slot) || slot < 0 || slot >= config.slotsPerBox) return Promise.resolve(false);
     var now = Date.now();
-    var row = catalog.plotSow(itemKey, box.id, slot, now);
-    if (!row) return Promise.resolve(false);
-    return store.saveCrops([row])
-      .then(function () { return store.setPlot(box.id, 'sown'); })
-      .then(function () { return refresh(); })
-      .then(function () { return true; })
+    // 2026-12-26: 只有【空坑】能种。
+    //   saveCrops 是按 (plotId, slotIndex) upsert —— 往已占的坑里种 = 直接覆盖,
+    //   正在开花的那棵就没了 (用户 2026-12-26 实测: 点了无尽夏的坑, 立刻被换成雏菊)。
+    //   规矩: 想换花先点「拔掉」。
+    return store.listCrops(box.id).then(function (crops) {
+      var occupied = (crops || []).some(function (c) { return Number(c.slotIndex) === slot; });
+      if (occupied) return false;
+      var row = catalog.plotSow(itemKey, box.id, slot, now);
+      if (!row) return false;
+      return store.saveCrops([row])
+        .then(function () { return store.setPlot(box.id, 'sown'); })
+        .then(function () { return refresh(); })
+        .then(function () { return true; });
+    })
       .catch(function (err) { console.warn('[花箱] 栽苗失败', err); return false; });
   }
 
@@ -471,6 +482,40 @@
       });
     }).then(function (r) { return refresh().then(function () { return !!r; }); })
       .catch(function (err) { console.warn('[花箱] 施肥失败', err); return false; });
+  }
+
+  /**
+   * 这个坑现在还能不能施 (2026-12-26)。
+   *   规则跟上面「能施的坑」那套一样: 成熟了没得施; 每个阶段每种肥只能用 1 次;
+   *   有机肥不限次数。库存里一份都没有 = 也不能施。
+   */
+  function canFertSlot(st, catalog, fertMap) {
+    if (!st || st.mature) return false;
+    var used = (st.fertUsed && st.fertUsed[st.stageKey]) || [];
+    var list = (catalog && catalog.FERT) || [];
+    for (var i = 0; i < list.length; i += 1) {
+      var fd = list[i];
+      if ((Number(fertMap[fd.key]) || 0) <= 0) continue;
+      if (fd.unlimited || used.indexOf(fd.key) < 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 拔掉一个坑里的花 (2026-12-26)。
+   *   用户原话: 「应该改成空坑才能种吧? 想换花也得拔了老的再种?」
+   *   → 没有拔的功能, 那「只有空坑能种」这条规矩就等于把坑锁死了。
+   *   拔掉 = 这一棵没了, 不给产出 (想留就等它开完花再收)。
+   */
+  function pullCrop(box, slotIndex) {
+    var store = hostStore();
+    if (!store) return Promise.resolve(false);
+    var slot = Number(slotIndex);
+    return store.deleteCropSlots(box.id, [slot]).then(function (n) {
+      if (!n) { notice('这个坑里没东西'); return false; }
+      notice('拔掉了');
+      return refresh().then(function () { return true; });
+    }).catch(function (err) { console.warn('[花箱] 拔花失败', err); return false; });
   }
 
   /** 收: 只收熟的那些坑 */
@@ -671,6 +716,13 @@
     '#room-flowerplot .fp-slot.fp-fert{position:relative;}',
     '#room-flowerplot .fp-slot.fp-fert::after{content:"🌱";position:absolute;top:2px;right:4px;font-size:10px;line-height:1;filter:drop-shadow(0 1px 0 rgba(255,255,255,.9));}',
     '#room-flowerplot .fp-slot .fp-slot-fert-tag{font-size:9.5px;color:#6fa04a;font-weight:800;margin-top:1px;}',
+    // 2026-12-26: 坑卡片里的一对小按钮 (施肥 / 拔掉) —— 以前整张卡可点, 点一下就把这棵覆盖了
+    '#room-flowerplot .fp-slot-acts{display:flex;gap:5px;justify-content:center;margin-top:7px;}',
+    '#room-flowerplot .fp-slot-act{flex:1 1 0;min-width:0;padding:5px 2px;border-radius:999px;border:0;font-family:inherit;font-size:10.5px;font-weight:800;letter-spacing:.02em;cursor:pointer;box-shadow:0 2px 5px rgba(160,110,130,.2),inset 0 0 0 1.5px rgba(255,255,255,.75);}',
+    '#room-flowerplot .fp-act-fert{background:linear-gradient(180deg,#e2f2c6,#aed585);color:#4e6b2c;}',
+    '#room-flowerplot .fp-act-pull{background:linear-gradient(180deg,#fff1e6,#f3c6a4);color:#a2603a;}',
+    '#room-flowerplot .fp-act-pull.fp-ask{background:linear-gradient(180deg,#ffd9c2,#f3a06b);color:#8c3f1c;}',
+    '#room-flowerplot .fp-slot-act[disabled]{opacity:.42;box-shadow:none;cursor:default;}',
     '#room-flowerplot .fp-slot-name{font-size:12.5px;font-weight:800;color:#7a4a5c;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
     '#room-flowerplot .fp-slot-stage{font-size:11px;color:#b793a0;}',
     '#room-flowerplot .fp-slot-time{font-size:10.5px;color:#d9679a;font-weight:700;margin-top:2px;}',
@@ -842,16 +894,32 @@
     var out = { body: 0, seeds: 0 };
     if (!els || !els.body) return out;
     out.body = els.body.scrollTop || 0;
-    var seeds = els.body.querySelector('.fp-seeds');
-    if (seeds) out.seeds = seeds.scrollTop || 0;
+    // ⚠️ 2026-12-26: 面板里有两个 .fp-seeds (肥料表 + 花列表)。
+    //   肥料区挪到最上面以后, 第一个 .fp-seeds 变成了肥料表 ——
+    //   以前只存第一个的话, 花列表的滚动位置就丢了
+    //   (回归: 面板每 5 秒自动刷新 → 重建 DOM → 列表弹回顶部)。
+    //   所以按 data-list 标记一个一个存, 还原时对号入座。
+    out.seeds = {};
+    var lists = els.body.querySelectorAll('.fp-seeds');
+    for (var i = 0; i < lists.length; i += 1) {
+      out.seeds[listKey(lists[i], i)] = lists[i].scrollTop || 0;
+    }
     return out;
+  }
+
+  function listKey(el, idx) {
+    return (el && el.getAttribute && el.getAttribute('data-list')) || String(idx);
   }
 
   function restoreScroll(pos) {
     if (!pos || !els || !els.body) return;
     if (pos.body) els.body.scrollTop = pos.body;
-    var seeds = els.body.querySelector('.fp-seeds');
-    if (seeds && pos.seeds) seeds.scrollTop = pos.seeds;
+    var saved = pos.seeds || {};
+    var lists = els.body.querySelectorAll('.fp-seeds');
+    for (var i = 0; i < lists.length; i += 1) {
+      var v = saved[listKey(lists[i], i)];
+      if (v) lists[i].scrollTop = v;
+    }
   }
 
   function renderPanel() {
@@ -954,7 +1022,59 @@
 
     var slotsTotal = config ? config.slotsPerBox : 2;
 
-    // ① 两个坑
+    // ① 肥料 (2026-12-26 挪到最上面)
+    //   以前这个区在面板最底下, 用户「拉到最下面才看见有个施肥按钮」。
+    //   现在肥料区在最上面: 选好肥 → 往下点坑里的「施肥」, 不用来回滚。
+    var secFert = document.createElement('div');
+    secFert.className = 'fp-sec';
+    secFert.innerHTML = '<div class="fp-sec-head"><span class="fp-sec-ico">' + svgIcon('fert') + '</span>'
+      + '<span class="fp-sec-name">肥料</span>'
+      + '<span class="fp-sec-count">' + fertCount + ' 份 · 选一种</span></div>';
+    if (catalog.FERT && catalog.FERT.length) {
+      var frow = document.createElement('div');
+      frow.className = 'fp-seeds';
+      frow.setAttribute('data-list', 'fert');
+      frow.style.marginBottom = '6px';
+      catalog.FERT.forEach(function (f) {
+        var qty = Number(fertMap[f.key]) || 0;
+        var fb = document.createElement('button');
+        fb.type = 'button';
+        fb.className = 'fp-seed' + (f.key === selectedFertKey ? ' fp-picked' : '');
+        fb.innerHTML = '<span class="fp-seed-main"><span class="fp-seed-name">' + escapeHtml(f.name)
+          + ' × ' + qty + '</span>'
+          + '<span class="fp-seed-meta">' + escapeHtml(f.desc || '') + ' · ' + (f.unlimited ? '不限次' : '每阶段 1 次') + '</span></span>'
+          + '<span class="fp-seed-pick"></span>';
+        fb.disabled = qty <= 0;
+        if (!qty) fb.style.opacity = '.45';
+        fb.addEventListener('click', function () {
+          selectedFertKey = f.key;
+          renderPanel();
+        });
+        frow.appendChild(fb);
+      });
+      secFert.appendChild(frow);
+    }
+    // 本箱全部施肥 —— 紧跟肥料区 (以前在最底下, 找不到)
+    var fertBtn = document.createElement('button');
+    fertBtn.type = 'button';
+    fertBtn.className = 'fp-action fp-green';
+    var canFert = fertCount > 0 && fertPending > 0 && crops.length > 0;
+    if (fertPending === 0) fertBtn.textContent = '能施的坑都施过了';
+    else if (fertCount <= 0) fertBtn.textContent = '没有肥料了';
+    else fertBtn.textContent = '本箱全部施肥（' + fertCount + ' 份可用）';
+    fertBtn.disabled = !canFert;
+    fertBtn.addEventListener('click', function () {
+      fertBtn.disabled = true;
+      fertilizeBox(box, selectedFertKey).then(function () { renderPanel(); });
+    });
+    secFert.appendChild(fertBtn);
+    var fertTip = document.createElement('p');
+    fertTip.className = 'fp-tip';
+    fertTip.textContent = '坑里的「施肥」只给那一个坑施；这个按钮是整箱一起施。';
+    secFert.appendChild(fertTip);
+    body.appendChild(secFert);
+
+    // ② 两个坑
     var sec = document.createElement('div');
     sec.className = 'fp-sec';
     sec.innerHTML = '<div class="fp-sec-head"><span class="fp-sec-ico">' + svgIcon('seed') + '</span>'
@@ -994,8 +1114,55 @@
         + '<div class="fp-slot-stage">' + stageText + '</div>'
         + fertTag
         + '<div class="fp-slot-time">' + timeText + '</div>';
-      // 点已种的坑 = 用当前选中的肥施这个坑 (2026-12-23)
-      if (!st2.mature) cell.addEventListener('click', plantInto.bind(null, si));
+      // 2026-12-26: 已种的坑【不再整卡可点】。
+      //   以前这里绑的是 plantInto → 往已占的坑里种 = 直接覆盖那棵
+      //   (用户实测: 点了无尽夏的坑, 立刻被换成雏菊)。
+      //   现在这棵只能靠两个明确的小按钮动: 施肥 (只施这个坑) / 拔掉 (想换花先拔)。
+      //   ⚠️ 坑号必须用 bind 锁住 —— 这个文件是纯 ES5, var 是函数级的,
+      //      直接在循环里闭包引用 si, 每个按钮都会记成【最后一个坑】(实测踩过)。
+      var acts = document.createElement('div');
+      acts.className = 'fp-slot-acts';
+      if (!st2.mature) {
+        var btnFert = document.createElement('button');
+        btnFert.type = 'button';
+        btnFert.className = 'fp-slot-act fp-act-fert';
+        btnFert.textContent = '施肥';
+        btnFert.disabled = !canFertSlot(st2, catalog, fertMap);
+        btnFert.addEventListener('click', function (slotIdx, ev) {
+          ev.stopPropagation();
+          if (busy) return;
+          busy = true;
+          btnFert.disabled = true;
+          fertilizeBox(box, selectedFertKey, slotIdx).then(function () { busy = false; renderPanel(); });
+        }.bind(null, si));
+        acts.appendChild(btnFert);
+      }
+      var btnPull = document.createElement('button');
+      btnPull.type = 'button';
+      var asking = (pullSlot === si);
+      btnPull.className = 'fp-slot-act fp-act-pull' + (asking ? ' fp-ask' : '');
+      btnPull.textContent = asking ? '确认拔掉' : '拔掉';
+      btnPull.addEventListener('click', function (slotIdx, ev) {
+        ev.stopPropagation();
+        if (busy) return;
+        if (pullSlot === slotIdx) {
+          // 第二下 = 真的拔
+          clearTimeout(pullTimer); pullTimer = null; pullSlot = null;
+          busy = true;
+          pullCrop(box, slotIdx).then(function () { busy = false; renderPanel(); });
+        } else {
+          // 第一下 = 问一句 (5 秒内再点一下才真拔, 防手滑)
+          pullSlot = slotIdx;
+          clearTimeout(pullTimer);
+          pullTimer = setTimeout(function () {
+            pullSlot = null; pullTimer = null;
+            if (panelIsOpen()) renderPanel();
+          }, 5000);
+          renderPanel();
+        }
+      }.bind(null, si));
+      acts.appendChild(btnPull);
+      cell.appendChild(acts);
       grid.appendChild(cell);
     }
     sec.appendChild(grid);
@@ -1031,7 +1198,7 @@
     sec.appendChild(barTxt);
     body.appendChild(sec);
 
-    // ② 选花
+    // ③ 选花
     if (bySlot[0] || bySlot[1] || noCrops) {
       var secSeed = document.createElement('div');
       secSeed.className = 'fp-sec';
@@ -1040,6 +1207,7 @@
         + '<span class="fp-sec-count">选好再点空坑</span></div>';
       var list = document.createElement('div');
       list.className = 'fp-seeds';
+      list.setAttribute('data-list', 'flower');
       var flowers = (catalog.CROPS || []).filter(function (c) { return c.cat === 'flower'; });
       flowers.forEach(function (c) {
         var btn = document.createElement('button');
@@ -1062,7 +1230,7 @@
       body.appendChild(secSeed);
     }
 
-    // ③ 提示
+    // ④ 提示
     var tip = document.createElement('p');
     tip.className = 'fp-tip';
     if (ripeCount) tip.textContent = '有 ' + ripeCount + ' 个坑熟了 —— 点「收获」只收熟的那些。';
@@ -1070,50 +1238,12 @@
     else if (crops.length) tip.textContent = '正在长，阶段走完会自动停下等你浇水。';
     else tip.textContent = '选好品种，点空坑栽下去。';
     body.appendChild(tip);
-
-    // ④ 肥料: 4 种各一份库存, 点一种选中, 再点坑施
-    var fert = document.createElement('div');
-    fert.className = 'fp-fert';
-    fert.innerHTML = svgIcon('fert') + '<span>肥料 <b>' + fertCount + '</b> 份</span>';
-    body.appendChild(fert);
-
-    if (catalog.FERT && catalog.FERT.length) {
-      var frow = document.createElement('div');
-      frow.className = 'fp-seeds';
-      frow.style.marginBottom = '6px';
-      catalog.FERT.forEach(function (f) {
-        var qty = Number(fertMap[f.key]) || 0;
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'fp-seed' + (f.key === selectedFertKey ? ' fp-picked' : '');
-        b.innerHTML = '<span class="fp-seed-main"><span class="fp-seed-name">' + escapeHtml(f.name)
-          + ' × ' + qty + '</span>'
-          + '<span class="fp-seed-meta">' + escapeHtml(f.desc || '') + ' · ' + (f.unlimited ? '不限次' : '每阶段 1 次') + '</span></span>'
-          + '<span class="fp-seed-pick"></span>';
-        b.disabled = qty <= 0;
-        if (!qty) b.style.opacity = '.45';
-        b.addEventListener('click', function () {
-          selectedFertKey = f.key;
-          renderPanel();
-        });
-        frow.appendChild(b);
-      });
-      body.appendChild(frow);
+    if (crops.length) {
+      var tip2 = document.createElement('p');
+      tip2.className = 'fp-tip';
+      tip2.textContent = '想换花 → 点坑里的「拔掉」，拔完那个坑才能重种。';
+      body.appendChild(tip2);
     }
-
-    var fertBtn = document.createElement('button');
-    fertBtn.type = 'button';
-    fertBtn.className = 'fp-action fp-green';
-    var canFert = fertCount > 0 && fertPending > 0 && crops.length > 0;
-    if (fertPending === 0) fertBtn.textContent = '能施的坑都施过了';
-    else if (fertCount <= 0) fertBtn.textContent = '没有肥料了';
-    else fertBtn.textContent = '本箱全部施肥（' + fertCount + ' 份可用）';
-    fertBtn.disabled = !canFert;
-    fertBtn.addEventListener('click', function () {
-      fertBtn.disabled = true;
-      fertilizeBox(box, selectedFertKey).then(function () { renderPanel(); });
-    });
-    body.appendChild(fertBtn);
 
     // ⑤ 主按钮
     var actionBtn = document.createElement('button');
@@ -1146,6 +1276,13 @@
     if (busy) return;
     var b = boxes.filter(function (x) { return x.id === panelBoxId; })[0];
     if (!b) return;
+    var slot = Number(slotIndex);
+    // 2026-12-26: 坑里已经有花了 → 不许覆盖 (想换花先点「拔掉」)
+    var occupied = (b.crops || []).filter(function (c) { return Number(c.slotIndex) === slot; })[0];
+    if (occupied) {
+      notice('这个坑已经有花了 —— 要换花先点「拔掉」');
+      return;
+    }
     plantBox(b, selectedFlower, slotIndex).then(function (ok) {
       if (!ok) notice('栽不下去');
       renderPanel();
