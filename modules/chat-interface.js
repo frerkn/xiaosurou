@@ -1066,6 +1066,31 @@
 
       return wrapper;
     }
+    if (msg.type === 'tarot_say') {
+      // 占卜屋里第三方说的话（modules/tarot-room.js 的 writeTarotSay）
+      // ⚠️ 必须带名字前缀 —— 否则在 1v1 主聊天里看着就是聊天角色自己说的，
+      //    用户会以为"这占卜是主聊天 AI 做的"。
+      //    AI 上下文那边（ai-response.js）会转成「[摊主 伊尔维斯] …」，同理。
+      const wrapper = document.createElement('div');
+      wrapper.className = 'message-wrapper system-pat tarot-say-wrapper';
+      const bubble = document.createElement('div');
+      bubble.className = 'message-bubble system-bubble tarot-say-bubble';
+      bubble.dataset.timestamp = msg.timestamp;
+      const who = document.createElement('span');
+      who.className = 'tarot-say-name';
+      who.textContent = (msg.tarotWho || msg.senderName || '摊主') + '：';
+      const body = document.createElement('span');
+      body.className = 'tarot-say-text';
+      body.textContent = msg.content;
+      bubble.appendChild(who);
+      bubble.appendChild(body);
+      wrapper.appendChild(bubble);
+      addLongPressListener(wrapper, () => showMessageActions(msg.timestamp));
+      wrapper.addEventListener('click', () => {
+        if (isSelectionMode) toggleMessageSelection(msg.timestamp);
+      });
+      return wrapper;
+    }
     if (msg.type === 'pet_say') {
       // 宠物自己说的话（modules/pet-speech.js）
       // ⚠️ 走 system role + 专用 type —— AI 上下文里会转成「[宠物 啾啾] …」，

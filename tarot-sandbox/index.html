@@ -461,7 +461,10 @@
   #tr-send[disabled] { opacity: .45; }
 
   /* ================= 聊天区 (2026-12-25 三方对话) ================= */
-  /* 消息一条一条往上堆, 底部永远贴着输入条。场景图当背景, 不加实心面板。 */
+  /* 消息一条一条往上堆, 底部永远贴着输入条。场景图当背景, 不加实心面板。
+     ⚠️ bottom 由 JS 算（见 layoutChatArea()）—— 原来写死 bottom:0, 而 #tr-ask
+        也是 bottom:0 + z-index:20, 于是输入区把聊天区底部整块盖住:
+        内容一多, 滚到底也看不到最后几条 (用户报的"滑条拉不上去")。 */
   #tr-chat {
     position: absolute; left: 0; right: 0; bottom: 0;
     max-height: 46vh; overflow-y: auto; z-index: 17;
@@ -469,6 +472,8 @@
     display: flex; flex-direction: column; gap: 9px;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin; scrollbar-color: rgba(217,184,119,.3) transparent;
+    /* 内容再多也不许把输入区顶掉: flex 子项默认 shrink, 会被压扁 */
+    flex: 0 0 auto;
   }
   #tr-chat::-webkit-scrollbar { width: 3px; }
   #tr-chat::-webkit-scrollbar-thumb { background: rgba(217,184,119,.3); border-radius: 2px; }
@@ -1099,8 +1104,39 @@
     wrap.style.height = rect.height + 'px';
   }
 
-  window.addEventListener('resize', layoutStage);
-  window.addEventListener('orientationchange', function () { setTimeout(layoutStage, 300); });
+  /**
+   * 把聊天区底部顶到输入区上方。
+   *
+   * ⚠️ 为什么需要它: #tr-chat 和 #tr-ask 都是 position:absolute; bottom:0,
+   *    而 #tr-ask 的 z-index(20) 比 #tr-chat(17) 高 —— 输入区把聊天区底部
+   *    整块盖住了。内容少的时候看不出来, 一多就"滚到底也看不到最后几条"。
+   *
+   * 用 ResizeObserver 盯 #tr-ask: 牌阵行会换行、安全区会变、横竖屏会变,
+   * 写死一个像素值早晚会错。
+   */
+  function layoutChatArea() {
+    var ask = $('tr-ask'), chat = $('tr-chat');
+    if (!ask || !chat) return;
+    var h = ask.offsetHeight || 0;
+    chat.style.bottom = h + 'px';
+    // 留出一点缝, 不然最后一条会贴着输入框看起来像被切了
+    chat.style.maxHeight = Math.max(120, (window.innerHeight - h - 70)) + 'px';
+  }
+
+  window.addEventListener('resize', function () { layoutStage(); layoutChatArea(); });
+  window.addEventListener('orientationchange', function () {
+    setTimeout(function () { layoutStage(); layoutChatArea(); }, 300);
+  });
+  // 输入区高度会变（牌阵行换行 / 键盘弹起）→ 盯着它重算
+  (function watchAskArea() {
+    var ask = $('tr-ask');
+    if (!ask) return;
+    if (typeof ResizeObserver === 'function') {
+      try { new ResizeObserver(function () { layoutChatArea(); }).observe(ask); } catch (e) { /* 老浏览器就算了 */ }
+    }
+  })();
+  setTimeout(layoutChatArea, 0);
+  setTimeout(layoutChatArea, 300);
 
   // 摊主设置面板
   var elGear = $('tr-gear');

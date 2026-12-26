@@ -29,7 +29,7 @@
 (function (global) {
   'use strict';
 
-  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.3';
+  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.4';
 
   // 摊主的固定名号。要换名字改这一处就行 (房间右上角 / 解读抽屉 / 气泡都用它)。
   // 2026-12-25: 用户给人设时定名叫「伊尔维斯」。
@@ -249,6 +249,31 @@
       console.warn('[占卜屋] 渲染主聊天失败:', e);
     }
     return msg;
+  }
+
+  /**
+   * 占卜屋里「第三方说的话」写进主聊天。
+   *
+   * ⚠️ 为什么不能直接 writeChatMessage(chat, 'assistant', ...)：
+   *    role='assistant' 在主聊天里就是【聊天角色自己说的话】——
+   *      ① UI 上看着像聊天角色说的（1v1 聊天没有名字标识）
+   *      ② AI 上下文里也会被当成"我刚才说的"，于是它以为占卜是自己做的
+   *
+   *    照宠物说话那套（modules/pet-speech.js 的 pet_say）走：
+   *      role='system' + type='tarot_say' + senderName=谁说的
+   *    → UI 加名字前缀，AI 上下文里转成「[摊主 伊尔维斯] …」/「[同伴 渺渺] …」。
+   *
+   * @param {object} chat
+   * @param {string} content
+   * @param {string} who  READER_NAME 或同伴名
+   */
+  async function writeTarotSay(chat, content, who) {
+    return writeChatMessage(chat, 'system', content, {
+      type: 'tarot_say',
+      senderName: who,
+      tarotWho: who,
+      via: 'tarot'
+    });
   }
 
   // ---------------------------------------------------------------- TTS
@@ -657,7 +682,9 @@
     for (var i = list.length - 1; i >= 0 && out.length < TAROT_HISTORY_LIMIT; i--) {
       var m = list[i];
       if (!m || m.via !== 'tarot') continue;
-      if (m.role !== 'user' && m.role !== 'assistant') continue;
+      // ⚠️ tarot_say 是 role='system'（照宠物 pet_say 那套, 为了让 AI 知道不是自己说的）,
+      //    这里必须单独放行 —— 否则摊主/同伴说过的话会被整条过滤掉, AI 就看不到上文了。
+      if (m.role !== 'user' && m.role !== 'assistant' && m.type !== 'tarot_say') continue;
       if (!m.content) continue;
       out.unshift({ role: m.role, senderName: m.senderName || '', content: m.content });
     }
@@ -904,10 +931,7 @@
         var cfg = await getReaderApiConfig();
         replyText = await streamReply(cfg, sys, buildTranscript(history, '现在轮到「' + READER_NAME + '」说话。'), reqId, 'reader');
 
-        await writeChatMessage(chat, 'assistant', replyText, {
-          senderName: READER_NAME,
-          via: 'tarot'
-        });
+        await writeTarotSay(chat, replyText, READER_NAME);
         // Ilvis 自己说话 → 也用他自己的音色念 (只念开头, 全文太长手机上听着闹)
         var readerLine = voiceSnippet(replyText, 120);
         if (readerLine) speakText(readerLine, chat);
@@ -918,10 +942,7 @@
         var cfg2 = await getApiConfig();
         replyText = await streamReply(cfg2, sys2, buildTranscript(history, '现在轮到你（' + companionName + '）说话。'), reqId, 'companion');
 
-        await writeChatMessage(chat, 'assistant', replyText, {
-          senderName: companionName,
-          via: 'tarot'
-        });
+        await writeTarotSay(chat, replyText, companionName);
       }
 
       if (!replyText || !replyText.trim()) {
@@ -978,11 +999,10 @@
         TarotRoomState.updatedAt = Date.now();
 
         // 摊主本人的解读 → 主聊天框 (摊主是占卜屋的塔罗师, 不是聊天角色)
-        // ⚠️ senderName 必须是「塔罗师」—— 否则这条会显示成聊天角色说的,
-        //    群聊 prompt 里也会记在聊天角色名下, 又是"一个形象两副声音"。
-        await writeChatMessage(chat, 'assistant', plainFromMarkdown(text), {
-          senderName: READER_NAME
-        });
+        // ⚠️ 走 writeTarotSay → role='system' + type='tarot_say' + 名字前缀,
+        //    否则这条在主聊天里看着就是"聊天角色说的", AI 上下文里也会被当成
+        //    它自己说的话 (于是它以为占卜是自己做的)。
+        await writeTarotSay(chat, plainFromMarkdown(text), READER_NAME);
 
         // 语音: 念【同一副声音】的开场总述 (不是全文 —— 全文太长, 手机上听着闹)
         var opening = readingOpening(text);

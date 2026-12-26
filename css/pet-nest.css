@@ -1203,8 +1203,31 @@ dialog.pn-dialog {
    看着很散。 nowrap 让名字占一行, 正文自己换行。 */
 .message-wrapper.system-pat .room-autonomy-name,
 .message-wrapper.system-pat .room-say-name,
-.message-wrapper.system-pat .pet-say-name {
+.message-wrapper.system-pat .pet-say-name,
+.message-wrapper.system-pat .tarot-say-name {
   white-space: nowrap;
+}
+
+/* ---- 占卜屋 · 摊主 / 同伴说的话 (紫金色, 跟宠物那套区分开) ----
+   2026-12-26: 以前占卜屋的话写进主聊天是 role='assistant', 在 1v1 聊天里
+   看着就是聊天角色自己说的。现在走 tarot_say + 名字前缀, 跟宠物说话一个路子。 */
+.message-wrapper.system-pat .tarot-say-bubble {
+  background: rgba(38, 26, 58, .96);
+  border: 1px solid rgba(186, 152, 96, .85);
+  color: #efe6d4;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 7px 12px;
+  border-radius: 14px;
+  text-align: left;
+  word-break: break-word;
+  max-width: 100%;
+}
+
+.message-wrapper.system-pat .tarot-say-name {
+  color: #d9b877;
+  font-weight: 600;
+  margin-right: 2px;
 }
 
 /* 桌宠气泡：宠物说话时可能比较长，允许换行，别撑出屏幕 */

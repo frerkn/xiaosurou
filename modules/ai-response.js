@@ -4012,6 +4012,17 @@ ${linkedContents}
                 role: 'user',
                 content: `(${formatTimestampForHistory(msg.timestamp)}) [宠物 ${petWho}] ${msg.content}`
               };
+            } else if (msg.type === 'tarot_say') {
+              // 占卜屋里第三方说的话（modules/tarot-room.js 的 writeTarotSay）
+              // ⚠️ 同理：不标明是谁说的，AI 会以为"这个占卜是我做的"——
+              //    它就会接着编自己抽过什么牌。标成【摊主】/【同伴】就分得清。
+              const tarotWho = msg.tarotWho || msg.senderName || '摊主';
+              const tarotLabel = (tarotWho === '伊尔维斯' || msg.senderName === '伊尔维斯')
+                ? '摊主' : '同伴';
+              return {
+                role: 'user',
+                content: `(${formatTimestampForHistory(msg.timestamp)}) [${tarotLabel} ${tarotWho}]（占卜屋） ${msg.content}`
+              };
             }
           }
 
@@ -4388,6 +4399,18 @@ ${enabledEntries}
               return {
                 role: 'user',
                 content: `[宠物 ${petWho}] ${msg.content}`
+              };
+            }
+
+            // 占卜屋里第三方说的话（modules/tarot-room.js 的 writeTarotSay）
+            // ⚠️ 同理，不标明是谁说的 AI 会以为占卜是自己做的
+            if (msg.type === 'tarot_say') {
+              const tarotWho = msg.tarotWho || msg.senderName || '摊主';
+              const tarotLabel = (tarotWho === '伊尔维斯' || msg.senderName === '伊尔维斯')
+                ? '摊主' : '同伴';
+              return {
+                role: 'user',
+                content: `[${tarotLabel} ${tarotWho}]（占卜屋） ${msg.content}`
               };
             }
 
