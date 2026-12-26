@@ -476,11 +476,15 @@
   }
   /* 收起/展开 胶囊 (靠左 —— 右下角是齿轮, 放那边会叠在一起)
      放在消息【上方】的 flex 流里, 有消息时会把第一条顶下去, 不会盖住内容 */
+  #tr-chat-top {
+    align-self: flex-start;
+    display: flex; align-items: center; gap: 6px;
+    margin: 0 0 5px 12px;
+    pointer-events: none;      /* 空白处能点到场景 */
+  }
   #tr-chat-head {
     pointer-events: auto;
-    align-self: flex-start;
     display: inline-flex; align-items: center; gap: 5px;
-    margin: 0 0 5px 12px;
     padding: 5px 11px;
     border-radius: 999px;
     border: 1px solid rgba(217,184,119,.34);
@@ -498,6 +502,23 @@
     color: #f7ecc9;
     background: rgba(58,36,82,.88);
   }
+
+  /* 「🔊 点一下听」—— 苹果浏览器拦了自动播放时, 那句话就挂在这颗上
+     (主聊天是点语音气泡, 这里是点这颗。都得一次真手势才放得出来) */
+  #tr-voice-chip {
+    pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(217,184,119,.8);
+    background: rgba(58,36,82,.92);
+    color: #f7ecc9;
+    font-size: 11.5px; letter-spacing: .04em;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #tr-voice-chip[hidden] { display: none; }
+  #tr-voice-chip:active { background: rgba(217,184,119,.28); }
 
   #tr-chat {
     pointer-events: auto;
@@ -827,10 +848,14 @@
 
   <!-- 聊天区外面套一层: 折叠时只留顶上那颗「收起/展开」胶囊, 好看见皮套 -->
   <div id="tr-chat-wrap">
-    <button id="tr-chat-head" type="button" aria-label="收起聊天">
-      <span id="tr-chat-head-label">收起聊天</span>
-      <span class="caret" id="tr-chat-head-caret">▾</span>
-    </button>
+    <div id="tr-chat-top">
+      <button id="tr-chat-head" type="button" aria-label="收起聊天">
+        <span id="tr-chat-head-label">收起聊天</span>
+        <span class="caret" id="tr-chat-head-caret">▾</span>
+      </button>
+      <!-- 苹果浏览器拦了自动播放时出现; 点一下 = 一次真手势, 才能出声 -->
+      <button id="tr-voice-chip" type="button" hidden>🔊 点一下听</button>
+    </div>
     <div id="tr-chat"></div>
   </div>
 
@@ -1275,6 +1300,34 @@
     if (lsGet(CHAT_FOLD_KEY) === '1') setChatFolded(true, true);
     else paintChatHead();
     setTimeout(layoutChatArea, 0);
+  })();
+
+  // ---------------------------------------------------------------- 语音解锁
+  // 苹果浏览器不允许自动播放。宿主在"点首页图标进屋"那一下已经试过一次解锁,
+  // 这里再补一次 —— 覆盖"在屋里刷新了页面 / 没走过进屋点击"的情况。
+  //
+  // ⚠️ 关键是【在手势回调里同步调宿主】, 不是 postMessage:
+  //    postMessage 是另一个任务, 宿主的 play() 到那儿已经不算手势了, iOS 照样拒。
+  //    同步调用才能借着这一下手势把音频元素解锁。
+  (function voiceUnlock() {
+    function hostCall(name) {
+      try {
+        var h = HOST && HOST.TarotRoomHost;
+        if (h && typeof h[name] === 'function') { h[name](); return true; }
+      } catch (e) { /* 跨域 / 宿主还没加载完 */ }
+      return false;
+    }
+
+    var chip = $('tr-voice-chip');
+    if (chip) {
+      chip.addEventListener('click', function () {
+        chip.hidden = true;   // 先收起来; 万一又播不出来, 宿主会再发一次 pending 让它回来
+        if (!hostCall('playPendingVoice')) post({ type: 'tarot:voicePlay' });
+      });
+    }
+    document.addEventListener('pointerdown', function () {
+      if (!hostCall('unlockAudio')) post({ type: 'tarot:unlockAudio' });
+    }, { once: true, passive: true });
   })();
 
   // 摊主设置面板
@@ -2903,6 +2956,20 @@
       if (cur === '…') cur = '';
       pendingBubble.textContent = cur + String(d.delta || '');
       scrollChatToBottom();
+      return;
+    }
+
+    // ---- 语音: 被浏览器拦下 / 播不出来 ----
+    // 苹果浏览器不允许自动播放。宿主播不出来时会把这条话暂存, 让我出一颗
+    // 「🔊 点一下听」—— 点它才算一次真手势 (跟主聊天点语音气泡一个道理)。
+    if (d.type === 'tarot:voicePending') {
+      var vchip = $('tr-voice-chip');
+      if (vchip) vchip.hidden = !d.pending;
+      return;
+    }
+
+    if (d.type === 'tarot:voiceProblem') {
+      toast(String(d.message || '语音没播出来'));
       return;
     }
 

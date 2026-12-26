@@ -29,7 +29,7 @@
 (function (global) {
   'use strict';
 
-  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.8';
+  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.9';
 
   // 摊主的固定名号。要换名字改这一处就行 (房间右上角 / 解读抽屉 / 气泡都用它)。
   // 2026-12-25: 用户给人设时定名叫「伊尔维斯」。
@@ -161,6 +161,9 @@
    * 再点一次 = 退出 (跟花园小屋一个习惯)。
    */
   function openTarotRoom() {
+    // 用户点首页图标 = 真手势 → 顺手把摊主的音频元素解锁。
+    // iOS 不允许自动播放, 不解锁的话后面 speakText 全是静默失败 (用户 2026-12-26 报的)。
+    unlockReaderAudio();
     if (frame) {
       if (visible) { closeTarotRoom(); return; }
       showTarotRoom();
@@ -325,6 +328,121 @@
     return head + '…';
   }
 
+  // ---------------------------------------------------------------- 语音播放
+  // ⚠️ 2026-12-26 用户实测: 「我都在设置里填了语音 ID，怎么摊主从头到尾没说过一句语音？」
+  //
+  // 根因 (用户自己点出来的): 苹果浏览器不允许自动播放。
+  //   主聊天能出声, 是因为它走常驻的 #tts-audio-player, 那个元素是用户【点语音气泡】时解锁的;
+  //   视频通话是预挂一段彩铃, 用户点一下才放行。
+  //   而摊主这里以前每次 `new Audio(url)` —— 每次都是全新元素, iOS 从没给它手势授权过,
+  //   play() 直接被拒, 偏偏后面挂着 .catch(function () {}) 把错误吞了 → 一声不响。
+  //
+  // 做法 (预授权为主 + 点击播放兜底):
+  //   1. 摊主用【自己的常驻 <audio>】(不复用 #tts-audio-player, 免得把角色的话打断)
+  //   2. 进屋那一下 (用户点首页图标 = 真手势) 播一段静音 → 元素解锁, 之后自动念
+  //   3. 播放仍被拒 (比如在屋里刷新过页面) → 这条话暂存, 房间里出「🔊 点一下听」, 点了才播
+  //   4. 所有失败都【说出来】(房间 toast), 不再静默
+  var readerAudio = null;
+  var readerPendingBlob = null;   // 被浏览器拦下的那条
+  var readerUnlocked = false;
+  var voiceWarned = {};
+
+  function ensureReaderAudio() {
+    if (readerAudio) return readerAudio;
+    try {
+      readerAudio = document.createElement('audio');
+      readerAudio.id = 'tarot-reader-audio';
+      readerAudio.style.display = 'none';
+      readerAudio.preload = 'auto';
+      (document.body || document.documentElement).appendChild(readerAudio);
+    } catch (e) { readerAudio = null; }
+    return readerAudio;
+  }
+
+  /** 一小段静音 WAV（运行时生成，不引外部文件 —— 断网也能解锁） */
+  var SILENT_WAV = null;
+  function silentWav() {
+    if (SILENT_WAV) return SILENT_WAV;
+    var n = 400, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+    function w(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE');
+    w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true); v.setUint32(24, 8000, true);
+    v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    w(36, 'data'); v.setUint32(40, n, true);
+    for (var i = 0; i < n; i++) v.setUint8(44 + i, 128);   // 8-bit 无符号静音 = 128
+    var u8 = new Uint8Array(buf), bin = '';
+    for (var j = 0; j < u8.length; j++) bin += String.fromCharCode(u8[j]);
+    SILENT_WAV = 'data:audio/wav;base64,' + btoa(bin);
+    return SILENT_WAV;
+  }
+
+  /**
+   * 用一次【真手势】把摊主的音频元素解锁。
+   * iOS 只对"在手势回调里成功 play 过"的那个元素放行。
+   * 进屋图标点击、房间里第一次点按都会调它; 已经解锁过就直接返回。
+   */
+  function unlockReaderAudio() {
+    var a = ensureReaderAudio();
+    if (!a || readerUnlocked) return;
+    try {
+      a.src = silentWav();
+      var p = a.play();
+      if (p && typeof p.then === 'function') {
+        p.then(function () {
+          readerUnlocked = true;
+          try { a.pause(); a.currentTime = 0; } catch (e) {}
+        }).catch(function () { /* 还是被拦 → 等兜底按钮 */ });
+      } else {
+        readerUnlocked = true;
+      }
+    } catch (e) { /* 解锁失败就算了, 后面还有兜底 */ }
+  }
+
+  /** 把失败【说出来】—— 同一条只说一次, 免得刷屏 */
+  function reportVoiceProblem(msg) {
+    if (!msg || voiceWarned[msg]) return;
+    voiceWarned[msg] = true;
+    console.warn('[占卜屋] 语音: ' + msg);
+    postToFrame({ type: 'tarot:voiceProblem', message: msg });
+  }
+
+  /** 播一段音频；被浏览器拦下就暂存 + 让房间出「点一下听」 */
+  function playReaderBlob(blob) {
+    var a = ensureReaderAudio();
+    if (!a) return false;
+    var url;
+    try { url = URL.createObjectURL(blob); } catch (e) { return false; }
+    var revoke = function () { try { URL.revokeObjectURL(url); } catch (e) {} };
+    a.onended = revoke;
+    a.onerror = revoke;
+    try { a.src = url; } catch (e) { revoke(); return false; }
+
+    var p = a.play();
+    if (p && typeof p.then === 'function') {
+      p.then(function () { readerUnlocked = true; }).catch(function (err) {
+        console.warn('[占卜屋] 语音被浏览器拦了（需要一次点击授权）:', err);
+        revoke();
+        readerPendingBlob = blob;
+        postToFrame({ type: 'tarot:voicePending', pending: true });
+      });
+    } else {
+      readerUnlocked = true;
+    }
+    return true;
+  }
+
+  /** 房间那颗「🔊 点一下听」被点了 —— 这一下是真手势, 一定能播 */
+  function playPendingReaderVoice() {
+    if (!readerPendingBlob) return false;
+    var blob = readerPendingBlob;
+    readerPendingBlob = null;
+    postToFrame({ type: 'tarot:voicePending', pending: false });
+    // 这里【不再】先解锁一次: 这一次 play() 本身就落在手势里, 直接播真的那条就行,
+    // 插一段静音只会把真音频的 src 顶掉。
+    return playReaderBlob(blob);
+  }
+
   /**
    * 把一段文本念出来。
    * @param {string} text
@@ -340,10 +458,18 @@
     // ⚠️ 没填中文音色 ID → 不念。
     //   （以前这里读的是 chat.settings.minimaxVoiceId, 等于借了聊天角色的声音,
     //     一人两角; 而且用户没填过也可能念出来, 没法关。）
+    //   这条不弹提示: 设置面板里本来就写着「没填音色 ID —— 现在不会念」。
     if (!vc.zh) return false;
 
-    if (!global.TTSService || typeof global.TTSService.synthesize !== 'function') return false;
-    if (typeof global.TTSService.isEnabled === 'function' && !global.TTSService.isEnabled()) return false;
+    if (!global.TTSService || typeof global.TTSService.synthesize !== 'function') {
+      reportVoiceProblem('这个浏览器没加载语音服务，没法念');
+      return false;
+    }
+    if (typeof global.TTSService.isEnabled === 'function' && !global.TTSService.isEnabled()) {
+      // 全局「语音」总开关没开 —— 以前这里也是静默返回, 用户根本不知道为什么没声
+      reportVoiceProblem('设置里的「语音」总开关没开，所以不念');
+      return false;
+    }
 
     try {
       // 三种语言各填了就用对应的 (跟角色设置一个口径);
@@ -355,14 +481,14 @@
         } catch (e) { voice = vc.zh; }
       }
       var res = await global.TTSService.synthesize({ text: body, voice: voice });
-      if (!res || !res.blob) return false;
-      var url = URL.createObjectURL(res.blob);
-      var audio = new Audio(url);
-      audio.onended = function () { try { URL.revokeObjectURL(url); } catch (e) {} };
-      audio.play().catch(function () {});
-      return true;
+      if (!res || !res.blob) {
+        reportVoiceProblem('语音合成没返回音频（检查 API Key / Group ID）');
+        return false;
+      }
+      return playReaderBlob(res.blob);
     } catch (e) {
       console.warn('[占卜屋] 语音合成失败:', e);
+      reportVoiceProblem('语音合成失败：' + ((e && e.message) || e));
       return false;
     }
   }
@@ -1073,6 +1199,12 @@
       handleRequest(d);
     } else if (d.type === 'tarot:chat') {
       handleChat(d);
+    } else if (d.type === 'tarot:unlockAudio') {
+      // 房间里第一次点按 (真手势) → 补一次解锁
+      unlockReaderAudio();
+    } else if (d.type === 'tarot:voicePlay') {
+      // 「🔊 点一下听」被点了 → 播那条被拦下的话
+      playPendingReaderVoice();
     } else if (d.type === 'tarot:apiPresets') {
       // 沙盒要预设列表 —— 只给 id/name/模型, 不给 key
       (async function () {
@@ -1105,6 +1237,12 @@
     postToFrame: postToFrame,
     isReady: function () { return ready; },
     refreshContext: pushContext,
-    state: TarotRoomState
+    state: TarotRoomState,
+    // 语音这两个单独暴露: 一是给测试用 (苹果浏览器的播放限制只能靠跑一遍验),
+    // 二是沙盒要在【手势回调里同步】调它们 —— 走 postMessage 的话 play() 会落在
+    // 另一个任务里, 已经不算手势了, iOS 照样拒。
+    speak: speakText,
+    unlockAudio: unlockReaderAudio,
+    playPendingVoice: playPendingReaderVoice
   };
 })(window);
