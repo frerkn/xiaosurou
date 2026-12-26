@@ -29,7 +29,7 @@
 (function (global) {
   'use strict';
 
-  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.4';
+  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.7';
 
   // 摊主的固定名号。要换名字改这一处就行 (房间右上角 / 解读抽屉 / 气泡都用它)。
   // 2026-12-25: 用户给人设时定名叫「伊尔维斯」。

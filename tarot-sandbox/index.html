@@ -464,19 +464,55 @@
   /* 消息一条一条往上堆, 底部永远贴着输入条。场景图当背景, 不加实心面板。
      ⚠️ bottom 由 JS 算（见 layoutChatArea()）—— 原来写死 bottom:0, 而 #tr-ask
         也是 bottom:0 + z-index:20, 于是输入区把聊天区底部整块盖住:
-        内容一多, 滚到底也看不到最后几条 (用户报的"滑条拉不上去")。 */
-  #tr-chat {
+        内容一多, 滚到底也看不到最后几条 (用户报的"滑条拉不上去")。
+
+     2026-12-26 加折叠: 摊主一开口就长篇大论, 聊天能把整屏占满, 皮套完全看不见。
+       外面套一层 #tr-chat-wrap 放「收起/展开」小胶囊, 折叠时只剩那一颗。 */
+  #tr-chat-wrap {
     position: absolute; left: 0; right: 0; bottom: 0;
-    max-height: 46vh; overflow-y: auto; z-index: 17;
-    padding: 8px 12px 0;
+    z-index: 17;
+    display: flex; flex-direction: column; align-items: stretch;
+    pointer-events: none;      /* 让空白处能点到场景 */
+  }
+  /* 收起/展开 胶囊 (靠左 —— 右下角是齿轮, 放那边会叠在一起)
+     放在消息【上方】的 flex 流里, 有消息时会把第一条顶下去, 不会盖住内容 */
+  #tr-chat-head {
+    pointer-events: auto;
+    align-self: flex-start;
+    display: inline-flex; align-items: center; gap: 5px;
+    margin: 0 0 5px 12px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(217,184,119,.34);
+    background: rgba(13,10,22,.76);
+    color: rgba(239,230,212,.7);
+    font-size: 11.5px; letter-spacing: .04em;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #tr-chat-head:active { background: rgba(217,184,119,.22); }
+  #tr-chat-head .caret { font-size: 9px; opacity: .8; }
+  /* 折叠时有新消息 → 提示一下 */
+  #tr-chat-head.has-new {
+    border-color: rgba(217,184,119,.72);
+    color: #f7ecc9;
+    background: rgba(58,36,82,.88);
+  }
+
+  #tr-chat {
+    pointer-events: auto;
+    /* 兜底值; 实际由 layoutChatArea() 按「安全区 + 标题栏 + 半屏」算 */
+    max-height: 50vh; overflow-y: auto;
+    padding: 0 12px 0;
     display: flex; flex-direction: column; gap: 9px;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin; scrollbar-color: rgba(217,184,119,.3) transparent;
-    /* 内容再多也不许把输入区顶掉: flex 子项默认 shrink, 会被压扁 */
     flex: 0 0 auto;
   }
   #tr-chat::-webkit-scrollbar { width: 3px; }
   #tr-chat::-webkit-scrollbar-thumb { background: rgba(217,184,119,.3); border-radius: 2px; }
+  /* 折叠: 消息整块收起来, 只留上面那颗胶囊 */
+  #tr-chat-wrap.folded #tr-chat { display: none; }
 
   .tr-msg { max-width: 86%; }
   .tr-msg-who {
@@ -789,7 +825,14 @@
 
   <div id="tr-bubble"></div>
 
-  <div id="tr-chat"></div>
+  <!-- 聊天区外面套一层: 折叠时只留顶上那颗「收起/展开」胶囊, 好看见皮套 -->
+  <div id="tr-chat-wrap">
+    <button id="tr-chat-head" type="button" aria-label="收起聊天">
+      <span id="tr-chat-head-label">收起聊天</span>
+      <span class="caret" id="tr-chat-head-caret">▾</span>
+    </button>
+    <div id="tr-chat"></div>
+  </div>
 
   <div id="tr-ask">
     <div id="tr-spread-row"></div>
@@ -1105,22 +1148,109 @@
   }
 
   /**
+   * 读 env(safe-area-inset-top)。
+   * PWA 全屏 / 刘海屏下 innerHeight 是【含状态栏】的, 不扣掉就会顶到时间栏底下。
+   * 用一个 0 宽的探针元素去量 —— 只有真机才给非 0, 桌面浏览器是 0。
+   */
+  var safeTopProbe = null;
+  function safeAreaTop() {
+    if (!safeTopProbe) {
+      safeTopProbe = document.createElement('div');
+      safeTopProbe.id = 'tr-safe-top-probe';
+      safeTopProbe.style.cssText =
+        'position:fixed;left:0;top:0;width:0;height:env(safe-area-inset-top,0px);' +
+        'pointer-events:none;visibility:hidden;';
+      (document.body || document.documentElement).appendChild(safeTopProbe);
+    }
+    return safeTopProbe.offsetHeight || 0;
+  }
+
+  /** 顶部栏自身高度（含安全区）—— 从 #tr-top 量, 量不到用兜底值 */
+  function topBarHeight() {
+    var head = $('tr-top');
+    if (head && head.offsetHeight) return head.offsetHeight;
+    return safeAreaTop() + 52;
+  }
+
+  /**
    * 把聊天区底部顶到输入区上方。
    *
-   * ⚠️ 为什么需要它: #tr-chat 和 #tr-ask 都是 position:absolute; bottom:0,
-   *    而 #tr-ask 的 z-index(20) 比 #tr-chat(17) 高 —— 输入区把聊天区底部
+   * ⚠️ 为什么需要它: #tr-chat-wrap 和 #tr-ask 都是 position:absolute; bottom:0,
+   *    而 #tr-ask 的 z-index(20) 比 #tr-chat-wrap(17) 高 —— 输入区把聊天区底部
    *    整块盖住了。内容少的时候看不出来, 一多就"滚到底也看不到最后几条"。
    *
    * 用 ResizeObserver 盯 #tr-ask: 牌阵行会换行、安全区会变、横竖屏会变,
    * 写死一个像素值早晚会错。
+   *
+   * ⚠️ 上限压到「可视高度的一半」: 聊天是配角, 皮套才是主角。
+   *    以前只扣 70px, 手机上能铺到接近满屏, 人整个被挡住 (用户报的)。
+   *    另外顶部必须留出 safe-area-inset-top + 标题栏, PWA 全屏时 innerHeight
+   *    是含状态栏的, 不扣就会顶到时间栏底下。
    */
   function layoutChatArea() {
-    var ask = $('tr-ask'), chat = $('tr-chat');
-    if (!ask || !chat) return;
+    var ask = $('tr-ask'), wrap = $('tr-chat-wrap'), chat = $('tr-chat');
+    if (!ask || !wrap || !chat) return;
+    var vh = window.innerHeight || 0;
     var h = ask.offsetHeight || 0;
-    chat.style.bottom = h + 'px';
-    // 留出一点缝, 不然最后一条会贴着输入框看起来像被切了
-    chat.style.maxHeight = Math.max(120, (window.innerHeight - h - 70)) + 'px';
+
+    wrap.style.bottom = h + 'px';
+
+    // 顶部: 安全区 + 标题栏, 再加一点缝
+    var topNeed = topBarHeight() + 10;
+    // 上限: 先按「剩下的空间」算, 再砍到不超过可视高度的一半
+    var maxH = vh - h - topNeed;
+    maxH = Math.min(maxH, Math.round(vh * 0.5));
+    chat.style.maxHeight = Math.max(110, maxH) + 'px';
+  }
+
+  // ---------------------------------------------------------------- 聊天折叠
+  // 摊主一开口就长篇大论, 聊天能把整屏占满 → 皮套完全看不见。
+  // 那颗胶囊把消息整块收起来, 想看清皮套时点一下。状态记住, 下次进屋还是那样。
+  var CHAT_FOLD_KEY = 'tarotChatFolded';
+  var chatUnread = 0;
+
+  function isChatFolded() {
+    var w = $('tr-chat-wrap');
+    return !!(w && w.classList.contains('folded'));
+  }
+
+  function paintChatHead() {
+    var btn = $('tr-chat-head'), label = $('tr-chat-head-label'), caret = $('tr-chat-head-caret');
+    if (!btn) return;
+    var folded = isChatFolded();
+    if (label) {
+      label.textContent = folded
+        ? (chatUnread > 0 ? ('聊天 · ' + chatUnread + ' 条新') : '展开聊天')
+        : '收起聊天';
+    }
+    if (caret) caret.textContent = folded ? '▴' : '▾';
+    btn.setAttribute('aria-label', folded ? '展开聊天' : '收起聊天');
+    btn.classList.toggle('has-new', folded && chatUnread > 0);
+  }
+
+  function setChatFolded(folded, silent) {
+    var w = $('tr-chat-wrap');
+    if (!w) return;
+    w.classList.toggle('folded', !!folded);
+    if (!folded) {
+      chatUnread = 0;
+      // 展开时跳到最新一条 (折叠期间堆了很多, 不跳会停在旧位置)
+      setTimeout(scrollChatToBottom, 0);
+    }
+    paintChatHead();
+    if (!silent) lsSet(CHAT_FOLD_KEY, folded ? '1' : '0');
+    layoutChatArea();
+  }
+
+  /** 折叠状态下有新消息 → 计数 + 提示 (不自动展开, 用户收起来就是不想看) */
+  function noteChatActivity() {
+    if (!isChatFolded()) return;
+    chatUnread++;
+    paintChatHead();
+  }
+
+  function toggleChatFold() {
+    setChatFolded(!isChatFolded(), false);
   }
 
   window.addEventListener('resize', function () { layoutStage(); layoutChatArea(); });
@@ -1137,6 +1267,15 @@
   })();
   setTimeout(layoutChatArea, 0);
   setTimeout(layoutChatArea, 300);
+
+  // 折叠状态: 记住上次的选择, 进屋时还原
+  (function restoreChatFold() {
+    var head = $('tr-chat-head');
+    if (head) head.addEventListener('click', toggleChatFold);
+    if (lsGet(CHAT_FOLD_KEY) === '1') setChatFolded(true, true);
+    else paintChatHead();
+    setTimeout(layoutChatArea, 0);
+  })();
 
   // 摊主设置面板
   var elGear = $('tr-gear');
@@ -1996,6 +2135,9 @@
     wrap.appendChild(body);
 
     elChat.appendChild(wrap);
+    // 折叠时只提示有新消息, 不自动展开 (用户收起来就是不想看)
+    // 流式更新 (opts.typing) 也算一条, 但只在开头记一次
+    if (!opts.typing) noteChatActivity();
     scrollChatToBottom();
     return { wrap: wrap, body: body };
   }
@@ -2003,7 +2145,11 @@
   function renderChatLog() {
     if (!elChat) return;
     elChat.innerHTML = '';
+    // 重绘历史不算「新消息」, 否则折叠状态下进屋就会显示一堆假未读
+    chatUnread = 0;
     chatLog.forEach(function (m) { appendMsg(m.role, m.text); });
+    chatUnread = 0;
+    paintChatHead();
     scrollChatToBottom();
   }
 
