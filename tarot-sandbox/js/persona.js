@@ -112,15 +112,45 @@ function buildReadingSystem(persona) {
 }
 
 /**
+ * 摊主【能铺的牌阵清单】—— 必须跟 data/spreads.js 里的 5 个一致。
+ *
+ * ⚠️ 为什么必须塞进提示词: 客人（不懂塔罗的那种）会直接问「你推荐一个牌阵」。
+ *    不告诉他有什么, 他就照着塔罗教科书现编一个（月相三问阵、命运之轮七宫…）,
+ *    编出来的名字界面上根本没有 —— 客人照着点却找不到 (用户 2026-12-26 报的)。
+ *    「牌阵总览」那 5 个是解读时用的, 这份是闲聊时用的, 两处数字要一起改。
+ */
+const SPREAD_CATALOG_FALLBACK = [
+  { zh: '每日一牌', count: 1, bestFor: '日常指引、简明问题、聚焦单一事项' },
+  { zh: '时间之流', count: 3, bestFor: '事情走向、时间线问题、简洁的整体脉络' },
+  { zh: '双子连桥', count: 5, bestFor: '感情、亲密关系、合作与重要的人际连结' },
+  { zh: '马蹄铁阵', count: 7, bestFor: '事业、财务、学业等现实议题的全面透视' },
+  { zh: '凯尔特十字', count: 10, bestFor: '重大抉择、复杂处境、值得郑重对待的问题' }
+];
+
+/**
  * 闲聊用的 system prompt —— 人设 + 当前占卜进度 + 场景。
  *
- * @param {object} opts { persona, readingState, readerName, companionName, userName }
+ * @param {object} opts { persona, readingState, readerName, companionName, userName, spreads }
  *   readingState: { question, spreadZh, cardCount, hasReading }
+ *   spreads: 牌阵清单 [{ zh, count, bestFor }] —— 不传就用 SPREAD_CATALOG_FALLBACK
  */
 function buildChatSystem(opts) {
   opts = opts || {};
   const persona = String(opts.persona || READER_PERSONA);
   const companion = opts.companionName || '';
+  // 清单来源优先级: 宿主显式传入 → 沙盒自己的 data/spreads.js → 写死的兜底。
+  // ⚠️ 第二条是关键: persona.js 就跑在沙盒里, window.TarotSpreads 一定在,
+  //    所以哪怕宿主那边还是老版本 (没传 spreads), 清单也一定是对的。
+  const spreads = (function () {
+    if (Array.isArray(opts.spreads) && opts.spreads.length) return opts.spreads;
+    try {
+      const live = typeof window !== 'undefined' && window.TarotSpreads && window.TarotSpreads.SPREADS;
+      if (Array.isArray(live) && live.length) {
+        return live.map(function (s) { return { zh: s.zh, count: s.count, bestFor: s.bestFor }; });
+      }
+    } catch (e) { /* 载入顺序问题, 用兜底 */ }
+    return SPREAD_CATALOG_FALLBACK;
+  })();
 
   const lines = [];
   lines.push(persona);
@@ -146,6 +176,18 @@ function buildChatSystem(opts) {
   } else {
     lines.push('- 这一局还没开始。客人可能只是在聊天。');
   }
+
+  // ---- 牌阵清单: 客人问「推荐个牌阵」时, 只有照着这份说才点得到 ----
+  lines.push('');
+  lines.push('## 你桌上能铺的牌阵（只有这 ' + spreads.length + ' 个，没有别的）');
+  spreads.forEach(function (sp) {
+    lines.push('- ' + sp.zh + '（' + sp.count + ' 张）：' + (sp.bestFor || ''));
+  });
+  lines.push('客人请你推荐牌阵时：');
+  lines.push('- 只能从上面挑，**报出跟清单一字不差的名字**。不许自己造牌阵名，也不许用「牌阵总览」里那些不在这份清单上的名字。');
+  lines.push('- 客人不懂塔罗、只说「你看着办 / 随便 / 你推荐一个」时，照他刚才问的事挑一个，然后一句话说清为什么。');
+  lines.push('- 别卖关子。他要的是名字，不是谜语 —— 先给名字，再补一句理由就够了。');
+  lines.push('- 说名字就行，不用教他怎么点；他点了「开始占卜」就会按你说的那个铺。');
 
   lines.push('');
   lines.push('## 这一轮怎么说话');
@@ -178,6 +220,7 @@ if (typeof window !== 'undefined') {
   window.TarotPersona = {
     READER_PERSONA: READER_PERSONA,
     LEAK_WORDS: LEAK_WORDS,
+    SPREAD_CATALOG_FALLBACK: SPREAD_CATALOG_FALLBACK,
     extractToneBlock: extractToneBlock,
     buildReadingSystem: buildReadingSystem,
     buildChatSystem: buildChatSystem,

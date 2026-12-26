@@ -29,7 +29,7 @@
 (function (global) {
   'use strict';
 
-  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.7';
+  var SANDBOX_URL = 'tarot-sandbox/index.html?v=0.9.8';
 
   // 摊主的固定名号。要换名字改这一处就行 (房间右上角 / 解读抽屉 / 气泡都用它)。
   // 2026-12-25: 用户给人设时定名叫「伊尔维斯」。
@@ -882,6 +882,34 @@
     return null;
   }
 
+  /**
+   * 摊主能铺的牌阵清单 —— 从沙盒的 data/spreads.js 现读, 读不到用兜底。
+   *
+   * ⚠️ 必须给: 不告诉摊主有什么牌阵, 客人问「推荐一个」他就会现编
+   *    (月相三问阵 / 命运之轮七宫…), 编出来的名字界面上根本点不到。
+   *    清单只有 5 个, 跟 tarot-sandbox/data/spreads.js 保持一致。
+   */
+  var SPREAD_CATALOG_FALLBACK = [
+    { zh: '每日一牌', count: 1, bestFor: '日常指引、简明问题、聚焦单一事项' },
+    { zh: '时间之流', count: 3, bestFor: '事情走向、时间线问题、简洁的整体脉络' },
+    { zh: '双子连桥', count: 5, bestFor: '感情、亲密关系、合作与重要的人际连结' },
+    { zh: '马蹄铁阵', count: 7, bestFor: '事业、财务、学业等现实议题的全面透视' },
+    { zh: '凯尔特十字', count: 10, bestFor: '重大抉择、复杂处境、值得郑重对待的问题' }
+  ];
+
+  function spreadCatalog() {
+    try {
+      var sp = frame && frame.contentWindow && frame.contentWindow.TarotSpreads;
+      var list = sp && sp.SPREADS;
+      if (Array.isArray(list) && list.length) {
+        return list.map(function (s) {
+          return { zh: s.zh, count: s.count, bestFor: s.bestFor };
+        });
+      }
+    } catch (e) { /* 非同源 / 还没加载完 */ }
+    return SPREAD_CATALOG_FALLBACK;
+  }
+
   async function handleChat(d) {
     var reqId = d.requestId;
     var target = (d.target === 'companion') ? 'companion' : 'reader';
@@ -919,6 +947,7 @@
               readerName: READER_NAME,
               companionName: companionName,
               userName: myNick,
+              spreads: spreadCatalog(),
               readingState: {
                 question: TarotRoomState.question,
                 spreadZh: TarotRoomState.spread ? TarotRoomState.spread.zh : '',
@@ -926,7 +955,12 @@
                 hasReading: !!TarotRoomState.reading
               }
             })
-          : ('你是「' + READER_NAME + '」，占卜屋的摊主。像人一样聊天。');
+          : ('你是「' + READER_NAME + '」，占卜屋的摊主。像人一样聊天。\n' +
+             '你桌上能铺的牌阵只有这几个：' + spreadCatalog().map(function (s) {
+               return s.zh + '（' + s.count + ' 张）';
+             }).join('、') + '。\n' +
+             '客人请你推荐牌阵时只能从这几个里挑，报出跟上面一字不差的名字，别自己造；' +
+             '他要是听不懂，就直接给名字，别卖关子。');
 
         var cfg = await getReaderApiConfig();
         replyText = await streamReply(cfg, sys, buildTranscript(history, '现在轮到「' + READER_NAME + '」说话。'), reqId, 'reader');

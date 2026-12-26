@@ -1023,7 +1023,7 @@
 <script src="data/cards.js?v=0.1.0"></script>
 <script src="data/spreads.js?v=0.1.0"></script>
 <script src="js/reading.js?v=0.1.0"></script>
-<script src="js/persona.js?v=0.1.0"></script>
+<script src="js/persona.js?v=0.1.1"></script>
 <script src="js/cardface.js?v=0.1.0"></script>
 <script>
 (function () {
@@ -2240,6 +2240,32 @@
   }
 
   /**
+   * 摊主在闲聊里推荐了某个牌阵 → 把对应 chip 亮起来。
+   *
+   * ⚠️ 为什么需要: 客人不懂塔罗, 让他推荐一个, 他报了名字客人却还得自己找 chip,
+   *    而「自动选阵」又是另一套按关键词猜的逻辑 —— 两边会打架。
+   *
+   * ⚠️ 只在【整段话里只提到一个牌阵】时才动手:
+   *    「每日一牌太单薄了，用时间之流吧」这种提到两个的, 猜哪个是推荐项必然猜错,
+   *    宁可不动 (下面还挂着「自动选阵」)。
+   *    已经摊开牌 / 客人自己点过 chip 的, 也不覆盖 —— 他有主意就听他的。
+   */
+  function pickSpreadFromText(text) {
+    if (S.spread || S.manualSpreadId) return;
+    var t = String(text || '');
+    if (!t) return;
+    var hits = [];
+    SPREADS.forEach(function (sp) {
+      if (t.indexOf(sp.zh) >= 0) hits.push(sp);
+    });
+    if (hits.length !== 1) return;
+    var hit = hits[0];
+    S.manualSpreadId = hit.id;
+    renderSpreadRow();
+    toast('按摊主说的，选了「' + hit.zh + ' · ' + hit.count + '」');
+  }
+
+  /**
    * 点「开始占卜」：翻聊天记录, 找你最后一次说的话当问题。
    * 没说过 → 提示你先说一句。
    */
@@ -2891,6 +2917,8 @@
         appendMsg(role, full || '（没接上话）');
       }
       chatLog.push({ role: role, who: whoLabel(role), text: full });
+      // 摊主推荐了某个牌阵 → 下面那颗 chip 跟着亮 (只在他还没自己选过时)
+      if (role === 'reader') pickSpreadFromText(full);
       pendingBubble = null;
       pendingChatId = null;
       chatBusy = false;
