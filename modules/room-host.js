@@ -24,7 +24,7 @@
 
   // 2026-12-25: bump 到 0.1.15 —— 小屋侧 room-garden-night.js 加了「夜里窗户/落地门变黑」,
   //   沙盒壳要重新拉一次才会带上新的脚本版本号。
-  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.20';
+  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.21';
   var frame = null;
   var ready = false;
   var visible = false;
@@ -2043,11 +2043,6 @@
         r = await requestCommand(cmd, 20000);
       } catch (e) {
         r = { ok: false, error: String((e && e.message) || e) };
-      }
-      results.push(r);
-      // 动作跑完, 顺手刷新一下上下文 (位置/家具状态变了)
-      if (cmd.kind !== 'describe' && cmd.kind !== 'state') {
-        refreshContext();
       }
       results.push(r);
       // 动作跑完, 顺手刷新一下上下文 (位置/家具状态变了)

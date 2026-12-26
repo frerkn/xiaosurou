@@ -4150,6 +4150,13 @@ export class RoomScene extends Phaser.Scene {
   }
 
   restoreActorFootAnchor(actor) {
+    if (!actor || !actor.sprite) return;
+    // 🔴 2026-12-26: 角色/场景已经没了就别再碰贴图 ——
+    //   干完农活 (收菜/浇水/施肥) 有 1.4 秒的延迟还原 (room-vegplot.js / room-flowerplot.js),
+    //   这期间后台巡视可能已经把房间切走了 → 旧 actor 的 sprite 已 destroy
+    //   → setTexture 报 "Cannot read properties of undefined (reading 'sys')"。
+    //   (之前没炸是因为收菜从来没真的成功过 —— 菜不收, 就没有这个延迟回调。)
+    if (!actor.sprite.scene || !actor.sprite.scene.sys) return;
     if (actor.state.action === "idle" || actor.state.action === "walking") return;
     this.releaseActorSlot(actor);
     delete actor.actionDepth;
@@ -5854,6 +5861,24 @@ export class RoomScene extends Phaser.Scene {
     //   权威记录里的 current_room 跟当前场景不是同一间时, 那条坐标是别的房间的 ——
     //   套过来会让它瞬移到奇怪的地方, 所以直接不套 (让它留在本房的种子位置)。
     if (remote.id === "pet" && remote.current_room && remote.current_room !== this.currentRoomId) {
+      return;
+    }
+    // 🔴 2026-12-26 (用户实测: 「他在主聊天说要去收菜, 我进屋发现菜根本没被收」)
+    //   本地发起的交互正在路上时, 【不要】用权威快照把他拽回去。
+    //
+    //   根因链 (探针 probe_patrol_action.mjs 实测复现):
+    //     宠物巡视换房 → travelPet() → applyState(buildSnapshot())
+    //       → 派发 room:authority-state → 这里无条件清空 pendingInteraction + path
+    //       → 角色停在半路, 永远走不到
+    //       → 「到了才发生」的活 (收菜 / 浇水 / 上床) 全部做不成
+    //     表现: 巡视播报说「走到菜畦边收菜」, 但地里菜还在, 他自己也一直站着不动。
+    //
+    //   为什么不能照搬权威坐标: 权威坐标是「他站定了之后」的落点,
+    //   走到一半时用它 = 把他拽回原地, 活永远做不完。
+    //   (记录里的坐标本来就由 captureLivePositions 持续跟着他走, 不差这一下。)
+    const busyLocally = !!actor.pendingInteraction || !!(actor.path && actor.path.length > 0);
+    if (busyLocally) {
+      // 只更新步速 (上面已经做了), 路径和待办交互原封不动 —— 让他把这条路走完。
       return;
     }
     actor.pendingInteraction = null;

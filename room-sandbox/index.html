@@ -159,7 +159,7 @@
        (那两处玻璃是烤在背景贴图里的, 靠一张同尺寸的遮罩贴图盖上去)。
        必须在 main.js 之前加载: main.js 建场景时 preload 就要它把夜景贴图预载进去。 -->
   <script src="room/room-garden-night.js?v=0.6.0"></script>
-  <script type="module" src="room/main.js?v=pose128"></script>
+  <script type="module" src="room/main.js?v=pose129"></script>
   <!-- 📌 2026-12-07: 本地文件版 (file://) 的降级方案已做完但暂时挂着 ——
        file:// 下 <script type="module"> 会被 CORS 拦死 (origin=null), 数据也不能 fetch 本地文件。
        方案: 三个 module 拼 classic bundle + 数据内联 + 图片转 data: URI。

@@ -1361,6 +1361,63 @@ ${(p && p.fishText) || ''}
   }
 
   /**
+   * 动作没做成时的说明 (2026-12-26)。
+   *
+   * 【为什么要有】用户原话: 「我在主聊天看见AI男娃说他要去收菜 … 我进屋以后发现菜还没被收」
+   *   → AI 的【心里话】(说要收菜) 跟他【真正做成的事】是两回事:
+   *      心里话照发 (那是他想的), 但动作没做成时必须说清楚为什么,
+   *      否则用户只看到一句「要去收菜」, 进屋发现啥也没变 → 以为功能坏了。
+   *
+   * 两种常见情况:
+   *   · user_watching —— 用户正站在小屋里看着 (不能切他的视野) → 这一轮只在当前这间屋做
+   *   · 别的 error   —— 换房失败 / 家具不在 / 指令认不出
+   */
+  async function broadcastAutonomySkip(chat, action, houseMap, roomId, reason) {
+    if (!chat) return null;
+    const intent = describeAutonomyIntent(action, houseMap, roomId);
+    if (!intent) return null;
+    const watching = reason === 'user_watching';
+    const body = intent + (watching
+      ? '，但你正看着这间屋，这轮没动'
+      : '，没走成');
+    let name = '';
+    try {
+      if (typeof window.gardenRoomIdentity === 'function') {
+        const identity = await window.gardenRoomIdentity();
+        name = (identity && identity.companion && identity.companion.name) || '';
+      }
+    } catch (e) { /* ignore */ }
+    if (!name) name = chat.name || 'AI';
+    const msg = {
+      role: 'system',
+      type: 'room_autonomy',
+      content: body,
+      displayName: name,
+      timestamp: Date.now(),
+      proactive: true,
+      source: 'room-autonomy-notice'
+    };
+    const ok = await pushChatMessage(chat, msg);
+    if (ok) console.log('[花园小屋] 📢 没做成: ' + body);
+    return body;
+  }
+
+  /** 动作【想做】什么 (第一人称短语) —— 用来拼「没做成」的说明。 */
+  function describeAutonomyIntent(action, houseMap, roomId) {
+    if (!action) return '';
+    if (action.action === 'pet_action') {
+      const petName = String(action.pet || '').trim() || '宠物';
+      return '想去照顾「' + petName + '」';
+    }
+    if (action.action !== 'use') return '';
+    const found = furnitureOf(houseMap, action.furnitureId);
+    const furn = (found && found.item && found.item.label) || action.furnitureId || '那件东西';
+    const maker = ACTION_PHRASES[action.interaction];
+    const phrase = maker ? maker(furn) : '在' + furn + '旁边待着';
+    return '想' + phrase;
+  }
+
+  /**
    * 往 330 主聊天框发一条【他自己说的话】(气泡)。
    *
    * 【用户原话】(2026-12-26)
@@ -1692,9 +1749,17 @@ ${(p && p.fishText) || ''}
       // 播报【行动】: 「走到卧室, 躺到床上」——
       //   用户没进小屋也知道他在干什么 (用户 2026-12-10 要求)。
       //   只播报真正执行成功的动作 (跳过/失败的不播)。
+      //   ⚠️ 2026-12-26: 没做成的那几条改成【也播一条说明】——
+      //   用户原话「他说要去收菜, 我进屋发现菜没被收」→ 光有心里话没有交代,
+      //   用户会以为功能坏了。现在说清楚是「你在看着这间屋」还是「没走成」。
       for (const item of results) {
-        if (item && item.ok) {
+        if (!item) continue;
+        if (item.ok) {
           await broadcastAutonomyAction(chat, item.action, houseMap, item.roomId);
+        } else if (item.skipped || item.error) {
+          await broadcastAutonomySkip(
+            chat, item.action, houseMap, item.roomId, item.skipped || item.error,
+          );
         }
       }
 
@@ -1816,7 +1881,9 @@ ${(p && p.fishText) || ''}
     formatVaseStatus: formatVaseStatus,
     formatCompostStatus: formatCompostStatus,
     describeAutonomyAction: describeAutonomyAction,
+    describeAutonomyIntent: describeAutonomyIntent,
     broadcastAutonomyAction: broadcastAutonomyAction,
+    broadcastAutonomySkip: broadcastAutonomySkip,
     broadcastAutonomySpeech: broadcastAutonomySpeech,
     isMainChatBusy: isMainChatBusy,
     cleanThought: cleanThought,

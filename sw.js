@@ -5800,7 +5800,7 @@
 //      不存 chat.settings —— 摊主不是 chat 对象。沙盒与宿主同源, 读同一份。
 //   ?v= bump: tarot-sandbox/index.html 0.9.2→0.9.3。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.367.0';
+const CACHE_VERSION = 'v0.2.368.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
