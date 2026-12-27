@@ -27,6 +27,12 @@
   var els = null;            // { root, panel, body }
   var loading = false;
   var lastItems = null;      // 最近一次读到的库存 (render 时用)
+  // 2026-12-27: 用户选中的那道菜 (菜谱 key)。
+  //   用户原话:「用户面板的菜谱, 菜品多的时候可以有很多菜可以选做, 但用户没办法
+  //   选一个然后做菜, 因为一是没有点一下就确定哪道菜的按钮, 二是没有做菜按钮,
+  //   那些打勾的是自动打勾的, 用户不能选择不能取消」
+  //   → 菜谱行改成【点一下选中】(可切换/取消), 再按下面的「做菜」按钮做这一道。
+  var selectedDish = null;
 
   // 类别顺序 + 各自的小图标
   // 2026-12-19 S2a: 加了「肥料」(cat: 'fert')
@@ -134,6 +140,17 @@
     '#room-fridge .fr-eat:active{transform:scale(.94);}',
     '#room-fridge .fr-empty{padding:16px 14px;border-radius:16px;border:2px dashed #bfe6d6;background:linear-gradient(160deg,rgba(255,255,255,.82),rgba(236,251,245,.86));text-align:center;color:#6f9b8d;font-size:12.5px;line-height:1.7;}',
     '#room-fridge .fr-dish{display:flex;align-items:center;gap:9px;padding:7px 11px;border-radius:13px;background:linear-gradient(180deg,#ffffff 0%,#fff8ec 100%);box-shadow:0 3px 8px rgba(180,150,110,.14),inset 0 0 0 1.5px #ffe3c2;}',
+    // 2026-12-27: 能做的菜谱行 = 可以点选 (点一下选中, 再按「做菜」)
+    '#room-fridge .fr-dish-can{cursor:pointer;font-family:inherit;text-align:left;width:100%;}',
+    '#room-fridge .fr-dish-can:active{transform:scale(.985);}',
+    '#room-fridge .fr-dish.fr-picked{background:linear-gradient(180deg,#fffdf3 0%,#ffe6b0 100%);box-shadow:0 3px 12px rgba(224,138,60,.3),inset 0 0 0 2.5px #e08a3c;}',
+    // 选中圈: 空心 = 没选, 实心 = 选中 (用户要「能选择也能取消」)
+    '#room-fridge .fr-pick{flex:0 0 auto;width:16px;height:16px;border-radius:50%;border:2px solid #e2b27a;background:#fff;box-sizing:border-box;}',
+    '#room-fridge .fr-dish.fr-picked .fr-pick{border-color:#e08a3c;background:radial-gradient(circle at 50% 50%,#e08a3c 0 46%,#fff 52%);}',
+    // 2026-12-27: 「做菜」按钮 —— 用户要「没有做菜按钮」
+    '#room-fridge .fr-cook-btn{display:block;width:100%;margin-top:8px;padding:10px;border:0;border-radius:999px;background:linear-gradient(90deg,#7ed0b3,#ffc27a);color:#fff;font-size:13px;font-weight:800;letter-spacing:.06em;font-family:inherit;box-shadow:0 3px 10px rgba(120,180,150,.4),inset 0 0 0 1.5px rgba(255,255,255,.45);cursor:pointer;}',
+    '#room-fridge .fr-cook-btn:active{transform:scale(.97);}',
+    '#room-fridge .fr-cook-btn[disabled]{opacity:.42;box-shadow:none;cursor:default;}',
     '#room-fridge .fr-dish-ok{flex:0 0 auto;font-size:12.5px;font-weight:800;color:#3f9b86;}',
     '#room-fridge .fr-dish-no{flex:0 0 auto;font-size:12.5px;font-weight:800;color:#c89a86;}',
     '#room-fridge .fr-dish-name{flex:1 1 auto;min-width:0;font-size:12.5px;font-weight:700;color:#8a6448;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
@@ -357,7 +374,7 @@
 
       var tip = document.createElement('p');
       tip.className = 'fr-tip';
-      tip.textContent = '点一下就能做 —— 用掉库存里的菜，做出一份菜。调料（油盐酱醋）默认家里有，不扣。';
+      tip.textContent = '点一下选一道菜（再点一下取消），然后按下面的「做菜」—— 一次只做这一道，做完想再做再点。';
       sec2.appendChild(tip);
 
       var rows2 = document.createElement('div');
@@ -367,24 +384,31 @@
         var row = document.createElement('button');
         row.type = 'button';
         row.className = 'fr-dish' + (st.ok ? ' fr-dish-can' : ' fr-dish-cant');
+        if (selectedDish === recipe.key) row.className += ' fr-picked';
         row.setAttribute('data-dish', recipe.key);
+        // 选中圈 (空心 / 实心) —— 用户要能看见「我选中的是哪道」
+        if (st.ok) {
+          var pick = document.createElement('span');
+          pick.className = 'fr-pick';
+          row.appendChild(pick);
+        }
         var mark = document.createElement('span');
         mark.className = st.ok ? 'fr-dish-ok' : 'fr-dish-no';
-        mark.textContent = st.ok ? '✓' : '缺';
+        mark.textContent = st.ok ? '能做' : '缺';
         var name = document.createElement('span');
         name.className = 'fr-dish-name';
         name.textContent = st.ok
-          ? (recipe.name || recipe.key) + '　做一份'
+          ? (recipe.name || recipe.key)
           : (recipe.name || recipe.key) + '（缺 ' + st.missing.join('、') + '）';
         row.appendChild(mark);
         row.appendChild(name);
         if (st.ok) {
+          // 2026-12-27: 点一下 = 选中 / 取消选中, 【不再直接做掉】。
+          //   用户原话:「没有点一下就确定哪道菜的按钮, 没有做菜按钮,
+          //   那些打勾的是自动打勾的, 用户不能选择不能取消」
           row.addEventListener('click', function () {
-            row.disabled = true;
-            cookDish(recipe.key).then(function () {
-              row.disabled = false;
-              render(lastItems || []);
-            });
+            selectedDish = (selectedDish === recipe.key) ? null : recipe.key;
+            render(lastItems || []);
           });
         } else {
           row.disabled = true;
@@ -392,6 +416,27 @@
         rows2.appendChild(row);
       });
       sec2.appendChild(rows2);
+
+      // 「做菜」按钮 —— 只做选中的那一道
+      var cookBtn = document.createElement('button');
+      cookBtn.type = 'button';
+      cookBtn.className = 'fr-cook-btn';
+      var pickedRecipe = recipes.filter(function (r) { return r.key === selectedDish; })[0];
+      if (pickedRecipe) {
+        cookBtn.textContent = '做菜（' + (pickedRecipe.name || pickedRecipe.key) + '）';
+        cookBtn.disabled = false;
+        cookBtn.addEventListener('click', function () {
+          cookBtn.disabled = true;
+          cookDish(selectedDish).then(function (okDone) {
+            if (okDone) selectedDish = null;   // 做完清掉选择, 免得连点多做几道
+            render(lastItems || []);
+          });
+        });
+      } else {
+        cookBtn.textContent = '做菜（先点一道菜）';
+        cookBtn.disabled = true;
+      }
+      sec2.appendChild(cookBtn);
       body.appendChild(sec2);
     }
   }
@@ -493,6 +538,7 @@
 
   function open() {
     ensureDom();
+    selectedDish = null;   // 每次打开都从「没选」开始 (上次选的菜可能已经做不了/被吃掉了)
     els.root.hidden = false;
     els.panel.classList.remove('fr-anim');
     try { void els.panel.offsetWidth; } catch (e) { /* ignore */ }

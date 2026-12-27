@@ -253,6 +253,8 @@
     lines.push('  {"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","dish":"番茄炒蛋","ingredients":["veg_tomato","pantry_egg"]}');
     lines.push('⚠️ 自己配菜时 ingredients 里至少写一样冰箱里真有的当主料；没写的配料（油盐酱醋糖蛋姜葱奶米）默认家里有，不用写。');
     lines.push('⚠️ 做完会扣掉写的那些料，冰箱数量会减少。');
+    // 2026-12-27 用户:「收了的菜必须一顿全部做完, 这不合理…不能选择一个菜品只做一个菜」
+    lines.push('⚠️ 一次只做【一道】菜：做完这道就停，别把冰箱里能做的菜一次全做完。');
     return lines.join('\n');
   }
 
@@ -2075,6 +2077,12 @@
     if (!Array.isArray(actions) || !actions.length) return [];
     if (!frame) return [];
     var results = [];
+    // 🔴 2026-12-27 用户实测:「我做菜的时候发现, 收了的菜必须一顿全部做完,
+    //    这不合理啊, 不管是 AI 还是我选面板, 都是一起做, 不能选择一个菜品只做一个菜」
+    //    根因: AI 一次回复里报了几道菜的 cook 动作, runActions 就一道不落地全做了
+    //    (面板那条路本来就是点一道做一道, 实测过)。
+    //    → 一批动作里【最多做一道菜】, 其余的跳过并说明原因。
+    var cookDone = false;
     for (var i = 0; i < actions.length; i++) {
       var action = actions[i];
       var r;
@@ -2092,6 +2100,14 @@
       }
       var cmd = actionToCommand(action);
       if (!cmd) { results.push({ ok: false, error: 'unknown_action' }); continue; }
+      // 一轮只做一道菜 (见上面 cookDone 的注释)
+      if (action && action.action === 'use' && action.interaction === 'cook') {
+        if (cookDone) {
+          results.push({ ok: false, skipped: 'cook_once_per_turn' });
+          continue;
+        }
+        cookDone = true;
+      }
       try {
         r = await requestCommand(cmd, 20000);
       } catch (e) {

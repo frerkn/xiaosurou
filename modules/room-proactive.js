@@ -335,6 +335,8 @@
     lines.push('  {"type":"room_action","action":"use","furniture_id":"home-kitchen-cabinet-1","interaction":"cook","dish":"番茄炒蛋","ingredients":["veg_tomato","pantry_egg"]}');
     lines.push('· 主料要挑冰箱里【真有】的（上面列的那些）；油盐酱醋糖蛋姜葱这类调料默认家里有，不用写。');
     lines.push('· 别老做同一道，看冰箱里有什么就做什么。');
+    // 2026-12-27 用户:「收了的菜必须一顿全部做完, 这不合理…不能选择一个菜品只做一个菜」
+    lines.push('· ⚠️ 一次只做【一道】菜：做完这道就停，别把冰箱里能做的菜一次全做完。');
     return lines.join('\n');
   }
 
@@ -1535,6 +1537,10 @@ ${(p && p.fishText) || ''}
 
     const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
     const results = [];
+    // 🔴 2026-12-27 用户实测:「我做菜的时候发现, 收了的菜必须一顿全部做完,
+    //    这不合理啊, 不管是 AI 还是我选面板, 都是一起做, 不能选择一个菜品只做一个菜」
+    //    → 一轮巡视里【最多做一道菜】, 其余的 cook 动作跳过。
+    let cookDone = false;
     for (const action of actions) {
       // ---- 宠物照顾: 不碰小屋, 直接走 PetNest ----
       if (action && action.action === 'pet_action') {
@@ -1542,6 +1548,14 @@ ${(p && p.fishText) || ''}
         continue;
       }
       if (typeof window.gardenRoomRunActions !== 'function') continue;
+      // 一轮只做一道菜 (见上面 cookDone 的注释)
+      if (action && action.action === 'use' && action.interaction === 'cook') {
+        if (cookDone) {
+          results.push({ action: action, ok: false, roomId: currentRoomId, skipped: 'cook_once_per_turn' });
+          continue;
+        }
+        cookDone = true;
+      }
 
       let roomId = currentRoomId;
       if (action && action.action === 'use' && action.furnitureId) {

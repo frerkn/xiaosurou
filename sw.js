@@ -5827,7 +5827,16 @@
 //      (以前没登记, 菜单上直接显示英文 eat)。
 //   ?v= bump: RoomScene.js pose119→pose120、main.js pose129→pose130。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.372.0';
+// v0.2.373.0 (2026-12-27): 做菜「一次只做一道」—— 用户实测「收了的菜必须一顿全部做完,
+//   这不合理…不能选择一个菜品只做一个菜」。
+//   实测结论: 面板那条路本来就是点一道做一道 (probe_cook_one_dish 验过: 点一道 →
+//   菜 +1, 料只扣菜谱要的那几份), 问题在【AI 那条路】—— AI 一次回复里报几道 cook,
+//   runActions / runAutonomyActions 就一道不落地全做了。
+//   改法: 两个批处理里都加「一轮最多做一道菜」的闸 (其余动作标 skipped:
+//   'cook_once_per_turn'), 提示词里也写明「一次只做一道菜, 做完就停」。
+//   ?v= bump: room-host.js 0.4.34→0.4.35、room-proactive.js 0.3.11→0.3.12。
+//   ⚠️ CACHE_VERSION 必须 bump。
+const CACHE_VERSION = 'v0.2.373.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
