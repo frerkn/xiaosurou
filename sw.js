@@ -5816,7 +5816,18 @@
 //   用户原话「我拉到最下面才看见有个施肥按钮」。
 //   ?v= bump: room-sandbox/index.html 里 room-flowerplot.js 0.2.11→0.2.12。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.371.0';
+// v0.2.372.0 (2026-12-26): 修咖啡吧台「吃饭」的摆位与层级。
+//   ① 菜的位置: 以前按「触发这次吃饭的那件家具」的 position 算偏移, 而 eat 在
+//      吧台和高脚凳上各配了一份槽位 → 女娃点高脚凳吃饭时菜跑到男娃平时的位置。
+//      现在不管谁吃、点哪件家具, 菜一律摆到【咖啡吧台】那个位置
+//      (用户: 「男娃单人是对的, 女娃菜的位置放到男娃单人的位置上就行了」)。
+//   ② 层级: eat 一律按咖啡吧台算基准 —— 两件家具 sortY 差 80, 女娃坐高脚凳(1405)
+//      会被坐吧台(1475)的男娃盖住 (用户: 「男娃人在后面, 贴图却挡住了女娃」)。
+//   ③ 交互文案: main.js 的 INTERACTION_LABELS 补 eat → 「吃饭」
+//      (以前没登记, 菜单上直接显示英文 eat)。
+//   ?v= bump: RoomScene.js pose119→pose120、main.js pose129→pose130。
+//   ⚠️ CACHE_VERSION 必须 bump。
+const CACHE_VERSION = 'v0.2.372.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

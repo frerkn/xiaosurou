@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose119";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose120";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store17";
 
 const Phaser = globalThis.Phaser;
@@ -111,6 +111,8 @@ const INTERACTION_LABELS = {
   //   「种莲花」= 打开鱼塘面板(选品种 → 点水面种 / 看纪录)。
   fish: "钓鱼",
   fishpond: "种莲花",
+  // 2026-12-26: 咖啡吧台的「吃饭」(以前没登记 → 菜单上直接显示英文 "eat")
+  eat: "吃饭",
   // 2026-12-24: 菜畦 / 花箱 —— 「种植」= 打开原来那个面板 (种收施肥都在里面)。
   //   「浇水」= 走过去播浇水动作 + 真浇水。
   plant: "种植",

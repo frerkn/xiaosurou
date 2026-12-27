@@ -4605,20 +4605,35 @@ export class RoomScene extends Phaser.Scene {
     //    所以这里必须是 furniture-v2-coffee-bar-dishes (少了前缀 textures.exists 直接 false)。
     const key = "furniture-v2-coffee-bar-dishes";
     if (!this.textures.exists(key)) return;
-    if (!entry.actionSprite) {
-      entry.actionSprite = this.add.image(0, 0, key).setOrigin(0.5, 1);
+    const bar = this.furniture.get("home-coffee-bar-1") || entry;
+    // ⚠️ 菜只挂在【吧台】这一件家具上。
+    //   两个人各点各的家具一起吃饭时, 两张菜图会按同一套坐标叠在一起
+    //   (看着像重影), 所以别的家具上那份先清掉。
+    for (const [fid, other] of this.furniture) {
+      if (fid === bar.state.id) continue;
+      if (other.actionSprite) this.clearFurnitureActionVisual(other);
+    }
+    if (!bar.actionSprite) {
+      bar.actionSprite = this.add.image(0, 0, key).setOrigin(0.5, 1);
     } else {
-      entry.actionSprite.setTexture(key);
+      bar.actionSprite.setTexture(key);
     }
     const DISH_DX = -66;
     const DISH_DY = -330;
     const DISH_H = 90;
     const src = this.textures.get(key)?.getSourceImage();
     const srcH = src?.height || 1024;
-    entry.actionSprite
-      .setPosition(entry.state.position.x + DISH_DX, entry.state.position.y + DISH_DY)
+    // 🔴 2026-12-26 用户实测: 「女娃单独点吃饭, 菜放在男娃那个高脚凳上」。
+    //   根因: 这套偏移是按【触发这次吃饭的那件家具】的 position 算的, 而
+    //   「吃饭」这个交互在【吧台】和【高脚凳】上各配了一份槽位
+    //   (高脚凳那份坐标是照着吧台抄的) —— 女娃点高脚凳吃饭时, 菜就按高脚凳的
+    //   position 算 (368,1356) → 落到 (302,1026), 正好在男娃平时的位置上。
+    //   用户拍板:「男娃单人是对的, 你把女娃菜的位置放到男娃单人的位置上就行了」
+    //   → 不管谁吃、点的哪件家具, 菜一律摆在【咖啡吧台】那个位置。
+    bar.actionSprite
+      .setPosition(bar.state.position.x + DISH_DX, bar.state.position.y + DISH_DY)
       .setScale(DISH_H / srcH)
-      .setDepth(this.furnitureSortY(entry) + 4)
+      .setDepth(this.furnitureSortY(bar) + 4)
       .setVisible(true);
   }
 
@@ -4636,7 +4651,11 @@ export class RoomScene extends Phaser.Scene {
     }
     this.clearFurnitureActionVisual(entry);
     // 吃饭: 角色坐吧凳, 吧台上再摆一盘菜 (两套贴图同时显示)
-    if (actors.some((actor) => actor.activeFurnitureAction?.interaction === "eat")) {
+    // ⚠️ 2026-12-26: 判据改成【屋里有没有人在吃】, 不是「这件家具上有没有人在吃」。
+    //   菜现在统一挂在咖啡吧台上 (见 placeDishesAtBar), 所以女娃坐高脚凳吃、
+    //   而吧台这件家具自己刷新时, 也得把菜留着 —— 不然菜会凭空消失。
+    if (Array.from(this.actors.values())
+      .some((a) => a.activeFurnitureAction?.interaction === "eat")) {
       this.placeDishesAtBar(entry);
     }
     for (const actor of actors) {
@@ -5052,6 +5071,17 @@ export class RoomScene extends Phaser.Scene {
     const base = offset === null
       ? (ACTION_POSES[interaction]?.depthBoost || 0)
       : offset;
+    // 🔴 2026-12-26 用户实测: 「两个人一起坐下吃饭, 男娃人在后面, 贴图却挡住了女娃」。
+    //   根因: 「吃饭」在【吧台】和【高脚凳】上各配了一份槽位 (坐标照着吧台抄的),
+    //   两件家具的 sortY 差 80 (吧台 1440 / 高脚凳 1360) —— 女娃坐高脚凳 (1360+45=1405)
+    //   男娃坐吧台 (1440+35=1475) 时, 坐在后面的男娃反而把女娃盖住了。
+    //   修法: 吃饭【一律按咖啡吧台算基准】。这样同一张桌子上
+    //   女娃 eatFront (+45) 永远 > 男娃 eatBack (+35) → 前面的人压住后面的人,
+    //   跟谁点了哪件家具无关。
+    if (interaction === "eat") {
+      const bar = this.furniture.get("home-coffee-bar-1");
+      return (bar ? this.furnitureSortY(bar) : this.furnitureSortY(entry)) + base;
+    }
     return this.furnitureSortY(entry) + base;
   }
 
