@@ -32,6 +32,7 @@
   var selected = {};          // itemKey -> true
   var busy = false;
   var restored = false;
+  var restoreTries = 0;      // 读了几次「没有花束」—— 刷新后 IndexedDB 还没开好时会先返回空
   var restoreTimer = null;
   var toastTimer = null;
   var lastItems = [];
@@ -516,22 +517,26 @@
     });
   }
 
-  /** 把生成的图贴到房间里的花瓶上 */
+  /** 把生成的图贴到房间里的花瓶上。@returns {Promise<boolean>} 贴成功没有 */
   function renderBouquetToRoom(blob) {
     var scene = hostScene();
-    if (!scene || typeof scene.setVaseBouquetImage !== 'function') return false;
+    if (!scene || typeof scene.setVaseBouquetImage !== 'function') return Promise.resolve(false);
     var url = (typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(blob) : '';
-    if (!url) return false;
-    var img = new Image();
-    img.onload = function () {
-      try { scene.setVaseBouquetImage(img); } catch (e) { /* ignore */ }
-      try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
-    };
-    img.onerror = function () {
-      try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
-    };
-    img.src = url;
-    return true;
+    if (!url) return Promise.resolve(false);
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        var ok = false;
+        try { ok = !!scene.setVaseBouquetImage(img); } catch (e) { ok = false; }
+        try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+        resolve(ok);
+      };
+      img.onerror = function () {
+        try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+        resolve(false);
+      };
+      img.src = url;
+    });
   }
 
   // ---------------------------------------------------------------- 送花卡片
@@ -615,6 +620,25 @@
 
   // ---------------------------------------------------------------- 恢复花束（进房间时）
 
+  /**
+   * RoomScene 每次【建完一个房间】都会调它 (跟菜畦/花箱/鱼塘/秋千一个路子)。
+   *
+   * ⚠️ 2026-12-27 用户实测:「刚插上去的时候花的位置高了, 但更离谱的是我转头回来一看,
+   *    花没了, 不再显示」——
+   *   根因: 恢复花束靠下面那个 `restored` 一次性开关, 而**切房会把花瓶这件家具整个重建**
+   *   (bouquet 图层回到种子里的 1x1 透明占位图)。开关还是 true → 再也不会恢复 →
+   *   花就"没了"。
+   *   修法: 进房间时把开关复位, 再恢复一次。
+   */
+  function onRoomReady(sceneRef) {
+    restored = false;
+    restoreTries = 0;
+    if (restoreTimer) { clearInterval(restoreTimer); restoreTimer = null; }
+    // 房间刚建好, 家具可能还没挂上 → 让 restore() 自己轮询几轮
+    startRestoreWatch();
+    restore();
+  }
+
   function restore() {
     if (restored) return;
     var scene = hostScene();
@@ -622,13 +646,29 @@
     if (!scene || typeof scene.setVaseBouquetImage !== 'function' || !store) return;
     var entry = scene.furniture && scene.furniture.get && scene.furniture.get(VASE_ID);
     if (!entry) return;                     // 房间还没建好，等下一轮
+    if (typeof store.latestArrangement !== 'function') { restored = true; return; }
 
-    restored = true;
-    if (restoreTimer) { clearInterval(restoreTimer); restoreTimer = null; }
-    if (typeof store.latestArrangement !== 'function') return;
+    // ⚠️ 2026-12-27: 以前这里是【先置 restored = true 再异步贴花】。
+    //   结果花瓶刚建好时贴图高度还是 0 → 花束被缩成 0 (等于没画), 而开关已经置位,
+    //   轮询也不再试 —— 表现出来就是「花没了, 不再显示」(用户实测的第二件事)。
+    //   现在改成【贴成功了才置位】, 没成就让轮询下一轮接着试。
     Promise.resolve(store.latestArrangement()).then(function (arr) {
-      if (!arr || !arr.blob) return;
-      renderBouquetToRoom(arr.blob);
+      if (!arr || !arr.blob) {
+        // 🔴 2026-12-27 用户实测:「生成了插花花束图, 我刷新一下页面就不显示了」。
+        //   根因: 刷新后 IndexedDB 是异步打开的, 头几次 latestArrangement() 会返回 null
+        //   —— 以前这里【立刻】把 restored 置 true (等于宣布「你没插过花」),
+        //   于是这一轮刷新之后花永远不会再显示。
+        //   现在: 先多试几轮 (1.2s × 20 ≈ 24 秒), 确实没有才放弃。
+        restoreTries += 1;
+        if (restoreTries >= 20) restored = true;
+        return null;
+      }
+      return renderBouquetToRoom(arr.blob).then(function (ok) {
+        if (ok) {
+          restored = true;
+          if (restoreTimer) { clearInterval(restoreTimer); restoreTimer = null; }
+        }
+      });
     }).catch(function () { /* ignore */ });
   }
 
@@ -684,6 +724,7 @@
     reload: load,
     arrange: arrange,
     restore: restore,
+    onRoomReady: onRoomReady,
     flowerName: flowerName,
     /** 给 AI / 提示词用：现在能插的花（有库存的） */
     available: function () {

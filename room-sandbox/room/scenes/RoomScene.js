@@ -9,6 +9,19 @@ const WORLD_HEIGHT = 1600;
 //   哪个都对不上。规则现在只有一条 —— **一片视口 = 864 世界单位宽**, 与房间、与设备都无关。
 //   推导见 cameraBaseZoomFor 里的完整说明。
 const PWA_VIEWPORT_WORLD_WIDTH = 864;
+
+// 🔴 2026-12-27 花瓶里的花束 —— 大小/位置全按【花瓶自己的显示高度】算, 不写死世界坐标。
+//   用户原话:「刚插上去的时候花的位置高了」+「我其实觉得这样插花太小了」
+//            +「让花瓶的贴图高于花的贴图, 最后花的那个蝴蝶结落到花瓶里面去,
+//               花朵挨着花瓶口」。
+//   ⚠️ 每只花瓶的比例不一样, 所以这两个值【优先读家具配置】:
+//      home-vase-1 的 back 层 transform 里写 bouquetHeightRatio / bouquetSinkRatio,
+//      没写才用下面的默认值。换花瓶图只要改配置, 不用改代码。
+//   · bouquetHeightRatio: 花束可见高度 = 瓶身高度 × 这个比例
+//   · bouquetSinkRatio:  花束从【瓶口上沿】往下沉多少 (占花束高度的比例)
+//                        —— 蝴蝶结/花茎落进瓶里被花瓶挡住, 花朵贴着瓶口
+const VASE_BOUQUET_HEIGHT_RATIO = 0.55;
+const VASE_BOUQUET_SINK_RATIO = 0.3;
 // 🔴 2026-10-13 PWA 视口高度基准。
 // 手机房间框约 378×573 (topbar + 相机条 + 人物卡 + 状态栏把上下占掉了), 所以
 //   视口世界高 = 864 × 573/378 ≈ 1310。
@@ -499,7 +512,9 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-21 S4: 花园加 3 个花箱 (2 横 1 竖, 各自独立), 横向缩到竖向的量级 → v=50 破缓存
       // 2026-12-23: 堆肥小屋加 interactions (compost_add/compost_collect), AI 也能投料取肥 → v=67 破缓存
       // 2026-12-23: 花园加鱼池 (garden-fish-pond-1, openPanel:fishpond) → v=68 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=81`);
+      // 2026-12-27: 花园加「花拱门」跳转类家具 (garden-mushroom-arch-1, openTarget:
+      //   'mushroomTown' —— 点出去进蘑菇小镇) → v=82 破缓存
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=82`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -1243,6 +1258,8 @@ export class RoomScene extends Phaser.Scene {
       if (globalThis.RoomSwing?.onRoomReady) globalThis.RoomSwing.onRoomReady(this);
       // 2026-12-23 鱼塘 (鱼影/浮漂/「咬钩了!」提示画在鱼池本体上)
       if (globalThis.RoomFishPond?.onRoomReady) globalThis.RoomFishPond.onRoomReady(this);
+      // 2026-12-27 花瓶 (花束贴图是运行时造纹理, 切房会丢 → 每次进房间补一次)
+      if (globalThis.RoomVase?.onRoomReady) globalThis.RoomVase.onRoomReady(this);
     } catch (e) { console.warn('[菜畦] 挂接失败', e); }
     // 摆位手柄必须在家具建完之后才有意义: room:ready 比 loadRoomData 先触发,
     // 所以「刷新后恢复摆位模式」那条路径进来时 this.furniture 还是空的,
@@ -2464,6 +2481,17 @@ export class RoomScene extends Phaser.Scene {
       const transform = this.furnitureLayerTransform(layer);
       const sprite = entry.layerSprites.get(layer.id);
       if (!sprite) continue;
+      // 2026-12-27 花瓶里的花束: 它的大小/位置是按【花瓶实际高度】算出来的
+      //   (见 setVaseBouquetImage)。这里如果还按种子里的 transform 摆, 花又会飘回半空。
+      if (layer.id === "bouquet" && entry.bouquetPlacement) {
+        const bp = entry.bouquetPlacement;
+        const vaseSprite = entry.layerSprites.get("back");
+        const vx = vaseSprite ? vaseSprite.x : position.x;
+        const vy = vaseSprite ? vaseSprite.y : position.y;
+        sprite.setPosition(vx + (bp.dxFromVase || 0), vy + (bp.dyFromVase || 0));
+        sprite.setScale(bp.scale || 1);
+        continue;
+      }
       // 2026-12-22 秋千: 允许图层自己带 origin (悬挂组件的轴心在链条顶部, 不是底边中点)。
       //   缺省仍是 (0.5, 1), 别的家具一个都不受影响。
       //   ⚠️ Phaser 的 sprite.x/y 就是【origin 点】的世界坐标, 不用再反推偏移
@@ -4997,7 +5025,11 @@ export class RoomScene extends Phaser.Scene {
       } else if (entry.state.layer === "floor" || layer.role === "floor") {
         sprite.setDepth(2 + index * 0.01);
       } else if (layer.role === "front") {
-        sprite.setDepth(sortY + 2 + index * 0.01);
+        // 🔴 2026-12-27 用户原话:「让花瓶的贴图高于花的贴图, 最后花的那个蝴蝶结
+        //    落到花瓶里面去, 花朵挨着花瓶口」。
+        //    → 花束这一层要画在【花瓶后面】(比 back 层还低), 这样花茎和蝴蝶结会被
+        //      花瓶挡住 = 看起来是插在瓶子里; 花朵在瓶口之上照常露出。
+        sprite.setDepth(layer.id === "bouquet" ? sortY - 4 : sortY + 2 + index * 0.01);
       } else {
         sprite.setDepth(sortY - 2 + index * 0.01);
       }
@@ -5011,6 +5043,81 @@ export class RoomScene extends Phaser.Scene {
    * 种子里那一层先用 1x1 透明占位贴图 (v2-vase-empty)，位置/缩放/深度都由图层 transform 管，
    * 所以拖动花瓶时花束会跟着走。
    */
+  /**
+   * 「调花」模式 (2026-12-27 用户:「花高了，能让我手动挪一下花吗？我自己摆位」)。
+   *
+   * 打开后花束可以拖动, 松手就把偏移存进 localStorage —— 下次进屋还在。
+   * 存的是【相对花瓶的偏移】, 所以花瓶被拖走时花会跟着走。
+   */
+  setBouquetAdjustMode(on) {
+    this.bouquetAdjust = !!on;
+    const entry = this.furniture.get("home-vase-1");
+    const sprite = entry?.layerSprites?.get("bouquet");
+    const vase = entry?.layerSprites?.get("back");
+    if (!sprite) return false;
+    if (on) {
+      // ⚠️ 2026-12-27 用户实测:「这个按钮好像是一次性的, 我第一次拖动了花,
+      //    现在想拉高一点就不行了」——
+      //    根因: 花束的层深被压到【花瓶后面】(为了「蝴蝶结落进瓶里」),
+      //    而花瓶是可点的 (点开插花面板) → 第二次去抓花时点到的是花瓶, 抓不到花。
+      //    修法: 调花模式下把花束临时提到最上层, 顺便把花瓶的点击关掉。
+      sprite.setDepth(99999);
+      if (vase && vase.input) vase.disableInteractive();
+      sprite.setInteractive({ draggable: true, useHandCursor: true });
+      this.input.setDraggable(sprite, true);
+      if (!sprite.__bouquetDragBound) {
+        sprite.__bouquetDragBound = true;
+        sprite.on("drag", (pointer, dragX, dragY) => {
+          sprite.x = dragX;
+          sprite.y = dragY;
+        });
+        sprite.on("dragend", () => this.saveBouquetOffset());
+      }
+      this.publishNotice("拖动花束摆好位置，松手就记住了");
+    } else {
+      this.input.setDraggable(sprite, false);
+      sprite.disableInteractive();
+      // 还原层深: 花束要待花瓶后面 (蝴蝶结才落得进瓶里)
+      const sortY = this.furnitureSortY(entry);
+      sprite.setDepth(sortY - 4);
+      if (vase) {
+        try { vase.setInteractive(); } catch (e) { /* ignore */ }
+      }
+      this.publishNotice("花束位置已保存");
+    }
+    return true;
+  }
+
+  /** 把花束当前的位置存成「相对花瓶的偏移」 */
+  saveBouquetOffset() {
+    const entry = this.furniture.get("home-vase-1");
+    const sprite = entry?.layerSprites?.get("bouquet");
+    const vase = entry?.layerSprites?.get("back");
+    const bp = entry?.bouquetPlacement;
+    if (!sprite || !vase || !bp) return;
+    const dx = sprite.x - vase.x;
+    const dy = sprite.y - vase.y;
+    entry.bouquetOffset = { dx, dy };
+    try {
+      localStorage.setItem("vaseBouquetOffset", JSON.stringify({ dx, dy }));
+    } catch (e) { /* ignore */ }
+    // 记到摆位里, 让 positionFurnitureLayers 按新位置摆
+    bp.dxFromVase = dx;
+    bp.dyFromVase = dy;
+  }
+
+  /** 读用户调过的花束偏移 (没有就 0) */
+  readBouquetOffset() {
+    try {
+      const raw = localStorage.getItem("vaseBouquetOffset");
+      if (!raw) return { dx: 0, dy: 0 };
+      const v = JSON.parse(raw);
+      return { dx: Number(v.dx) || 0, dy: Number(v.dy) || 0 };
+    } catch (e) {
+      return { dx: 0, dy: 0 };
+    }
+  }
+
   setVaseBouquetImage(image, options) {
     const entry = this.furniture.get("home-vase-1");
     if (!entry) return false;
@@ -5021,15 +5128,93 @@ export class RoomScene extends Phaser.Scene {
     if (!w || !h) return false;
     const key = (options && options.key) || "runtime-vase-bouquet";
     if (this.textures.exists(key)) this.textures.remove(key);
-    const canvas = this.textures.createCanvas(key, w, h);
-    if (!canvas) return false;
-    const ctx = canvas.context ?? canvas.getContext();
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(image, 0, 0);
-    canvas.refresh();
+    // 🔴 2026-12-27 用户实测:「刚插上去的时候花的位置高了」+「插花太小了」。
+    //   根因: 生图接口出来的图四周是【大片透明留白】(花只占中间 1/3 左右),
+    //   而原来直接把整张图贴上去 —— 于是花被顶到半空 (留白把花顶上去了),
+    //   同时真正看得见的花都不到花瓶的 1/4 大。
+    //   修法: 先按 alpha 通道裁掉透明边, 再按【花瓶自己的高度】算大小和位置。
+    const trimmed = this.trimTransparentImage(image, w, h, key);
+    if (!trimmed) return false;
+    const canvas = trimmed.canvas;
     sprite.setTexture(key);
+    // 花瓶本体 (back 层): 用它的实际显示高度算, 换花瓶图也不用改数字。
+    const vase = entry.layerSprites.get("back");
+    const vaseH = vase?.displayHeight || 0;
+    // ⚠️ 花瓶贴图还没就位时 (displayHeight = 0) 先别摆 —— 否则花束会被缩成 0,
+    //    而调用方会以为「贴好了」不再重试 (2026-12-27 用户实测「花没了」)。
+    if (!vase || vaseH < 10) return false;
+    const vaseBottomY = vase.y || entry.state.position.y;
+    // 瓶口位置 / 花束大小 / 下陷量: 优先读家具配置里的 bouquetHeightRatio / bouquetSinkRatio
+    const backLayer = (entry.state.layers || []).filter((l) => l.id === "back")[0];
+    const backTransform = (backLayer && backLayer.transform) || {};
+    const heightRatio = Number(backTransform.bouquetHeightRatio) || VASE_BOUQUET_HEIGHT_RATIO;
+    const sinkRatio = Number(backTransform.bouquetSinkRatio) || VASE_BOUQUET_SINK_RATIO;
+    // 花束可见高度 = 瓶身高度 × heightRatio
+    const bouquetH = vaseH * heightRatio;
+    const scale = bouquetH / (trimmed.h || 1);
+    // 🔴 2026-12-27 用户:「让花瓶的贴图高于花的贴图, 最后花的那个蝴蝶结落到花瓶里面去,
+    //    花朵挨着花瓶口」。
+    //    参照点改成【花瓶顶边 (瓶口上沿)】, 花束再往下沉 bouquetH × sinkRatio ——
+    //    这样蝴蝶结/花茎正好落在瓶口里被花瓶挡住, 花朵贴着瓶口。
+    //    (以前拿「瓶口以下 74% 处」当基准, 等于把整束花往上抬了一截 → 花飘在半空。)
+    const rimY = vaseBottomY - vaseH;
+    // 用户「调花」调出来的偏移 (没有就 0)
+    const off = this.readBouquetOffset();
+    const bouquetX = (vase ? vase.x : entry.state.position.x) + off.dx;
+    const bottomY = rimY + bouquetH * sinkRatio + off.dy;
+    entry.bouquetOffset = off;
+    // 记住这次算出来的摆位 —— positionFurnitureLayers 每次重建图层都会按种子 transform
+    // 重摆一遍, 不记住就会被覆盖回「花飘在半空」。
+    // ⚠️ 存【相对花瓶的偏移】, 花瓶被拖走时花才跟得上。
+    entry.bouquetPlacement = {
+      dxFromVase: off.dx,
+      dyFromVase: bottomY - vaseBottomY,
+      scale,
+    };
+    sprite.setScale(scale);
+    sprite.setPosition(bouquetX, bottomY);
     sprite.setVisible(true);
     return true;
+  }
+
+  /**
+   * 把一张图按 alpha 通道裁掉四周的透明边 (2026-12-27)。
+   * 生图接口出来的花束四周留白很大, 不裁就会出现「花飘在半空 + 花很小」。
+   * @returns {{canvas:object, w:number, h:number}|null}
+   */
+  trimTransparentImage(image, w, h, key) {
+    if (!w || !h) return null;
+    const probe = this.textures.createCanvas(`${key}-probe`, w, h);
+    if (!probe) return null;
+    const pctx = probe.context ?? probe.getContext();
+    pctx.clearRect(0, 0, w, h);
+    pctx.drawImage(image, 0, 0);
+    let box = null;
+    try {
+      const data = pctx.getImageData(0, 0, w, h).data;
+      let minX = w, minY = h, maxX = -1, maxY = -1;
+      // 步长 2 采样, 2048 的图也不卡
+      for (let y = 0; y < h; y += 2) {
+        for (let x = 0; x < w; x += 2) {
+          if (data[(y * w + x) * 4 + 3] > 8) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX > minX && maxY > minY) box = { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+    } catch (e) { /* 读不到像素就退回整张 */ }
+    try { this.textures.remove(`${key}-probe`); } catch (e) { /* ignore */ }
+    const src = box || { x: 0, y: 0, w, h };
+    const canvas = this.textures.createCanvas(key, src.w, src.h);
+    if (!canvas) return null;
+    const ctx = canvas.context ?? canvas.getContext();
+    ctx.clearRect(0, 0, src.w, src.h);
+    ctx.drawImage(image, src.x, src.y, src.w, src.h, 0, 0, src.w, src.h);
+    canvas.refresh();
+    return { canvas, w: src.w, h: src.h };
   }
 
   /** 花瓶清空（暂时不用，留着给「倒掉重来」用） */

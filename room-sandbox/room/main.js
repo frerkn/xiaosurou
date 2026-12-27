@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose120";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose124";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store17";
 
 const Phaser = globalThis.Phaser;
@@ -239,6 +239,24 @@ function setBuildMode(enabled) {
 }
 
 buildToggle?.addEventListener("click", () => setBuildMode(!buildMode));
+
+// 2026-12-27 用户原话:「花高了，能让我手动挪一下花吗？我自己摆位」
+//   → 房间底部加一个「调花」按钮: 点一下进入调花模式, 直接拖花束,
+//     松手就把位置记住 (存 localStorage, 下次进屋还在)。
+let bouquetAdjust = false;
+const bouquetToggle = document.getElementById("room-bouquet-toggle");
+function setBouquetAdjust(enabled) {
+  bouquetAdjust = enabled;
+  bouquetToggle?.setAttribute("aria-pressed", String(enabled));
+  bouquetToggle?.classList.toggle("is-active", enabled);
+  const label = bouquetToggle?.querySelector(".room-bouquet-toggle-label");
+  if (label) label.textContent = enabled ? "完成" : "调花";
+  const scene = window.__roomScene;
+  if (scene && typeof scene.setBouquetAdjustMode === "function") {
+    scene.setBouquetAdjustMode(enabled);
+  }
+}
+bouquetToggle?.addEventListener("click", () => setBouquetAdjust(!bouquetAdjust));
 
 
 cameraSlider?.addEventListener("input", () => {

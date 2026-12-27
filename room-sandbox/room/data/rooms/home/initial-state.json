@@ -189,7 +189,7 @@
       "layers": [
         {
           "id": "back",
-          "texture": "v2-coffee-table-back",
+          "texture": "v2-coffee-table-back2",
           "role": "back",
           "transform": {
             "scale": 0.369
@@ -230,10 +230,12 @@
       "layers": [
         {
           "id": "back",
-          "texture": "v2-vase-back",
+          "texture": "v2-vase-floor-back",
           "role": "back",
           "transform": {
-            "scale": 0.14
+            "scale": 0.19,
+            "bouquetHeightRatio": 0.55,
+            "bouquetSinkRatio": 0.42
           }
         },
         {
@@ -242,35 +244,35 @@
           "role": "front",
           "transform": {
             "x": 0,
-            "y": -88,
-            "scale": 0.2
+            "y": -207,
+            "scale": 0.19
           }
         }
       ],
       "position": {
-        "x": 1126,
-        "y": 734
+        "x": 860,
+        "y": 960
       },
       "footprint": {
-        "x": 70,
-        "y": 52,
-        "width": 3,
-        "height": 1
+        "x": 26,
+        "y": 59,
+        "width": 2,
+        "height": 3
       },
       "interactions": [],
       "openPanel": "vase",
       "runtime_id": "home-vase-1",
       "semantic_role": "furniture",
-      "blocking": false,
+      "blocking": true,
       "default_position": {
-        "x": 1126,
-        "y": 675
+        "x": 860,
+        "y": 960
       },
       "default_footprint": {
-        "x": 70,
-        "y": 52,
-        "width": 3,
-        "height": 1
+        "x": 26,
+        "y": 59,
+        "width": 2,
+        "height": 3
       }
     },
     {
