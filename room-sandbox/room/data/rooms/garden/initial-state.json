@@ -748,6 +748,60 @@
       },
       "actionScale": 1,
       "blocking": true
+    },
+    {
+      "id": "garden-mushroom-arch-1",
+      "label": "花拱门",
+      "_note": "2026-12-27: 花拱门点出去进「蘑菇小镇」(mushroom-town/)。拱门本身画在花园墙图 wall.png 里 (大约 x200~650 / y60~505), 这里只盖一张全透明遮罩当点击热区 —— 照书房大电视 / 沙发那套做法, 视觉一点不变。遮罩借的是沙发那张 invisible.png (804x356), 用 scaleX/scaleY 拉成拱门那么大; hitRect 写满整张贴图 = 整个拱门框都能点。",
+      "layer": "wall",
+      "position": {
+        "x": 425,
+        "y": 505
+      },
+      "footprint": {
+        "x": 12,
+        "y": 31,
+        "width": 28,
+        "height": 1
+      },
+      "asset": "mushroom-arch",
+      "type": "furniture",
+      "layers": [
+        {
+          "id": "back",
+          "texture": "v2-cinema-sofa-invisible",
+          "role": "wall",
+          "transform": {
+            "x": 0,
+            "y": 0,
+            "scale": 0.5597,
+            "scaleX": 0.5597,
+            "scaleY": 1.25
+          }
+        }
+      ],
+      "interactiveLayer": "back",
+      "hitRect": {
+        "x": 0,
+        "y": 0,
+        "width": 804,
+        "height": 356
+      },
+      "interactions": [],
+      "openTarget": "mushroomTown",
+      "blocking": false,
+      "runtime_id": "garden-mushroom-arch-1",
+      "semantic_role": "wall",
+      "default_position": {
+        "x": 425,
+        "y": 505
+      },
+      "default_footprint": {
+        "x": 12,
+        "y": 31,
+        "width": 28,
+        "height": 1
+      }
     }
   ],
   "doors": [

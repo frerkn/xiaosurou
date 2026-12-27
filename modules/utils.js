@@ -790,13 +790,47 @@ const THOUGHTS_RENDER_WINDOW = 15;
 
 // ========== Token 计算函数（从 script.js 补充拆分，原第 55823~55975 行） ==========
 
+// 【2026-12-27 修: 中文被严重低估】
+//   原来这里是 length / 1.5 —— 那是【英文】的经验值。
+//   330 的上下文几乎全是中文, 1 个汉字在 cl100k 里就是 1~1.5 个 token,
+//   所以旧算法对中文【系统性低估 30%~49%】(实测校准, 见
+//   _reports/calibrate_token_formula.mjs 的 6 个真实样本)。
+//   现在按字符类别分开算:
+//     · 中文/中文标点/全角 → 1.4 字符 ≈ 1 token
+//     · 其余(英文/数字/代码/空格) → 3.7 字符 ≈ 1 token
+//   校准结果: 平均误差 4.7% (旧算法 30.6%), 最差样本 9.8% (旧 48.7%)。
 function estimateTokens(text) {
   if (!text) return 0;
-  return Math.ceil(text.length / 1.5);
+  const s = String(text);
+  if (!s.length) return 0;
+  // 先测有没有中文 —— 纯英文/代码走快路径, 不用跑正则
+  if (!/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(s)) {
+    return Math.ceil(s.length / 3.7);
+  }
+  const cjk = (s.match(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/g) || []).length;
+  return Math.ceil(cjk * 1.4 + (s.length - cjk) / 3.7);
 }
 
 async function calculateCurrentContextTokens() {
   if (!state.activeChatId) return 0;
+
+  // 【2026-12-27】优先用【上一次真实请求】的快照。
+  //   设置页这个数字要跟【真实发出去的】一致, 不能自己另估一套:
+  //   · chat.history 在 v60 schema 后只剩【渲染窗口】(30~50 条), 不是真实请求用的那 200 条
+  //   · 人设模板本体 / TTS 协议 / 每条消息的时间戳+JSON包装 这些块自己估是估不出来的
+  //   快照是主聊天每次发请求前【原样】存下来的 (modules/ai-response.js ctxSaveSnapshot)。
+  const snap = (window.__mainChatSnapshots || {})[state.activeChatId];
+  if (snap) {
+    let total = 0;
+    for (const b of (snap.blocks || [])) total += estimateTokens(b.text);
+    for (const m of (snap.messages || [])) {
+      const content = typeof m.content === 'string' ? m.content
+        : (Array.isArray(m.content) ? m.content.map(p => p.text || '').join(' ') : '');
+      total += estimateTokens(content);
+    }
+    return total;
+  }
+
   const chat = state.chats[state.activeChatId];
   if (!chat) return 0;
 
@@ -1026,6 +1060,14 @@ const updateTokenCountDisplay = debounce(async () => {
 
   tokenValueEl.textContent = "计算中...";
   try {
+    // 【2026-12-27】没有真实请求快照时不显示估算值 ——
+    //   免得设置页一个数、弹窗另一个数, 看着像两套口径。
+    const hasSnapshot = !!(window.__mainChatSnapshots || {})[state.activeChatId];
+    if (!hasSnapshot) {
+      tokenValueEl.textContent = '先发一条消息';
+      tokenValueEl.style.color = '#8a8a8a';
+      return;
+    }
     const tokenCount = await calculateCurrentContextTokens();
     tokenValueEl.textContent = `${tokenCount} Tokens`;
     tokenValueEl.style.color = "#000000";

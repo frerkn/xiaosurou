@@ -2132,6 +2132,71 @@ ${interjectionList}
     return 30;
   }
 
+  // ==================== 【上下文 Token 明细 · 真实快照】 ====================
+  // 为什么要这个 (2026-12-27):
+  //   设置页那个「上文 token 统计」原来是自己估的 7 项, 和【真实发出去的请求】对不上:
+  //   人设模板本体 / 记忆档案 / TTS 协议 / 每条消息的时间戳+JSON包装 全都没算,
+  //   而且 estimateTokens 用 length/1.5 对中文系统性低估 30%+。
+  //   用户实测: 设置页显示 2~3 万, 中转站那边每次 5~6 万 —— 差额就在这些没算的块里。
+  //
+  // 怎么修 (对主聊天零风险):
+  //   主聊天每次【真的把请求发出去之前】, 按块登记 system prompt 的增量,
+  //   再把整份 (system prompt + 历史消息数组) 原样存一份快照。
+  //   设置页直接统计这份快照 —— 和发出去的字字相同, 不会再漂移。
+  //   ctxMark / ctxDetail 只做观察, 不改任何内容 —— 主聊天行为一个字不变。
+  const __ctxRec = { on: false, blocks: [], details: [] };
+
+  function ctxBegin() {
+    __ctxRec.on = true;
+    __ctxRec.blocks = [];
+    __ctxRec.details = [];
+  }
+
+  // 记一个块: before/after 是这一步前后的 system prompt。
+  // 用【公共前缀 + 公共后缀】算出这一步真正新增的文本 ——
+  // 这样块与块互不重叠, 加起来正好等于最终 system prompt 全文。
+  function ctxMark(name, before, after) {
+    if (!__ctxRec.on) return;
+    const b = before == null ? '' : String(before);
+    const a = after == null ? '' : String(after);
+    if (a === b) return;
+    let i = 0;
+    while (i < b.length && i < a.length && b[i] === a[i]) i++;
+    let j = 0;
+    while (j < b.length - i && j < a.length - i && b[b.length - 1 - j] === a[a.length - 1 - j]) j++;
+    const delta = a.slice(i, a.length - j);
+    if (delta.trim()) __ctxRec.blocks.push({ name, text: delta });
+  }
+
+  // 明细 (可重叠): 只给设置页做参考展示, 不计入总量。
+  function ctxDetail(name, text) {
+    if (!__ctxRec.on) return;
+    const t = text == null ? '' : String(text);
+    if (t.trim()) __ctxRec.details.push({ name, text: t });
+  }
+
+
+  // 登记一个"追加块"并返回新值 —— 写成一行, 拼提示词的地方不用多写 before/after 两遍。
+  function ctxAppend(name, before, after) {
+    ctxMark(name, before, after);
+    return after;
+  }
+
+  // 存快照 (按 chatId)
+  function ctxSaveSnapshot(chatId, payload) {
+    try {
+      if (!window.__mainChatSnapshots) window.__mainChatSnapshots = {};
+      window.__mainChatSnapshots[chatId] = {
+        at: Date.now(),
+        blocks: __ctxRec.blocks.slice(),
+        details: __ctxRec.details.slice(),
+        systemPrompt: payload.systemPrompt,
+        messages: payload.messages || [],
+        model: payload.model || ''
+      };
+    } catch (e) { /* 统计失败不能影响聊天 */ }
+  }
+
   // ==================== 热点日报 prompt 注入（2026-07-02 新增，替换原豆瓣） ====================
   // 跟糯 utils/realtimeContext.ts:buildFullContext 一样：从当前时段快照里 Fisher-Yates 打散抽 5 条，
   // 软提示"这是你的背景知识，不是必须播报"。
@@ -3333,6 +3398,9 @@ ${linkedContents}
       
       timeOfDayGreeting = getTimeOfDayGreeting(localizedDate);
       let systemPrompt, messagesPayload;
+    // 【上下文 Token 明细】开始记录这一轮 system prompt 的分块。
+    //   三条路径(群/线下/单聊)互斥, 只会有一条走到各自的拼装点, 所以在这里开一次就够了。
+    ctxBegin();
       const lastHiddenMessage = await getLatestHiddenChatMessageForAi(chat);
       if (lastHiddenMessage && (lastHiddenMessage.content.includes('视频通话刚刚结束') || lastHiddenMessage.content.includes('语音通话刚刚结束'))) {
         const lastCallRecord = await db.callRecords
@@ -3959,30 +4027,31 @@ ${linkedContents}
           'bilingualAlertVoice': bilingualAlertVoice
         };
 
-        systemPrompt = replaceTemplateVars(systemPromptTemplate, contextMap);
+        systemPrompt = ctxAppend('人设模板 + 全部变量', systemPrompt,
+          replaceTemplateVars(systemPromptTemplate, contextMap));
 
         // 占卜屋 (2026-12-24): 群聊里也一样让 AI 知道这次占卜
         try {
           if (globalThis.TarotRoomState && typeof TarotRoomState.buildPromptSection === 'function') {
             const _tarotSectionGroup = TarotRoomState.buildPromptSection(chat);
-            if (_tarotSectionGroup) systemPrompt += '\n\n' + _tarotSectionGroup;
+            if (_tarotSectionGroup) systemPrompt = ctxAppend('占卜屋', systemPrompt, systemPrompt + '\n\n' + _tarotSectionGroup);
           }
         } catch (e) { /* 占卜屋没开就别影响主聊天 */ }
 
-        systemPrompt = processPromptWithSettings(systemPrompt, 'group');
+        systemPrompt = ctxAppend('多条回复指令', systemPrompt, processPromptWithSettings(systemPrompt, 'group'));
 
         // 热点日报注入（群聊：注入到每个角色，但不强制群聊主角使用）
         const hotNewsContextGroup = await getHotNewsContextForPrompt(chat);
-        if (hotNewsContextGroup) systemPrompt += '\n\n' + hotNewsContextGroup;
+        if (hotNewsContextGroup) systemPrompt = ctxAppend('热点日报', systemPrompt, systemPrompt + '\n\n' + hotNewsContextGroup);
 
         // 🆕 2026-12-17 聊天文件: 文件能力提示词 + 附件资料
         //   资料单独作为一条 user 消息插在最前面 —— 不混进聊天正文, 正文里的"命令"不算数
         const chatFilesContextGroup = await window.ChatFiles?.modelMessage(chat, filteredHistory);
-        if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+        if (window.ChatFiles) systemPrompt = ctxAppend('聊天文件说明', systemPrompt, systemPrompt + window.ChatFiles.prompt(chat));
         // 🆕 2026-12-17 聊天垫图: 能力说明
         //   走代码追加而不是模板占位符 —— 用户自己改过提示词模板的话, 模板里没有占位符,
         //   加在代码里才保证这段说明一定送到模型面前。
-        if (window.ChatImageReference) systemPrompt += window.ChatImageReference.instruction('group');
+        if (window.ChatImageReference) systemPrompt = ctxAppend('垫图能力说明', systemPrompt, systemPrompt + window.ChatImageReference.instruction('group'));
 
         messagesPayload = filteredHistory.map(msg => {
           // 处理系统消息（旁白和系统通知）
@@ -4383,19 +4452,20 @@ ${enabledEntries}
             'maxLength': maxLength
           };
 
-          systemPrompt = replaceTemplateVars(systemPromptTemplate, contextMapOffline);
+          systemPrompt = ctxAppend('人设模板 + 全部变量', systemPrompt,
+            replaceTemplateVars(systemPromptTemplate, contextMapOffline));
 
-          systemPrompt = processPromptWithSettings(systemPrompt, 'offline');
+          systemPrompt = ctxAppend('多条回复指令', systemPrompt, processPromptWithSettings(systemPrompt, 'offline'));
 
           // 热点日报注入（线下模式同样支持）
           const hotNewsContextOffline = await getHotNewsContextForPrompt(chat);
-          if (hotNewsContextOffline) systemPrompt += '\n\n' + hotNewsContextOffline;
+          if (hotNewsContextOffline) systemPrompt = ctxAppend('热点日报', systemPrompt, systemPrompt + '\n\n' + hotNewsContextOffline);
 
           // 🆕 2026-12-17 聊天文件: 同单聊路径
           const chatFilesContextOffline = await window.ChatFiles?.modelMessage(chat, filteredHistory);
-          if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+          if (window.ChatFiles) systemPrompt = ctxAppend('聊天文件说明', systemPrompt, systemPrompt + window.ChatFiles.prompt(chat));
           // 🆕 2026-12-17 聊天垫图: 同单聊路径
-          if (window.ChatImageReference) systemPrompt += window.ChatImageReference.instruction('offline');
+          if (window.ChatImageReference) systemPrompt = ctxAppend('垫图能力说明', systemPrompt, systemPrompt + window.ChatImageReference.instruction('offline'));
 
           messagesPayload = filteredHistory.map(msg => {
             if (msg.isHidden) return null;
@@ -5165,7 +5235,8 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             'myAvatarLibrary': myAvatarLibrary
           };
 
-          systemPrompt = replaceTemplateVars(systemPromptTemplate, contextMapSingle);
+          systemPrompt = ctxAppend('人设模板 + 全部变量', systemPrompt,
+            replaceTemplateVars(systemPromptTemplate, contextMapSingle));
 
           // 占卜屋 (2026-12-24): 让主聊天 AI 全程知道这次占卜。
           //   光写消息不够 —— 消息历史只是"它自己说过的话", 用户追问细节时不一定接得住。
@@ -5173,7 +5244,7 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           try {
             if (globalThis.TarotRoomState && typeof TarotRoomState.buildPromptSection === 'function') {
               const _tarotSection = TarotRoomState.buildPromptSection(chat);
-              if (_tarotSection) systemPrompt += '\n\n' + _tarotSection;
+              if (_tarotSection) systemPrompt = ctxAppend('占卜屋', systemPrompt, systemPrompt + '\n\n' + _tarotSection);
             }
           } catch (e) { /* 占卜屋没开就别影响主聊天 */ }
 
@@ -5184,35 +5255,36 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
           //   逼模型"表现出记得" → 记忆里没有的事它会自己补齐 (实测编出"那天谁肚子疼了")。
           //   改成双向口径: 列出来的都真, 没列的没发生过 (边界块在 vector-memory.js 里, 紧贴列表)。
           if (resolvedMemoryContextForPrompt && resolvedMemoryContextForPrompt.trim()) {
-            systemPrompt = '# 📁 你的记忆档案（列出来的都真，没列的就没发生过）\n' + resolvedMemoryContextForPrompt + '\n\n---\n\n' + systemPrompt;
+            systemPrompt = ctxAppend('记忆档案 (向量召回 + 日记记忆)', systemPrompt,
+              '# 📁 你的记忆档案（列出来的都真，没列的就没发生过）\n' + resolvedMemoryContextForPrompt + '\n\n---\n\n' + systemPrompt);
           }
 
-          systemPrompt = processPromptWithSettings(systemPrompt, 'single');
+          systemPrompt = ctxAppend('多条回复指令', systemPrompt, processPromptWithSettings(systemPrompt, 'single'));
 
           // 🔴 2026-11-30: 自定义提示词里没有 {{coupleSpaceContext}} 占位符时, 直接追加,
           //   保证情侣空间内容【真的进了提示词】(原来是无声丢失)。
-          systemPrompt = ensureCoupleSpaceContextInjected(systemPrompt, coupleSpaceContext);
+          systemPrompt = ctxAppend('情侣空间', systemPrompt, ensureCoupleSpaceContextInjected(systemPrompt, coupleSpaceContext));
 
           // 第二阶段: 语音控制协议 (硬编码拼在预设之后, 对自定义 prompt 用户同样生效)
-          systemPrompt += buildChatTtsExpressionPromptBlock(chat);
+          systemPrompt = ctxAppend('TTS 语音控制协议', systemPrompt, systemPrompt + buildChatTtsExpressionPromptBlock(chat));
 
           // 热点日报注入（2026-07-02 新增，替换原豆瓣）：开启时才注入，软提示
           const hotNewsContextSingle = await getHotNewsContextForPrompt(chat);
-          if (hotNewsContextSingle) systemPrompt += '\n\n' + hotNewsContextSingle;
+          if (hotNewsContextSingle) systemPrompt = ctxAppend('热点日报', systemPrompt, systemPrompt + '\n\n' + hotNewsContextSingle);
 
           // 🆕 2026-12-17 聊天文件: 文件能力提示词 + 附件资料
           //   资料单独作为一条 user 消息插在最前面 —— 不混进聊天正文, 正文里的"命令"不算数
           const chatFilesContextSingle = await window.ChatFiles?.modelMessage(chat, filteredHistory);
-          if (window.ChatFiles) systemPrompt += window.ChatFiles.prompt(chat);
+          if (window.ChatFiles) systemPrompt = ctxAppend('聊天文件说明', systemPrompt, systemPrompt + window.ChatFiles.prompt(chat));
           // 🆕 2026-12-17 聊天垫图: 能力说明
           //   走代码追加而不是模板占位符 —— 用户自己改过提示词模板的话, 模板里没有占位符,
           //   加在代码里才保证这段说明一定送到模型面前。
-          if (window.ChatImageReference) systemPrompt += window.ChatImageReference.instruction('single');
+          if (window.ChatImageReference) systemPrompt = ctxAppend('垫图能力说明', systemPrompt, systemPrompt + window.ChatImageReference.instruction('single'));
 
           // 【活人感收尾】"说话的具体形状" —— 必须拼在【整段提示词的最后】。
           //   末尾权重最高, 具体规则才能压住前面的抽象鼓励("充满人气""活人感")。
           //   自定义预设用户: 模板里的 Part 6 被整段顶掉了看不到, 这里补上 (同一常量)。
-          systemPrompt += buildHumanTonePromptBlock(chat);
+          systemPrompt = ctxAppend('活人感收尾', systemPrompt, systemPrompt + buildHumanTonePromptBlock(chat));
 
           // 【精选 + 反例 + 口头禅监测】
           //   ⚠️ 2026-12-06 调整顺序 (用户实测: "加了示例句型还是一点没学到"):
@@ -5224,11 +5296,11 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             // 存量精选补上配对的用户句 (原来只有孤立金句)
             await window.StyleSelfCheck?.enrichFeaturedWithUserCtx?.(chat);
           } catch (e) { /* 补不上就算了 */ }
-          systemPrompt += buildStyleSelfCheckBlock(chat);
+          systemPrompt = ctxAppend('风格自检 / 精选 / 反例', systemPrompt, systemPrompt + buildStyleSelfCheckBlock(chat));
 
           // 【语气范例】用户自己在角色设置里贴的"这个角色真实说过的话" ——
           //   带用户上文的完整对话, 是模型最该学的东西 → 放【整段提示词的最后】。
-          systemPrompt += buildStyleFewShotBlock(chat);
+          systemPrompt = ctxAppend('语气范例 (few-shot)', systemPrompt, systemPrompt + buildStyleFewShotBlock(chat));
 
           messagesPayload = filteredHistory.map(msg => {
             // 处理系统消息（旁白和系统通知）
@@ -5503,6 +5575,10 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
       const currentApiController = currentAiGenerationController;
       const stopBtn = getStopGenerationButton();
       updateStopGenerationButtonVisibility();
+
+      // 【上下文 Token 明细】把这一轮【真的】要发出去的东西原样存一份快照 ——
+      //   设置页的「上文 token 统计」直接统计这份快照, 和中转站看到的完全一致。
+      ctxSaveSnapshot(chatId, { systemPrompt, messages: messagesPayload, model });
 
       const mainChatCompletionsUrl = `${proxyUrl.replace(/\/+$/, '')}/chat/completions`;
 

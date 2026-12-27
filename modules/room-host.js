@@ -813,10 +813,12 @@
       openRoomCharacterSettings({ role: d.role, outfit: d.outfit });
     } else if (d.type === 'room:open-target') {
       // 小屋里点了「跳转类」家具 → 开对应的沙盒
-      //   'cinema'  → 家庭影院沙盒 (书房墙上那台大电视)
-      //   'library' → 图书馆沙盒 (书房沙发前面的书桌)
+      //   'cinema'       → 家庭影院沙盒 (书房墙上那台大电视)
+      //   'library'      → 图书馆沙盒 (书房沙发前面的书桌)
+      //   'mushroomTown' → 蘑菇小镇 (花园那个花拱门, 2026-12-27)
       var openTarget = String(d.target || '');
       if (openTarget === 'library') openReadingSandbox();
+      else if (openTarget === 'mushroomTown' && typeof global.openMushroomTown === 'function') global.openMushroomTown();
       else openCinemaSandbox();
     } else if (d.type === 'room:commandResult') {
       var entry = pending.get(d.id);

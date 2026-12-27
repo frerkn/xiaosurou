@@ -5836,12 +5836,60 @@
 //   'cook_once_per_turn'), 提示词里也写明「一次只做一道菜, 做完就停」。
 //   ?v= bump: room-host.js 0.4.34→0.4.35、room-proactive.js 0.3.11→0.3.12。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.373.0';
+// v0.2.374.0 (2026-12-27): 蘑菇小镇 —— 花园花拱门点出去的一个真 3D 新场景 (另开入口,
+//   旧的 2D 房间一行没动)。
+//   用户原话: 「从 330 花园那个花拱门点出去, 再开一个蘑菇小镇的场景…三间蘑菇房,
+//   一个游乐场入口」「就等于是把以前的 2D 地图和环境换成 3D 的, 还是要能走能进」。
+//   · 新增 mushroom-town/index.html + town.js + vendor/three.module.min.js (three r170,
+//     离线包必须本地化, 不能走 CDN) —— 全部进预缓存, 断网也能进小镇。
+//   · 新增 modules/mushroom-town-host.js (宿主桥接: 开/关沙盒 + 小镇里点门时开
+//     【已有的】占卜屋 / 旅行社)。
+//   · garden/initial-state.json 加一件跳转类家具 garden-mushroom-arch-1
+//     (全透明遮罩盖在花拱门上, openTarget: 'mushroomTown') —— 照书房大电视那套做法。
+//   · modules/room-host.js: room:open-target 多认一个 'mushroomTown'。
+//   ?v= bump: RoomScene.js 里 initial-state.json v=81→v=82; 宿主 index.html 里
+//     modules/mushroom-town-host.js?v=0.1.0; 沙盒 index.html 里 town.js?v=0.1.1
+//     (0.1.1: 房子收到 x=±12.5 / 竖屏视野 70° —— 一进小镇三间房都在画面里;
+//      广场边那圈甜点不再摆在通往房子的路上)。
+//   ⚠️ CACHE_VERSION 必须 bump。
+// v0.2.375.0 (2026-12-27): 聊天设置页的「上文 token 统计」改成统计【真实发出去的】东西。
+//   用户实测: 设置页显示 2~3 万, 中转站那边每次 5~6 万 —— 差额找不到。
+//   查出来三个原因:
+//   ① 【聊天上下文那项恒为 0】—— v60 schema 把消息从 chat.history 拆进了 IndexedDB
+//      的 messages 表 (init-db-schema.js 里 delete chat.history), 但设置页还在读
+//      chat.history (memory-summary.js / utils.js)。那里面只剩渲染窗口(30~50条),
+//      真实请求用的是 200 条 → 设置页这项算出来永远是 0。
+//   ② 【整块没算】—— 人设模板本体(getDefaultChatPrompt 的 Part1~5, 16,880 字符)、
+//      记忆档案(向量召回 + 日记记忆)、TTS 语音控制协议、每条消息的时间戳前缀 +
+//      assistant 的 JSON 包装 —— 全都不在那 7 项里。
+//   ③ 【中文被低估】—— estimateTokens 用 length/1.5, 那是英文的经验值;
+//      330 的上下文几乎全是中文, 真实 token 约等于 length/1.2~1.5。实测 6 个真实样本:
+//      旧算法平均误差 30.6%(最差 48.7%), 换成【中文 cjk×1.4 + 其它÷3.7】后
+//      平均误差 4.7%(最差 9.8%)。
+//   改法:
+//   · modules/ai-response.js: 加一个【上下文记录器】—— 主聊天每次真的把请求发出去之前,
+//     按块登记 system prompt 的增量, 再把整份 (system prompt + 历史消息数组) 原样存一份
+//     快照到 window.__mainChatSnapshots[chatId]。只是旁观, 不改任何实际内容。
+//   · modules/memory-summary.js: 设置页弹窗改成直接统计这份快照 —— 和中转站看到的
+//     逐字一致, 不会再有第二套口径。按块列(SYSTEM PROMPT / 聊天上下文), 不列变量明细。
+//     这个会话还没发过消息时, 只提示「先发一条消息再来看」。
+//   · modules/utils.js: estimateTokens 换中文感知公式; calculateCurrentContextTokens
+//     优先读快照; 设置页那个总数没快照时不显示估算值。
+//   ?v= bump: utils.js 0.0.83→0.0.84、ai-response.js 0.0.87→0.0.88、
+//     memory-summary.js 0.0.46→0.0.47。
+//   ⚠️ CACHE_VERSION 必须 bump。
+const CACHE_VERSION = 'v0.2.375.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
   './index.html',
   './online-app.css',
+  // v0.2.374.0 (2026-12-27): 蘑菇小镇 (花园花拱门点出去的 3D 场景)。
+  //   壳 + three.js 一共不到 1MB, 全进预缓存 —— 断网也能进小镇。
+  './mushroom-town/index.html',
+  './mushroom-town/town.js',
+  './mushroom-town/vendor/three.module.min.js',
+  './modules/mushroom-town-host.js',
   // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩。
   //   父页面 + 330--main/index.html 两边都要用 —— 断网时相册也得能看/能存。
   './modules/couple-album-store.js',
@@ -6204,6 +6252,13 @@ self.addEventListener('fetch', event => {
     url.includes('/assets/%E5%8D%A0%E5%8D%9C%E5%B1%8B/') ||
     url.indexOf('/assets/占卜屋/') >= 0;
 
+  // v0.2.374.0: 蘑菇小镇 (2026-12-27)。
+  //   index.html / town.js 带 ?v= → network-first (改了立刻生效);
+  //   vendor/three.module.min.js 也带 ?v=1; 断网回落到预缓存那份。
+  const isMushroomAsset =
+    url.includes('/mushroom-town/') ||
+    url.includes('/modules/mushroom-town-host.js');
+
   const isKnownCDN =
     url.includes('unpkg.com/dexie') ||
     url.includes('cdnjs.cloudflare.com/ajax/libs/html2canvas') ||
@@ -6214,7 +6269,7 @@ self.addEventListener('fetch', event => {
     url.includes('cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0') ||
     url.includes('cdn.jsdelivr.net/gh/dylanNew/live2d');
 
-  if (isLocalAsset || isKnownCDN || isTarotAsset) {
+  if (isLocalAsset || isKnownCDN || isTarotAsset || isMushroomAsset) {
     const isVersioned = url.includes('?v=');
     if (isVersioned) {
       event.respondWith(

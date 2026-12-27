@@ -10,104 +10,74 @@ window.openTokenBreakdown = async function() {
   const chat = state.chats[state.activeChatId];
   if (!chat) return;
   const body = document.getElementById('token-breakdown-body');
-  body.innerHTML = '<div style="text-align:center;padding:30px;color:#8a8a8a;">计算中...</div>';
+  body.innerHTML = '<div style="text-align:center;padding:30px;color:#8a8a8a;">读取中...</div>';
   document.getElementById('token-breakdown-modal').classList.add('visible');
 
-  const maxMemory = parseInt(document.getElementById('max-memory').value) || 10;
-  const linkedMemoryCount = parseInt(document.getElementById('linked-memory-count').value) || 10;
-  const isOfflineMode = document.getElementById('offline-mode-toggle').checked;
-  const aiPersona = document.getElementById('ai-persona').value;
-  const myPersona = document.getElementById('my-persona').value;
-
-  const parts = [];
-
-  // 1. 世界书
-  let worldBookStr = '';
-  const linkedBookIds = Array.from(document.querySelectorAll('#world-book-checkboxes-container input:checked')).map(cb => cb.value.replace('book_', ''));
-  const globalBookIds = state.worldBooks.filter(wb => wb.isGlobal).map(wb => wb.id);
-  const allBookIds = [...new Set([...linkedBookIds, ...globalBookIds])];
-  if (allBookIds.length > 0) {
-    worldBookStr = allBookIds.map(bookId => {
-      const wb = state.worldBooks.find(w => w.id === bookId);
-      if (!wb || !Array.isArray(wb.content)) return '';
-      return wb.content.filter(e => e.enabled !== false).map(e => e.content).join('\n');
-    }).filter(Boolean).join('\n');
+  // 【2026-12-27】只统计【真实发出去的】东西。
+  //   读主聊天每次发请求前原样存下来的快照 (modules/ai-response.js → ctxSaveSnapshot),
+  //   和中转站看到的完全一致。旧的 7 项估算有三个问题:
+  //     ① chat.history 在 v60 schema 后只剩渲染窗口(30~50条), 真实请求用的是 200 条 → 那项恒为 0
+  //     ② 人设模板本体 / 记忆档案 / TTS协议 / 每条消息的时间戳+JSON包装 全都没算
+  //     ③ estimateTokens 用 length/1.5, 对中文低估 30~49%
+  const snap = (window.__mainChatSnapshots || {})[state.activeChatId];
+  if (!snap) {
+    body.innerHTML = '';
+    const tip = document.createElement('div');
+    tip.style.cssText = 'padding:30px 22px;text-align:center;color:var(--text-secondary,#8a8a8a);font-size:14px;line-height:2;';
+    tip.innerHTML = '这个会话还没有发出过请求。<br>先在聊天里发一条消息，再回来点「刷新」，<br>就能看到<b>真实发出去的</b>每一块占多少 token。';
+    body.appendChild(tip);
+    return;
   }
-  parts.push({ name: '世界书', tokens: estimateTokens(worldBookStr) });
 
-  // 2. 记忆（与发请求一致：尊重「限制长期记忆读取数量」）
-  let memoryStr = '';
-  const memMode = chat.settings.memoryMode || (chat.settings.enableStructuredMemory ? 'structured' : 'diary');
-  if (memMode === 'vector' && window.vectorMemoryManager) {
-    memoryStr = window.vectorMemoryManager.serializeCoreMemories(chat);
-    const vm = window.vectorMemoryManager.getVariableMemory(chat);
-    const topN = vm?.settings?.topN || 10;
-    const frags = [...(vm?.fragments || [])].sort((a, b) => (b.importance || 5) - (a.importance || 5)).slice(0, topN);
-    memoryStr += frags.map(f => f.content).join('\n');
-  } else if ((memMode === 'structured' || chat.settings.enableStructuredMemory) && window.structuredMemoryManager) {
-    memoryStr = window.structuredMemoryManager.serializeForPrompt(chat);
-  } else if (chat.longTermMemory && chat.longTermMemory.length > 0) {
-    memoryStr = getMemoryContextForPrompt(chat);
+  // ---- ① system prompt: 按块 ----
+  const blocks = (snap.blocks || [])
+    .map(b => ({ name: b.name, tokens: estimateTokens(b.text) }))
+    .filter(b => b.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens);
+  const sysTotal = blocks.reduce((s, b) => s + b.tokens, 0);
+
+  // ---- ② 历史消息: 按角色 ----
+  const roleLabel = { user: '我发的', assistant: 'AI 发的', system: '系统 / 旁白' };
+  const roleMap = new Map();
+  for (const m of (snap.messages || [])) {
+    const role = m.role === 'assistant' ? 'assistant' : (m.role === 'system' ? 'system' : 'user');
+    const content = typeof m.content === 'string' ? m.content
+      : (Array.isArray(m.content) ? m.content.map(p => p.text || '').join(' ') : '');
+    const t = estimateTokens(content);
+    if (!roleMap.has(role)) roleMap.set(role, { n: 0, tokens: 0 });
+    const r = roleMap.get(role);
+    r.n += 1;
+    r.tokens += t;
   }
-  parts.push({ name: '长期记忆', tokens: estimateTokens(memoryStr) });
+  const roleRows = [...roleMap.entries()]
+    .map(([role, v]) => ({ name: `${roleLabel[role] || role} (${v.n}条)`, tokens: v.tokens }))
+    .sort((a, b) => b.tokens - a.tokens);
+  const histTotal = roleRows.reduce((s, r) => s + r.tokens, 0);
+  const total = sysTotal + histTotal;
 
-  // 3. 关联记忆
-  let linkedStr = '';
-  const linkedMemoryToggle = document.getElementById('link-memory-toggle').checked;
-  if (linkedMemoryToggle) {
-    const linkedChatIds = Array.from(document.querySelectorAll('#linked-chats-checkboxes-container input:checked')).map(cb => cb.value);
-    for (const linkedId of linkedChatIds) {
-      const linkedChat = state.chats[linkedId];
-      if (linkedChat && linkedChat.history.length > 0) {
-        linkedStr += linkedChat.history.slice(-linkedMemoryCount).map(msg => String(msg.content)).join('\n');
-      }
-    }
-  }
-  parts.push({ name: '关联记忆', tokens: estimateTokens(linkedStr) });
-
-  // 4. 人设提示词
-  let personaStr = '';
-  if (chat.isGroup) {
-    chat.members.forEach(member => { personaStr += member.persona; });
-  } else {
-    personaStr += aiPersona;
-  }
-  personaStr += myPersona;
-  parts.push({ name: '人设提示词', tokens: estimateTokens(personaStr) });
-
-  // 5. 表情包上下文
-  let stickerStr = getStickerContextForPrompt(chat);
-  if (chat.isGroup) stickerStr += getGroupStickerContextForPrompt(chat);
-  parts.push({ name: '表情包上下文', tokens: estimateTokens(stickerStr) });
-
-  // 6. 离线预设
-  let offlineStr = '';
-  if (!chat.isGroup && isOfflineMode) {
-    const offlinePresetId = document.getElementById('offline-preset-select').value;
-    if (offlinePresetId) {
-      const preset = state.presets.find(p => p.id === offlinePresetId);
-      if (preset) {
-        offlineStr = preset.content.filter(e => e.enabled !== false).map(e => e.content).join('\n');
-      }
-    }
-  }
-  parts.push({ name: '离线预设', tokens: estimateTokens(offlineStr) });
-
-  // 7. 聊天上下文
-  const historySlice = chat.history.filter(msg => !msg.isExcluded).slice(-maxMemory);
-  const historyStr = historySlice.map(msg => {
-    if (typeof msg.content === 'string') return msg.content;
-    if (Array.isArray(msg.content)) return msg.content.map(p => p.text).join(' ');
-    return '';
-  }).join('\n');
-  parts.push({ name: `聊天上下文 (${historySlice.length}条)`, tokens: estimateTokens(historyStr) });
-
-  const totalTokens = parts.reduce((sum, p) => sum + p.tokens, 0);
+  // 组装成统一的行数组 —— 下面的渲染沿用原来的样式, 不动
+  const parts = [
+    ...blocks.map((b, i) => ({ name: b.name, tokens: b.tokens, group: i === 0 ? 'SYSTEM PROMPT' : null })),
+    ...roleRows.map((r, i) => ({ name: r.name, tokens: r.tokens, group: i === 0 ? '聊天上下文' : null }))
+  ];
+  const totalTokens = total;
 
   // 渲染
   body.innerHTML = '';
+  const _when = new Date(snap.at || Date.now());
+  const _srcEl = document.createElement('div');
+  _srcEl.style.cssText = 'padding:10px 15px;font-size:11px;color:var(--text-secondary,#8a8a8a);border-bottom:1px solid var(--border-color,#eee);line-height:1.7;';
+  _srcEl.textContent = '来源: 上一次真实请求 · ' + _when.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) + (snap.model ? ' · ' + snap.model : '');
+  body.appendChild(_srcEl);
   parts.forEach(part => {
     if (part.tokens === 0) return;
+    if (part.group) {
+      const _g = document.createElement('div');
+      _g.style.cssText = 'padding:9px 15px 5px;font-size:12px;font-weight:600;color:var(--text-secondary,#8a8a8a);background:rgba(0,0,0,0.03);';
+      const _gt = part.group === 'SYSTEM PROMPT' ? sysTotal : histTotal;
+      _g.textContent = part.group + '  ·  ' + _gt.toLocaleString() + ' Tokens';
+      body.appendChild(_g);
+    }
     const pct = totalTokens > 0 ? Math.round(part.tokens / totalTokens * 100) : 0;
     const row = document.createElement('div');
     row.style.cssText = 'padding: 12px 15px; border-bottom: 1px solid var(--border-color, #eee);';
@@ -164,12 +134,19 @@ window.refreshTokenBreakdown = async function() {
   const tokenValueEl = document.getElementById('token-count-value');
   if (tokenValueEl) {
     try {
+      // 【2026-12-27】没有真实请求快照时不显示估算值 (免得弹窗一个数、这里另一个数)
+      const hasSnapshot = !!(window.__mainChatSnapshots || {})[state.activeChatId];
+      if (!hasSnapshot) {
+        tokenValueEl.textContent = '先发一条消息';
+        tokenValueEl.style.color = '#8a8a8a';
+      } else {
       const tokenCount = await calculateCurrentContextTokens();
       tokenValueEl.textContent = `${tokenCount} Tokens`;
       tokenValueEl.style.color = "#000000";
       
       if (document.body.classList.contains('dark-mode') || document.getElementById('phone-screen').classList.contains('dark-mode')) {
         tokenValueEl.style.color = "#ffffff";
+      }
       }
     } catch (error) {
       console.error("Token calculation error:", error);
