@@ -1643,6 +1643,38 @@
     return { petName: name, body: body.slice(prefix.length).trim() };
   }
 
+  /**
+   * AI 回的话在【屋里】也冒个泡 (2026-12-28)。
+   *
+   * 用户: 「我在里面的聊天框说话, 他回的话好像不能显示, 但显示在主聊天框里了」。
+   *   以前只有 AI 自己在回复里写了 say 指令才会冒泡 —— 它不写, 屋里就一个字都没有,
+   *   用户以为「聊天没反应」(其实回复好好地在主聊天框里)。
+   *   → 这一轮结束兜一道: 只要它没自己 say, 就把回复正文从男娃头顶冒出来。
+   *
+   * ⚠️ 只在【从屋里发出去的那一轮】调 (handleRoomChat / handlePetChat);
+   *    主聊天框里正常聊天不冒泡。
+   */
+  function speakBackToRoom(chat) {
+    try {
+      var hist = chat && chat.history;
+      if (!Array.isArray(hist) || !hist.length) return;
+      var last = hist[hist.length - 1];
+      if (!last || last.role !== 'assistant') return;   // 没回上话 (最后一条还是我说的那句)
+      var raw = String(last.content == null ? '' : last.content).trim();
+      if (!raw) return;
+      var parsed = (global.RoomActionDirective && typeof global.RoomActionDirective.extract === 'function')
+        ? global.RoomActionDirective.extract(raw)
+        : { actions: [], text: raw };
+      var said = (parsed.actions || []).some(function (a) { return a && a.action === 'say'; });
+      if (said) return;                                  // 它自己说了 → 别重复冒两次
+      var line = String(parsed.text || '').trim();
+      if (!line) return;
+      if (line.length > 90) line = line.slice(0, 90) + '…';   // 气泡装不下太长
+      requestCommand({ kind: 'say', who: 'companion', text: line }, 8000)
+        .catch(function () { /* ignore */ });
+    } catch (e) { /* ignore */ }
+  }
+
   async function handleRoomChat(text) {
     var body = String(text == null ? '' : text).trim();
     if (!body) return;
@@ -1707,6 +1739,7 @@
     try {
       if (typeof global.triggerAiResponse === 'function') {
         await global.triggerAiResponse();
+        speakBackToRoom(chat);          // 2026-12-28: 他回的话在屋里也冒个泡
       } else {
         notifyRoom('聊天功能没加载好, 回 330 聊天试试。');
       }
@@ -1759,7 +1792,11 @@
     try {
       if (visionEnabled() && typeof global.gardenRoomCaptureFrame === 'function') {
         var policy = global.gardenRoomFramePolicy || {};
-        var sig = cachedSceneSignature || '';
+        // 2026-12-28: 用对外那个签名函数 (人在小镇里它会返回小镇的签名) ——
+        //   以前这里直接读 2D 小屋的 cachedSceneSignature, 小镇里人怎么走都不变 → 永远不发新图。
+        var sig = (typeof global.gardenRoomSceneSignature === 'function')
+          ? global.gardenRoomSceneSignature()
+          : (cachedSceneSignature || '');
         var seenSig = global.__roomFrameSeenSig || '';
         global.__roomFrameTurn = (global.__roomFrameTurn || 0) + 1;
         var everyTurn = Number(policy.everyTurn) > 0 ? Number(policy.everyTurn) : 6;
@@ -2653,8 +2690,21 @@
    * @returns {Promise<{ok:boolean, url?:string, width?:number, height?:number, error?:string}>}
    */
   global.gardenRoomCaptureFrame = async function (options) {
-    if (!frame || !ready) return { ok: false, error: 'room_not_ready' };
     var opts = options || {};
+    // 🔴 2026-12-28: 人在小镇里 → 抓【小镇】那一帧。
+    //   用户:「在 3D 小屋里也要像在 2D 小屋里一样给 AI 和宠物看画面」。
+    //   以前这里只抓 2D 小屋的 frame —— 人在镇上时抓出来的是底下那间【被盖住】的屋子,
+    //   AI 看了会以为自己在屋里 (它提示词里明明写着「你人现在在蘑菇小镇」→ 自相矛盾)。
+    if (townReady() && typeof global.mushroomTownCapture === 'function') {
+      try {
+        var townShot = await global.mushroomTownCapture({
+          maxSize: opts.maxSize || ROOM_FRAME_MAX_SIZE,
+          quality: typeof opts.quality === 'number' ? opts.quality : ROOM_FRAME_QUALITY,
+        });
+        if (townShot && townShot.ok && townShot.state && townShot.state.url) return townShot.state;
+      } catch (e) { /* 抓不到就退回 2D 小屋, 至少给张图 */ }
+    }
+    if (!frame || !ready) return { ok: false, error: 'room_not_ready' };
     var r = await requestCommand({
       kind: 'capture',
       maxSize: opts.maxSize || ROOM_FRAME_MAX_SIZE,
@@ -2666,7 +2716,21 @@
 
   /** 场景签名 (画面变了没) —— 给主聊天判断要不要再发一张图。 */
   global.gardenRoomSceneSignature = function () {
-
+    // 2026-12-28: 人在小镇里 → 用小镇的签名 (人站哪儿 + 镜头朝向 + 在看哪间房)。
+    //   以前这里只有 2D 小屋的签名, 小镇里人怎么走签名都不变 → 永远不发新图。
+    if (townReady()) {
+      var ts = cachedTownState;
+      if (!ts) return 'town|?';
+      // 小镇的 state 里是 characters[] (人站哪儿), 没有 owner/cam —— 用它拼签名,
+      // 人走了签名才变 (变了才发新图)。
+      var chars = ts.characters || [];
+      var parts = [];
+      for (var ci = 0; ci < chars.length; ci++) {
+        var ch = chars[ci] || {};
+        parts.push((ch.id || '?') + '@' + Math.round(ch.x || 0) + ',' + Math.round(ch.z || 0));
+      }
+      return 'town|' + parts.join('|');
+    }
     return cachedSceneSignature;
   };
   /**

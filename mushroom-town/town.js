@@ -65,7 +65,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.9';
+const VERSION = '0.2.10';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -2124,6 +2124,8 @@ function onTap(clientX, clientY) {
   ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const hits = raycaster.intersectObjects(clickables, false);
+  // 点猫优先: 点它 = 想跟它说话, 不是「走到它那儿去」(2026-12-28)
+  if (hits.length && hits[0].object.userData.pet) { focusPetChat(); return; }
   const door = findDoorHit(hits);
   if (door) { jumpIntoPlace(door.place); return; }      // 点门 = 直接跳沙盒
   if (hits.length) {
@@ -2193,6 +2195,44 @@ backBtn.addEventListener('click', () => postHost({ type: 'mushroom:closed' }));
 
 function syncChatState() {
   if (chatSend) chatSend.disabled = !(chatInput && chatInput.value.trim());
+}
+
+/**
+ * 点猫 = 想跟它说话 (2026-12-28, 用户:「还有点宠物能像以前一样单独跟宠物说话吗」)。
+ *   跟 2D 小屋 room-chat.js 的 room:pet-tap 一个行为: 输入框自动带 @名字 + 换 placeholder。
+ *   ⚠️ 猫热点要排在 clickables 里最靠外 (每帧跟着猫走), 命中了就不走路。
+ */
+function focusPetChat() {
+  const petName = nameOf('pet');
+  if (chatInput) {
+    chatInput.value = '@' + petName + ' ';
+    syncChatState();
+    setChatPlaceholder('跟' + petName + '说点什么…');
+    try {
+      chatInput.focus();
+      const end = chatInput.value.length;
+      chatInput.setSelectionRange(end, end);
+    } catch (e) { /* noop */ }
+  }
+  toast('跟' + petName + '说话');
+}
+
+/** 猫的点击热点 (跟着它走, 每帧更新位置) */
+let petZone = null;
+function buildPetZone() {
+  if (petZone || !actorsById.pet) return;
+  petZone = new THREE.Mesh(
+    new THREE.BoxGeometry(1.7, 2.5, 0.7),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+  petZone.userData.pet = true;
+  scene.add(petZone);
+  clickables.push(petZone);
+  updatePetZone();
+}
+function updatePetZone() {
+  const pet = actorsById.pet;
+  if (!petZone || !pet) return;
+  petZone.position.set(pet.pos.x, 1.15, pet.pos.z);
 }
 
 function setChatPlaceholder(text) {
@@ -2342,6 +2382,7 @@ function frame() {
   updateFlow(dt, elapsed);
   updateCamera(dt);
   updateBubbles();
+  updatePetZone();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -2360,6 +2401,7 @@ async function start() {
   bakeAll();
 
   await loadCharacters();
+  buildPetZone();                 // 点猫 = 跟它说话 (2026-12-28)
   for (const a of actors) animateActor(a, 0);
   updateCamera(0.016);
   updateFlow(0.016, 0);
@@ -2384,6 +2426,8 @@ window.__town = {
   version: VERSION,
   scene, camera, renderer, actors, places, obstacles, petSpots, flow,
   walkTo, goPlace, toast, showBubble,
+  /** 探针用: 点猫那个动作 (输入框预填 @名字) */
+  focusPetChat,
   /** 探针用: 手动停 / 恢复渲染循环 (跟「被沙盒盖住」走的是同一对函数) */
   suspend, resume,
   /** 探针用: 现在算不算被别的 iframe 盖住 */
@@ -2428,6 +2472,8 @@ window.__town = {
       triangles: renderer.info.render.triangles,
       /** 渲染了多少帧 (探针用: 停了就冻结) */
       frames: frameCount,
+      /** 猫在哪儿 + 点猫热点的位置 (探针用) */
+      pet: petZone ? { x: petZone.position.x, y: petZone.position.y, z: petZone.position.z } : null,
       petSpots: petSpots.length,
       flowers: flowerList.length,
       tufts: tuftList.length,
@@ -2441,6 +2487,7 @@ window.__town = {
     ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
     const hits = raycaster.intersectObjects(clickables, false);
+    if (hits.length && hits[0].object.userData.pet) return { kind: 'pet', n: hits.length };
     const door = findDoorHit(hits);
     if (door) return { kind: 'door', placeId: door.place.id, n: hits.length };
     if (hits.length) return { kind: 'place', placeId: hits[0].object.userData.placeId, n: hits.length };

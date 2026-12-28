@@ -6053,7 +6053,20 @@
 //   ?v= bump: room-sandbox/index.html 里 main.js pose137→pose138;
 //             room/main.js 里 RoomScene.js pose127→pose128。
 //   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/room/scenes/RoomScene.js' 在预缓存清单里。
-const CACHE_VERSION = 'v0.2.390.0';
+// v0.2.391.0 (2026-12-28): 小镇里聊天的两件事 (用户实测)。
+//   ① 「我在里面的聊天框说话, 他回的话好像不能显示, 但显示在主聊天框里了」
+//        —— 以前只有 AI 自己在回复里写了 say 指令才会冒泡, 它不写, 屋里就一个字都没有。
+//        现在 room-host 的 handleRoomChat 在 triggerAiResponse() 之后兜一道 speakBackToRoom():
+//        取这一轮最后一条 assistant 消息 → 剥掉指令标记 → 它没自己 say 就把正文从男娃头顶
+//        冒出来 (超 90 字截断)。已经自己 say 过的不重复。
+//   ② 「还有点宠物能像以前一样单独跟宠物说话吗」
+//        —— 2D 小屋一直有 (点猫 → 输入框预填 @渺渺), 小镇里没有。
+//        现在 town.js 建了一个跟着猫走的点击热点: 点猫 = focusPetChat()
+//        (输入框预填 @名字 + 换 placeholder), 命中了就不当「走路」。
+//   ?v= bump: 沙盒 index.html 里 town.js 0.2.9→0.2.10;
+//             宿主 index.html 里 room-host.js 0.4.39→0.4.40。
+//   ⚠️ CACHE_VERSION 必须 bump: room-host.js / mushroom-town/town.js 都在预缓存清单里。
+const CACHE_VERSION = 'v0.2.391.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
