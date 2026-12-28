@@ -903,6 +903,9 @@
     capture: 1 };
 
   function requestCommand(cmd, timeoutMs) {
+    // ⚠️ 2026-12-28: 转发的前提是【用户当前在小镇里】, 不是【小镇开着】。
+    //   以前只看小镇开着没 → 用户明明站在 2D 小屋的客厅, 命令却被投到小镇,
+    //   2D 里的男娃一条都收不到 (用户:「我喊了好多次, 他人一直在花园, 根本没来客厅」)。
     if (cmd && TOWN_FORWARD_KINDS[cmd.kind]
       && global.MushroomTownHost && global.MushroomTownHost.isReady()
       && typeof global.mushroomTownRequest === 'function') {
@@ -1977,7 +1980,7 @@
    * 【顺带】猫那边的同一张表在 modules/room-pet-proactive.js (PET_COME_WORDS),
    *   两边要一起改 —— 改一边的话会出现「男娃动、猫不动」。
    */
-  var COMPANION_COME_WORDS = /(过来|回来|回我这|来我|到我(?:身边|旁边|旁)|(?:到|来)(?:我)?(?:这|那)(?:儿|里|边))/;
+  var COMPANION_COME_WORDS = /(过来|回来|回我这|来我|到我(?:身边|旁边|旁)|(?:到|来)(?:我)?(?:这|那)(?:儿|里|边)|快来|来吧|来啊|来嘛|过来吧|过来啊|过来呗|过来哟|过来咯)/;
 
   /**
    * 「听着像在喊人过来」的宽松检测 —— 【只用来给提示, 不用来执行】。
@@ -2005,6 +2008,35 @@
 
   /** 房名【前面】这些字 -> 那个房是【目的地】。 */
   var COMPANION_DEST_PREFIX = /(去|到|回|进)\s*$/;
+
+  /**
+   * 房名【旁边】有没有方向动词 —— 判断「让他去那间房」是不是真的命令。
+   *
+   * 🔴 2026-12-28: 老逻辑是「整句里只要出现过任意方向动词 + 提到某间房」就算命令。
+   *   结果两件事都不对:
+   *     · 「来客厅」认不出来 (动词表里没有「来」) → 用户喊了等于没喊;
+   *     · 「今天的客厅真好看」会被当成命令 → 乱把人赶走。
+   *   → 现在要求动词【贴着房名】:
+   *     「来客厅」✓「快来客厅」✓「到客厅来」✓「去卧室」✓「回书房」✓「走进浴室」✓
+   *     「今天的客厅真好看」✗「客厅来客人了」✗「他在卧室你去客厅」→ 不认卧室 (词表顺序的老毛病, 不扩大)
+   *
+   * @param {string} body 用户原话
+   * @param {number} index 房名在 body 里的位置
+   * @param {string} word 命中的那个房名词
+   * @returns {boolean}
+   */
+  function roomHasGoVerb(body, index, word) {
+    if (index < 0 || !word) return false;
+    var before = body.slice(Math.max(0, index - 3), index);
+    var after = body.slice(index + word.length, index + word.length + 4);
+    // 动词在房名【前】: 「来客厅」「到客厅」「去卧室」「回书房」「走进浴室」「快来客厅」
+    if (/(来|到|去|回|进|过来|回去)$/.test(before)) return true;
+    // 动词在房名【后】: 「客厅来一下」「客厅过来」—— 只认「来/过来 + 语气词」,
+    //   「客厅来客人了」不算 (after 那 4 个字对不上)。
+    if (/^(来|过来)(一下|下|下子|吧|啊|呗|哟|嘛|咯)?$/.test(after)) return true;
+    // 兜底: 「溜过去」「跑过去」这种动词+方向词, 动词紧贴房名
+    return COMPANION_GO_WORDS.test(before);
+  }
 
   /**
    * 看用户这句话里有没有「让他去哪」。
@@ -2144,10 +2176,13 @@
 
     // ④ 有没有点名某间房
     var hitEntry = null;
+    var hitIndex = -1;
+    var hitWord = '';
     for (var r = 0; r < COMPANION_ROOM_WORDS.length; r++) {
       var entry = COMPANION_ROOM_WORDS[r];
       for (var w = 0; w < entry.words.length; w++) {
-        if (body.indexOf(entry.words[w]) >= 0) { hitEntry = entry; break; }
+        var idx = body.indexOf(entry.words[w]);
+        if (idx >= 0) { hitEntry = entry; hitIndex = idx; hitWord = entry.words[w]; break; }
       }
       if (hitEntry) break;
     }
@@ -2157,8 +2192,16 @@
       return { kind: 'enter', roomId: 'home', label: '回客厅' };
     }
 
-    // ⑥ 「去花园 / 回卧室 / 到书房」→ 去那间房
-    if (hitEntry && COMPANION_GO_WORDS.test(body)) {
+    // ⑥ 「去花园 / 回卧室 / 到书房 / 【来客厅】」→ 去那间房
+    //
+    //   🔴 2026-12-28 用户原话:「我站客厅叫其他房间的AI过来, 还是没修好」
+    //     方向动词表 COMPANION_GO_WORDS 里【没有「来」】——
+    //     → 用户最自然的说法「来客厅」「快来客厅」整条命令被丢掉,
+    //       屋里只会看到 AI 回一句「来了来了」, 人纹丝不动。
+    //   → 现在改成: 方向动词必须【贴着房名】才算命令。
+    //     「来客厅」✓ 「快来客厅」✓ 「到客厅来」✓ 「去卧室」✓
+    //     「今天的客厅真好看」✗ (不是命令) 「客厅来客人了」✗ (不是命令)
+    if (hitEntry && roomHasGoVerb(body, hitIndex, hitWord)) {
       return {
         kind: 'enter',
         roomId: hitEntry.id,
@@ -2199,6 +2242,19 @@
     var cmd = recognizeCompanionCommand(text);
     if (!cmd) return null;
     if (!cmd.toOwner) return cmd;
+    // 🔴 2026-12-28 「到你那儿」= 去【用户当前视野的那间房】(state.scene.id),
+    //   不是 owner 的权威记录 (characters[owner].current_room)。
+    //
+    //   【为什么改】owner.current_room 是【后端权威位置】, 它只在【点门换房】时
+    //     才更新 (见 room-sandbox/room/main.js 的注释) —— 用户在屋里走动、
+    //     或者换房后权威记录还没跟上时, 它会【落后于用户视野】。
+    //     → 落后时男娃被送到隔壁房间, 用户站在原地看: 「我喊他过来, 他怎么去了那边?」
+    //       = 用户说的「还是没修好」。
+    //   scene.id 是沙盒【当前加载的房间】= 用户眼睛看到的那间, 才是「到我这儿来」。
+    var sceneRoom = (state && state.scene && state.scene.id) ? String(state.scene.id) : '';
+    if (sceneRoom) {
+      return { kind: 'enter', roomId: sceneRoom, label: cmd.label };
+    }
     var chars = (state && state.characters) || [];
     for (var i = 0; i < chars.length; i++) {
       if (chars[i] && chars[i].id === 'owner' && chars[i].current_room) {
@@ -2329,6 +2385,33 @@
     }
     if (!target) return { ok: false, error: 'unknown_target' };
     if (curRoom && target === curRoom) {
+      // 🔴 2026-12-28 「到我这儿来」= 他要【走到我身边】, 不是「他在那间房就算到了」。
+      //
+      //   以前这里直接 return { moved:false } → 他跟用户在同一间房时【一动不动】,
+      //   用户喊「过来」看到的就是「他还是没过来」
+      //   (用户原话:「我站客厅叫其他房间的AI过来, 还是没修好」)。
+      //   → 现在真的走过来, 站到用户旁边一格 (有走路动画, 用户看得见)。
+      if (target === sceneRoom) {
+        var come = null;
+        try {
+          come = await requestCommand({ kind: 'companionCome' }, 20000);
+        } catch (ce) {
+          come = { ok: false, error: String((ce && ce.message) || ce) };
+        }
+        // ⚠️ embed-bridge 把沙盒方法的返回值塞在 state 里, 外层 ok 永远是 true
+        //   (那是「命令有没有送到」的层面)。沙盒里 comeToOwnerCompanion() 失败时
+        //   是【返回】{ok:false} 而不是 throw → 不看 state.ok 就永远以为成功了
+        //   → 兜底提示永远不触发 (探针 C7 抓到的就是这个)。
+        var comeInner = (come && come.state) ? come.state : null;
+        var cameOk = !!(come && come.ok) && !(comeInner && comeInner.ok === false);
+        if (!cameOk) {
+          console.warn('[花园小屋] 他没能走到你身边:', JSON.stringify(come));
+        }
+        return {
+          ok: true, moved: cameOk, came: cameOk, from: curRoom, to: target,
+          steps: [{ to: target, ok: cameOk, came: cameOk, error: (come && come.error) || null }]
+        };
+      }
       return { ok: true, moved: false, from: curRoom, to: target, steps: [] };
     }
 
@@ -2344,9 +2427,24 @@
       if (!inst || !inst.ok) {
         return { ok: false, error: (inst && inst.error) || 'travel_failed', from: curRoom, to: target, steps: [] };
       }
+      // 到了用户这间房 → 再【走到用户身边】。
+      //   瞬移只把人换到这间房的种子位置, 那不等于「到你这儿来了」(可能还在画面外)。
+      var came = false;
+      if (target === sceneRoom) {
+        // 先说一声, 再让他走 —— 从别的房间走过来要好几秒 (角色速度 0.5),
+        // 用户看不见动画就以为「喊不动」 (用户:「他嘴上说来了来了, 人就一直在花园」)。
+        notifyRoom('他过来了。');
+        try {
+          var come2 = await requestCommand({ kind: 'companionCome' }, 20000);
+          // ⚠️ 同上: 沙盒方法的真实结果在 state.ok 里, 外层 ok 只代表「命令送到了」。
+          var come2Inner = (come2 && come2.state) ? come2.state : null;
+          came = !!(come2 && come2.ok) && !(come2Inner && come2Inner.ok === false);
+          if (!came) console.warn('[花园小屋] 瞬移到了, 但没走到你身边:', JSON.stringify(come2));
+        } catch (ce2) { came = false; }
+      }
       return {
-        ok: true, moved: true, instant: true, from: curRoom, to: target, path: [],
-        steps: [{ to: target, ok: true, instant: true }]
+        ok: true, moved: true, instant: true, came: came, from: curRoom, to: target, path: [],
+        steps: [{ to: target, ok: true, instant: true, came: came }]
       };
     }
 
@@ -2460,6 +2558,19 @@
       var r = await travelCompanionTo(cmd.roomId, { label: cmd.label });
       if (r && r.ok) {
         console.log('[花园小屋] 用户让他' + (cmd.label || '去别处') + ':', JSON.stringify(r));
+        // ⚠️ 2026-12-28: ok=true 【不等于他真走到你身边了】——
+        //   他可能压根没动 (moved:false), 也可能到了那间房但没走到你面前
+        //   (came:false)。用户看到的是「他嘴上说来了来了, 人就一直在花园」,
+        //   屋里却一点提示都没有 → 分不清是功能坏了, 还是他卡在别的房间。
+        //   → 没到位就把「他现在在哪 / 差在哪」说出来。
+        if (!r.moved) {
+          var where = (r.from && r.from !== r.to) ? (ROOM_LABELS[r.from] || r.from) : '';
+          notifyRoom(where
+            ? ('他还在' + where + '，我没能把他叫到你这儿。')
+            : '我没能把他叫到你身边。');
+        } else if (r.came === false) {
+          notifyRoom('他到了' + (ROOM_LABELS[r.to] || r.to) + '，但没走到你身边。');
+        }
       } else {
         console.warn('[花园小屋] 命令没执行成:', JSON.stringify(r));
         notifyRoom('他没能走到' + (cmd.label || '那间房') + '。');
@@ -2475,9 +2586,17 @@
   /** 当前会话里用户最后说的那句话 (同步取, 给规则层用)。 */
   function lastUserText() {
     try {
-      var chatId = (global.state && global.state.activeChatId) || '';
-      if (!chatId) return '';
-      var chat = (global.state && global.state.chats && global.state.chats[chatId]) || null;
+      // 🔴 2026-12-28 用户原话:「我站客厅叫其他房间的AI过来, 还是没修好,
+      //    他嘴上说来了来了, 人就一直在花园」
+      //
+      //   真根因: 小屋里聊天用的是 resolveRoomChat() —— 它在 state.activeChatId
+      //   为空时会退回「最近聊过的那条」会话 (注释里明写「桌面进小屋时
+      //   activeChatId 是空的」)。可规则层以前【只认 state.activeChatId】→
+      //   两者不是同一个会话时, 用户在小屋输入条喊「过来」, 规则层读到的是
+      //   【别的会话的最后一句】或者空 → 命令认不出来 → 他纹丝不动,
+      //   而 AI 用的是同一个会话, 回话好好地出来了 = 「嘴上说来了来了」。
+      //   → 现在规则层跟小屋聊天用【同一个会话】。
+      var chat = resolveRoomChat();
       if (!chat || !Array.isArray(chat.history)) return '';
       for (var i = chat.history.length - 1; i >= 0; i--) {
         var m = chat.history[i];
@@ -2523,7 +2642,16 @@
         // 2026-12-20 S3 做菜: 做哪道 / 用什么料
         recipe: action.recipe || undefined,
         dish: action.dish || undefined,
-        ingredients: action.ingredients || undefined
+        ingredients: action.ingredients || undefined,
+        // 2026-12-28 插花: 插哪几种花
+        //
+        // 🔴 断点就在这一行: room-action-directive.js 已经把 flowers 解析出来了
+        //   (out.flowers), ai-response.js 也收集到了 —— 但这里【没往下带】,
+        //   embed-bridge 收到的 cmd.flowers 是 undefined →
+        //   RoomServiceClient 那边 `Array.isArray(extra?.flowers) ? extra.flowers : []`
+        //   → 插花拿到的是空数组 → 花瓶里什么都不插 (用户看到「没插花」)。
+        //   → 必须原样透传。
+        flowers: action.flowers || undefined
       };
       case 'say': return { kind: 'say', text: action.text };
       case 'enter': return { kind: 'enterDoor', doorId: action.doorId || '', roomId: action.roomId || '' };
@@ -3008,6 +3136,11 @@
     if (!townReady()) return null;
     return findTownPlaceWord(String(text == null ? '' : text));
   };
+  /**
+   * 「房名旁边有没有方向动词」—— 给猫那边共用一份 (2026-12-28)。
+   *   两边的叫法不能各写一套: 改一边会出现「男娃动、猫不动」。
+   */
+  global.gardenRoomRoomHasGoVerb = roomHasGoVerb;
   /** 镇上地点 id → 中文名 (播报用)。 */
   global.gardenRoomTownPlaceName = townPlaceName;
   /** 提示词拼装本体 (探针用 —— 真机上 describe 来自 2D 沙盒, 探针里得自己喂一份)。 */

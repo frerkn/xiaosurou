@@ -150,6 +150,10 @@
           // 2026-12-20: 走【只改记录、不切画面】那一版 (用户正看着别的房间时用,
           //   不能把人家的视野切走)。要切画面的跨房间走 kind:'travel'。
           promise = client.travelCompanionInstant(cmd.roomId);
+        } else if (kind === 'companionCome') {
+          // 2026-12-28 「到我这儿来」—— 男娃走到用户身边一格 (跟猫的 petCome 一个路数)。
+          //   以前男娃没这条命令: 跨房间只能瞬移到【种子位置】, 同房间时干脆一动不动。
+          promise = client.comeToOwnerCompanion();
         } else if (kind === 'enterDoor') {
           // 2026-12-14: roomId 现在是【目标房间】; doorId 可以为空 (沙盒那边自己反查)。
           promise = client.enterDoor(cmd.doorId || "", cmd.roomId || "", cmd.fromRoom || "");

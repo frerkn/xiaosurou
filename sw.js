@@ -6066,7 +6066,33 @@
 //   ?v= bump: 沙盒 index.html 里 town.js 0.2.9→0.2.10;
 //             宿主 index.html 里 room-host.js 0.4.39→0.4.40。
 //   ⚠️ CACHE_VERSION 必须 bump: room-host.js / mushroom-town/town.js 都在预缓存清单里。
-const CACHE_VERSION = 'v0.2.391.0';
+// v0.2.392.0 (2026-12-28): 修「AI 插花」+「隔空喊人」。
+//   【插花】modules/room-host.js 的 actionToCommand 只传 recipe/dish/ingredients,
+//     【把 flowers 丢了】→ embed-bridge 收到 cmd.flowers=undefined
+//     → RoomServiceClient 那边的 `Array.isArray(extra?.flowers) ? extra.flowers : []`
+//     → 插花拿到空数组, 一根花都不插 (用户:「插花还是没生成新的花」)。
+//     → 现在原样透传 flowers (对照实验: 带 flowers → arrange 收到 2 种, 不带 → 空数组)。
+//   【隔空喊人】用户原话:「我站客厅叫其他房间的AI过来, 还是没修好」
+//     · 「来客厅」这类说法【整条命令被丢掉】—— 方向动词表里没有「来」,
+//       用户最自然的说法认不出来 → 屋里只剩 AI 回一句「来了来了」。
+//       → 方向动词必须【贴着房名】才算命令 (来客厅✓ / 今天的客厅真好看✗ / 客厅来客人了✗)。
+//     · 男娃【没有「走到用户身边」的命令】—— 猫有 petCome→comeToOwner, 男娃只有
+//       瞬移到房间种子位置; 同房间时 curRoom===target 直接 return, 他一动不动。
+//       → 补 companionCome (沙盒 comeToOwnerCompanion), 喊完他真的走到你旁边。
+//     · 「到你这儿来」的目标房间改成【用户当前视野】(state.scene.id),
+//       不再用 owner 的权威 current_room (它只在 applyState 时才更新, 会落后于用户视野)。
+//   【猫那边同步改 (两边不能各写一套, 否则「男娃动、猫不动」)】
+//     · PET_COME_WORDS 补口语 (快来/来吧/来啊/过来吧…);
+//     · ③ 房名分支也改成「方向动词贴着房名」(共用 room-host 暴露的 roomHasGoVerb),
+//       「来客厅」认得出来了, 「它在客厅待着」不再被误判成「去客厅」;
+//     · 「到我这儿来」的目标房间也改用 state.scene.id。
+//   ?v= bump: 宿主 index.html 里 room-host.js 0.4.40→0.4.41、ai-response.js 0.0.88→0.0.89、
+//             room-pet-proactive.js 0.2.11→0.2.12;
+//             沙盒 index.html 里 embed-bridge.js 0.5.6→0.5.7;
+//             room/main.js 里 RoomServiceClient.js store17→store18。
+//   ⚠️ CACHE_VERSION 必须 bump: room-host.js / embed-bridge.js / RoomServiceClient.js
+//     都在预缓存清单里, 且主 index.html 自己不带 ?v= (SW 对它是 cache-first)。
+const CACHE_VERSION = 'v0.2.392.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -1828,7 +1828,7 @@ ${interjectionList}
             && typeof window.gardenRoomShoutUnrecognized === 'function'
             && window.gardenRoomShoutUnrecognized(lastUserText)
             && typeof window.gardenRoomNotice === 'function') {
-          window.gardenRoomNotice('他没听清你要他去哪儿 —— 试试说「过来」「到这儿来」「去客厅」。');
+          window.gardenRoomNotice('他没听清你要他去哪儿 —— 试试说「过来」「到这儿来」「来客厅」「去客厅」。');
         }
       }
     } catch (e) { userRoomCommand = null; }

@@ -84,7 +84,7 @@
    * 【顺带】把「出来 / 出去 / 离开」也认上 —— 猫以前只认「过来」,
    *   用户说「安安出来」它不动, 而男娃那边是认的 (两边不一致)。
    */
-  var PET_COME_WORDS = /(过来|回来|出来|出去|离开|回我这|来我|到我(?:身边|旁边|旁)|(?:到|来)(?:我)?(?:这|那)(?:儿|里|边))/;
+  var PET_COME_WORDS = /(过来|回来|出来|出去|离开|回我这|来我|到我(?:身边|旁边|旁)|(?:到|来)(?:我)?(?:这|那)(?:儿|里|边)|快来|来吧|来啊|来嘛|过来吧|过来啊|过来呗|过来哟|过来咯)/;
 
   /**
    * 「听着像在喊猫过来」的宽松检测 —— 只用来给提示, 不用来执行。
@@ -605,12 +605,22 @@
         if (chars[i].id === 'owner') owner = chars[i];
         if (chars[i].id === 'pet') petNow = chars[i];
       }
-      if (owner && owner.current_room) {
+      // 目标房间 = 【用户当前视野的那间房】(state.scene.id) 优先 ——
+      //   owner.current_room 是权威记录, 它只在 applyState 时才更新,
+      //   会短暂落后于用户视野 (captureLivePositions 只在 applyState 里跑) →
+      //   落后时猫会被送到隔壁房间, 用户看着就是「喊它过来它不来」。
+      //   (跟男娃那边同一个改法, 2026-12-28)
+      var ownerRoom = '';
+      try {
+        ownerRoom = (state && state.scene && state.scene.id) ? String(state.scene.id) : '';
+      } catch (e) { ownerRoom = ''; }
+      if (!ownerRoom && owner) ownerRoom = owner.current_room || '';
+      if (ownerRoom) {
         var petRoom = (petNow && petNow.current_room) || '';
-        var sameRoom = !petRoom || petRoom === owner.current_room;
+        var sameRoom = !petRoom || petRoom === ownerRoom;
         return {
           kind: sameRoom ? 'come' : 'travel',
-          roomId: owner.current_room,
+          roomId: ownerRoom,
           label: '到你那儿',
         };
       }
@@ -713,14 +723,29 @@
       }
     }
 
-    // ③ 「去花园 / 到书房」→ 去那间房
+    // ③ 「去花园 / 到书房 / 【来客厅】」→ 去那间房
+    //
+    //   🔴 2026-12-28 跟男娃那边同步: 方向动词必须【贴着房名】才算命令 ——
+    //     老逻辑是「整句里只要有任意方向动词 + 提到某间房」:
+    //       · 「来客厅」认不出来 (动词表里没有「来」) → 用户喊了等于没喊;
+    //       · 「它在客厅待着」会被当成「去客厅」→ 乱把它赶走。
+    //     roomHasGoVerb 跟男娃那边共用一份 (room-host 暴露出来的), 两边不能各写一套。
     for (var r = 0; r < ROOM_WORDS.length; r++) {
       var entry = ROOM_WORDS[r];
-      var hit = false;
+      var hitWord = '';
+      var hitIndex = -1;
       for (var w = 0; w < entry.words.length; w++) {
-        if (body.indexOf(entry.words[w]) >= 0) { hit = true; break; }
+        var wi = body.indexOf(entry.words[w]);
+        if (wi >= 0) { hitWord = entry.words[w]; hitIndex = wi; break; }
       }
-      if (hit && GO_WORDS.test(body)) {
+      if (!hitWord) continue;
+      var hasGo = false;
+      try {
+        hasGo = (typeof window.gardenRoomRoomHasGoVerb === 'function')
+          ? !!window.gardenRoomRoomHasGoVerb(body, hitIndex, hitWord)
+          : GO_WORDS.test(body);
+      } catch (e) { hasGo = GO_WORDS.test(body); }
+      if (hasGo) {
         return {
           kind: 'travel',
           roomId: entry.id,

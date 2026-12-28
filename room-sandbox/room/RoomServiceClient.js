@@ -1457,6 +1457,46 @@ export class RoomServiceClient {
   }
 
   /**
+   * 让 companion (男娃) 走到用户 (owner) 身边 —— 「到我这儿来」。
+   *
+   * 🔴 2026-12-28 用户原话:「我站客厅叫其他房间的AI过来, 还是没修好」
+   *
+   *   【为什么以前不行】猫有 comeToOwner() (走到用户身边一格), 男娃【没有对等的命令】——
+   *     男娃只有 travelCompanionInstant (只改记录, 落到那间房的【种子位置】)。
+   *     于是:
+   *       · 他在别的房间 → 瞬移到房间的种子位置, 不是用户身边 (可能还在画面外)
+   *       · 他跟用户在同一间房 → 宿主那边 curRoom === target 直接 return, 【他一动不动】
+   *     用户喊「过来」看到的就是「他还是没过来」= 说的「还是没修好」。
+   *
+   *   【现在】男娃也走到用户身边一格 —— 有走路动画, 用户看得见他真的走过来。
+   *
+   * @returns {Promise<{ok:boolean, moved?:boolean, tile?:object, error?:string}>}
+   */
+  async comeToOwnerCompanion() {
+    const scene = this.scene();
+    if (!scene) throw new Error("room_scene_not_ready");
+    const companion = scene.actors?.get("companion");
+    if (!companion) return { ok: false, error: "companion_not_here" };
+    const owner = scene.actors?.get("owner");
+    if (!owner) return { ok: false, error: "owner_not_here" };
+    // 他正坐在家具上 → 先把他放回地面 (家具槽位上的位置走不了)
+    try { scene.restoreActorFootAnchor?.(companion); } catch (_e) { /* ignore */ }
+    const tile = this.tileNearOwner(companion);
+    if (!tile) return { ok: false, error: "no_free_tile" };
+    const moved = scene.moveCharacter("companion", tile, {});
+    if (!moved) return { ok: false, error: "move_failed" };
+    await this.waitForCharacterIdle("companion");
+    // ⚠️ 落位置: 不采集的话, 权威记录里他还是【旧的落点】,
+    //   下一次 applyState 就会把他摆回原地 (看起来像「他没走过来」)。
+    //   顺序: 先采集 → 再建快照 → 再下发 (buildSnapshot 读的是采集后的落点)。
+    try {
+      this.captureLivePositions();
+      this.applyState(this.buildSnapshot());
+    } catch (_e) { /* ignore */ }
+    return { ok: true, moved: true, tile };
+  }
+
+  /**
    * 宠物的【对话】回复 —— 淡黄白相间气泡 (2026-12-12)。
    * 跟 sayPet (心里话那个奶油白药丸) 不是同一套: 这个是"小人同款, 只换颜色"。
    */
