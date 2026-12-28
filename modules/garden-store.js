@@ -776,6 +776,63 @@
       }
     }
 
+    // ③ 🔴 2026-12-28 用户实测:「AI 钓上来一条鱼以后就再也没有鱼影了,
+    //    AI 也不起来, 在鱼塘边傻坐了一上午」。
+    //    根因: 玩家抛了竿但【没有收】(castLine 会把 shadow 清掉、只留 session),
+    //    比如关掉页面 / 那次点击没命中 / 咬钩时人不在。这条 session 会【永远】挂着:
+    //      · getPond 只把 phase 标成 'missed', 但 session 不清
+    //      · ensureShadow 第一句就是 `if (st.session) return` → 鱼影再也不生成
+    //      · aiCast 找不到鱼影 → AI 也抛不了竿 → 只能一直坐那儿
+    //    修法: 错过咬钩窗口超过 1 分钟还没人收竿 → 这一竿自动作废 (自愈)。
+    //    ⚠️ 别把「咬钩窗口内」误清 —— 那时玩家可能正在点。
+    if (session && phase === 'missed') {
+      var missedAt = (Number(session.biteAt) || 0) + (fishing.biteWindowMs || 1000);
+      if (now - missedAt > 60000) {
+        var staleBiteAt = Number(session.biteAt) || 0;
+        session = null;
+        phase = 'idle';
+        biteInMs = 0;
+        windowLeftMs = 0;
+        try {
+          await withDb(function (d) {
+            return d.ponds.get(id).then(function (row) {
+              if (!row || !row.session) return null;
+              // 再确认一次: 这期间可能已经被 reelIn 收掉了
+              if ((Number(row.session.biteAt) || 0) !== staleBiteAt) return null;
+              row.session = null;
+              row.updatedAt = Date.now();
+              return d.ponds.put(row);
+            });
+          });
+        } catch (e) { /* 清不掉也不影响这一次判定 */ }
+      }
+    }
+
+    // ④ 🔴 2026-12-28 用户原话:「他抛了竿没收竿，所以卡住了？
+    //    他到时间了不是自动收竿的吗？」
+    //    真相: 自动收竿【是有的】, 但它挂在【场景 tick】上 ——
+    //    room-fishpond.js 的 tick() → aiTick() → store.aiReel(),
+    //    而 tick() 第一行是 `if (!scene || sceneRef !== scene) return;`
+    //    鱼塘模块只在【花园场景】挂着时才跑。玩家一进屋 / 页面切走 /
+    //    场景重建, 那一竿就永远停在 biteAt, 没人收它:
+    //      · aiSession 永久挂着
+    //      · aiCast() 见到 aiSession 还在就直接 `already_casting` 拒绝
+    //        → AI 从此【再也抛不了竿】, 只能坐在塘边 (用户说的「傻坐一上午」)
+    //      · AI 的上下文一直说「你正在钓鱼, 这一竿还没收」
+    //    修法: 过了咬钩时间 + 宽限期还没结算 → 【store 兜底结算】这一竿。
+    //    场景正常跑的时候它总是先收 (biteAt 那一刻), 不会跟兜底打架
+    //    (settleAiCast 认领: 只有同一竿才结算, 不会把一条鱼算两次)。
+    var aiSession = rec.aiSession || null;
+    if (aiSession && now - (Number(aiSession.biteAt) || 0) > AI_CAST_STALE_MS) {
+      try {
+        var settled = await settleAiCast(id, aiSession, now);
+        if (settled) {
+          rec = (await withDb(function (d) { return d.ponds.get(id); })) || rec;
+          aiSession = rec.aiSession || null;
+        }
+      } catch (e) { /* 结算失败也别影响这一次读 */ }
+    }
+
     return {
       id: id,
       shadow: shadow,
@@ -786,7 +843,7 @@
       lastAiAt: Number(rec.lastAiAt) || 0,
       // 2026-12-24: AI 自己的那一竿 (跟玩家的 rec.session 分开 ——
       //   用户选的「不占塘, 可以同时钓」)。
-      aiSession: rec.aiSession || null,
+      aiSession: aiSession,
       // 2026-12-24: AI 上一竿的结果 (给 AI 自己的上下文用 —— 它得知道自己钓到没)
       lastAiResult: rec.lastAiResult || null,
       biggest: rec.biggest || null,
@@ -932,6 +989,86 @@
   }
 
   /**
+   * AI 那一竿的兜底结算宽限期 (毫秒) —— 2026-12-28
+   *
+   *   【用户原话】「他抛了竿没收竿，所以卡住了？他到时间了不是自动收竿的吗？」
+   *   → 自动收竿【有】, 但它挂在【场景 tick】上, 场景不跑就没人收。
+   *   → 宽限期过了还没结算, 就由 store 兜底结算 (跟 aiReel 同一套逻辑)。
+   *     场景正常跑的时候它总是先收 (biteAt 那一刻), 30 秒宽限绰绰有余。
+   */
+  var AI_CAST_STALE_MS = 30000;
+
+  /**
+   * 结算 AI 的那一竿 (2026-12-28) —— 【store 内部共用的一套】。
+   *
+   *   · 场景 tick 正常跑 → room-fishpond.js 的 aiTick() 调 aiReel() → 走这里
+   *   · 场景没跑 (玩家进屋 / 页面切走) → getPond() 兜底调这里
+   *   两边结果一样: 掷一次 aiRate → 中了进冰箱 + 记 biggest + 写 lastAiResult。
+   *
+   *   ⚠️ 认领 (claim): 只有「这一竿还在、而且是同一竿」才结算,
+   *      免得 store 兜底和场景 tick 同时收 → 同一条鱼被算两次。
+   *
+   * @returns {Promise<object|null>} {hit, fish, size, showOff} / null = 没结算成
+   */
+  async function settleAiCast(pondId, ses, now) {
+    var id = pondId || 'garden-fish-pond-1';
+    if (!ses) return null;
+    var cat = catalog();
+    var fishing = (cat && cat.FISHING) || {};
+    var cfg = (fishing.shadows || []).filter(function (s) { return s.key === ses.shadowType; })[0];
+    var rate = (cfg && typeof cfg.aiRate === 'number') ? cfg.aiRate : 0.5;
+    var hit = Math.random() < rate;
+    var fish = (cat && cat.ITEMS) ? cat.ITEMS[ses.fishKey] : null;
+    var size = (cat && cat.rollFishSize) ? cat.rollFishSize(ses.fishKey) : 0;
+    var showOff = (cat && cat.isShowOffFish) ? cat.isShowOffFish(ses.fishKey) : false;
+    var claimed = false;
+    await withDb(async function (d) {
+      var row = await d.ponds.get(id);
+      var rec = row || { id: id };
+      // 认领: 这一竿还在、而且是同一竿 (别把别人先结算掉的那一竿又算一次)
+      if (!rec.aiSession) return;
+      if ((Number(rec.aiSession.biteAt) || 0) !== (Number(ses.biteAt) || 0)) return;
+      rec.aiSession = null;
+      rec.lastAiAt = now;              // 冷却从这里算
+      rec.updatedAt = now;
+      // 2026-12-24: 记下「AI 上一竿的结果」——
+      //   用户原话:「他一直不起来是他以为一直没钓到鱼, 如果知道, 自己就可以走了」。
+      rec.lastAiResult = {
+        at: now,
+        hit: hit,
+        fishKey: ses.fishKey,
+        name: fish ? fish.name : ses.fishKey,
+        size: size,
+        showOff: showOff,
+        biteAt: Number(ses.biteAt) || 0    // ← 记下是哪一竿 (别跟上一竿串味)
+      };
+      if (hit) {
+        rec.total = (Number(rec.total) || 0) + 1;
+        if (!rec.biggest || size > (Number(rec.biggest.size) || 0)) {
+          rec.biggest = { itemKey: ses.fishKey, size: size, at: now, by: 'ai' };
+        }
+      }
+      claimed = true;
+      await d.ponds.put(rec);
+    });
+    if (!claimed) return null;
+    if (hit) {
+      await addItem(ses.fishKey, 1);
+      await withDb(async function (d) {
+        await d.fishLog.put({ itemKey: ses.fishKey, size: size, caughtAt: now, by: 'ai' });
+      });
+    }
+    return {
+      hit: hit,
+      size: size,
+      showOff: showOff,
+      fish: hit
+        ? { itemKey: ses.fishKey, name: fish ? fish.name : ses.fishKey, size: size, showOff: showOff }
+        : null
+    };
+  }
+
+  /**
    * AI 抛竿 (2026-12-24) —— 跟玩家【同一套节奏】: 抛竿 → 等咬钩 → 自动收竿。
    *
    * 用户原话:「那AI钓一次鱼不是秒钓？」+ 选了「改成完整流程（抛竿等咬钩）」
@@ -990,59 +1127,52 @@
    *
    * @returns {Promise<{ok:boolean, reason?:string, hit?:boolean, fish?:object, state?:object}>}
    */
-  async function aiReel(pondId) {
+  async function aiReel(pondId, expectedBiteAt) {
     var id = pondId || 'garden-fish-pond-1';
-    var cat = catalog();
-    var fishing = (cat && cat.FISHING) || {};
     var st = await getPond(id);
     var ses = st.aiSession;
-    if (!ses) return { ok: false, reason: 'not_casting', state: st };
+    if (!ses) {
+      // 2026-12-28: 已经被 store 兜底结算掉了 → 把那次结果【原样返回】,
+      //   场景照常播报「钓到 / 鱼跑了」, 别播成「什么也没钓到」。
+      var last = st.lastAiResult;
+      if (last && expectedBiteAt && (Number(last.biteAt) || 0) === (Number(expectedBiteAt) || 0)) {
+        return {
+          ok: true,
+          hit: !!last.hit,
+          auto: true,
+          fish: last.hit
+            ? { itemKey: last.fishKey, name: last.name, size: last.size, showOff: !!last.showOff }
+            : null,
+          state: st
+        };
+      }
+      return { ok: false, reason: 'not_casting', state: st };
+    }
     var now = Date.now();
     if (now < (Number(ses.biteAt) || 0)) return { ok: false, reason: 'too_early', state: st };
 
-    var cfg = (fishing.shadows || []).filter(function (s) { return s.key === ses.shadowType; })[0];
-    var rate = (cfg && typeof cfg.aiRate === 'number') ? cfg.aiRate : 0.5;
-    var hit = Math.random() < rate;
-    var fish = (cat && cat.ITEMS) ? cat.ITEMS[ses.fishKey] : null;
-    var size = (cat && cat.rollFishSize) ? cat.rollFishSize(ses.fishKey) : 0;
-    var showOff = (cat && cat.isShowOffFish) ? cat.isShowOffFish(ses.fishKey) : false;
-
-    await withDb(async function (d) {
-      var row = await d.ponds.get(id);
-      var rec = row || { id: id };
-      rec.aiSession = null;
-      rec.lastAiAt = now;              // 冷却从这里算
-      rec.updatedAt = now;
-      // 2026-12-24: 记下「AI 上一竿的结果」——
-      //   用户原话:「他一直不起来是他以为一直没钓到鱼, 如果知道, 自己就可以走了」。
-      //   以前结果只进了库存 + 一条 1.4 秒的底部小字, AI 自己的上下文里
-      //   完全没有这一竿的结果 → 它一直以为还在等鱼, 所以一直坐着。
-      rec.lastAiResult = {
-        at: now,
-        hit: !!hit,
-        fishKey: ses.fishKey,
-        name: fish ? fish.name : ses.fishKey,
-        size: size,
-        showOff: !!showOff
-      };
-      if (hit) {
-        rec.total = (Number(rec.total) || 0) + 1;
-        if (!rec.biggest || size > (Number(rec.biggest.size) || 0)) {
-          rec.biggest = { itemKey: ses.fishKey, size: size, at: now, by: 'ai' };
-        }
+    var r = await settleAiCast(id, ses, now);
+    if (!r) {
+      // 有人先结算了 → 同上, 把那次结果原样返回
+      var st2 = await getPond(id);
+      var last2 = st2.lastAiResult;
+      if (last2 && (Number(last2.biteAt) || 0) === (Number(ses.biteAt) || 0)) {
+        return {
+          ok: true,
+          hit: !!last2.hit,
+          auto: true,
+          fish: last2.hit
+            ? { itemKey: last2.fishKey, name: last2.name, size: last2.size, showOff: !!last2.showOff }
+            : null,
+          state: st2
+        };
       }
-      await d.ponds.put(rec);
-    });
-    if (hit) {
-      await addItem(ses.fishKey, 1);
-      await withDb(async function (d) {
-        await d.fishLog.put({ itemKey: ses.fishKey, size: size, caughtAt: now, by: 'ai' });
-      });
+      return { ok: false, reason: 'not_casting', state: st2 };
     }
     return {
       ok: true,
-      hit: hit,
-      fish: hit ? { itemKey: ses.fishKey, name: fish ? fish.name : ses.fishKey, size: size, showOff: showOff } : null,
+      hit: r.hit,
+      fish: r.fish,
       state: await getPond(id)
     };
   }

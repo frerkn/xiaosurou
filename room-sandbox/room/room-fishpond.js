@@ -2096,7 +2096,9 @@ var POND_BASE_SCALE = 0.56;
     // 先清掉本地引用, 免得这一帧重复调
     st.aiSession = null;
     var who = aiActorId || 'companion';
-    Promise.resolve(store.aiReel(POND_ID)).then(function (r) {
+    // 2026-12-28: 把 biteAt 一起传过去 —— 万一 store 那边已经兜底结算过了,
+    //   aiReel 会把那次结果原样返回, 场景照常播报, 不会播成「什么也没钓到」。
+    Promise.resolve(store.aiReel(POND_ID, biteAt)).then(function (r) {
       aiBobber = null;
       var f = r && r.fish ? r.fish : null;
       var name = actorNameOf({ state: { id: who } }) || '他';

@@ -312,6 +312,26 @@
     } else {
       lines.push('- 水面暂时没有鱼影，过几秒再看。');
     }
+    // 2026-12-28 用户实测:「他早上钓到鱼也不知道，又成了不知道自己钓到鱼了」——
+    //   这条说明以前【只有水面上有没有鱼影】, 没有 AI 自己那一竿的状态和结果,
+    //   所以它以为还在等鱼, 就一直坐在鱼塘边不起来。
+    //   (巡视那条路 room-proactive 早就写进去了, 聊天这条漏了, 现在补成一样。)
+    if (fp.aiSession) {
+      var aiLeft = Math.max(0, Math.ceil(((Number(fp.aiSession.biteAt) || 0) - Date.now()) / 1000));
+      lines.push('- 【你正在钓鱼】这一竿还没收，大约还要 ' + aiLeft
+        + ' 秒咬钩，收竿是自动的，你不用动手。');
+    } else if (fp.lastAiResult) {
+      var lr = fp.lastAiResult;
+      var lrAgo = Math.max(0, Math.round((Date.now() - (Number(lr.at) || 0)) / 1000));
+      var when = (lrAgo <= 90) ? '刚刚' : (lrAgo + ' 秒前');
+      if (lr.hit) {
+        lines.push('- 【你上一竿的结果】' + when + '你钓到一条 ' + (lr.size || '?') + 'cm 的'
+          + (lr.name || '鱼') + '，已经放进冰箱了。这一竿已经结束，你可以起身去做别的事。');
+      } else {
+        lines.push('- 【你上一竿的结果】' + when + '你那一竿鱼跑了，什么都没钓到。'
+          + '这一竿已经结束，你可以起身去做别的事，也可以过一会儿再钓。');
+      }
+    }
     lines.push('- 鱼影越大越稀有也越难：小影=鲫鱼，中影=鲤鱼/鲶鱼，大影=鲈鱼/鲷鱼，特大影=金枪鱼。');
     lines.push('- 鲶鱼和金枪鱼只在夜里出，鲈鱼清晨/傍晚，鲷鱼中午。');
     lines.push('- 抛竿后等 30 秒~1 分钟咬钩；用户收竿后还要按鱼影档位掷成功率（小影 70%、中影 60%、大影 50%、特大影 20%），不中就是脱钩。');

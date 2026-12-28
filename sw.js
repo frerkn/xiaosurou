@@ -5878,7 +5878,37 @@
 //   ?v= bump: utils.js 0.0.83→0.0.84、ai-response.js 0.0.87→0.0.88、
 //     memory-summary.js 0.0.46→0.0.47。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.375.0';
+// v0.2.376.0 (2026-12-28): 修「AI 钓鱼抛了竿没收竿 → 永久卡住 → 傻坐一上午」。
+//   用户原话:「他抛了竿没收竿，所以卡住了？他到时间了不是自动收竿的吗？」
+//              +「AI 钓鱼的路全靠概率的啊？」
+//   查代码的结论 (自动收竿【是有的】, 但有两个洞):
+//   ① 自动收竿挂在【场景 tick】上 —— room-fishpond.js 的 tick() → aiTick() → store.aiReel()。
+//      而 tick() 第一行是 `if (!scene || sceneRef !== scene) return;` —— 鱼塘模块
+//      只在【花园场景】挂着时才跑。玩家一进屋 / 页面切走 / 场景重建, 那一竿就永远
+//      停在 biteAt, 没人收它。
+//   ② aiSession【没有任何超时自愈】, 而 aiCast() 见到 aiSession 还在就直接
+//      `already_casting` 拒绝 → AI 从此【再也抛不了竿】, 只能坐在塘边;
+//      AI 的上下文又一直说「你正在钓鱼, 这一竿还没收」→ 用户看到的「傻坐一上午」。
+//      (顺带: 玩家那条竿也一样 —— castLine 清掉 shadow 只留 session, 不收就一直挂着,
+//        ensureShadow 第一句 `if (st.session) return` → 水面永远没鱼影 → AI 也抛不了)
+//   【改了什么】
+//   · modules/garden-store.js:
+//     - 抽出 settleAiCast(): 结算 AI 那一竿的一套逻辑 (aiReel 和 getPond 兜底共用)。
+//       认领制: 只有「这一竿还在、而且是同一竿」才结算 → 不会把一条鱼算两次。
+//     - getPond(): aiSession 过了咬钩时间 + 30 秒还没结算 → store 兜底结算这一竿
+//       (掷 aiRate → 中了进冰箱 + 记 biggest + 写 lastAiResult)。跟场景 tick 无关了。
+//     - aiReel(pondId, expectedBiteAt): 已被兜底结算过的 → 把那次结果【原样返回】,
+//       场景照常播报「钓到/鱼跑了」, 不会播成「什么也没钓到」。
+//     - getPond(): 玩家那条僵死 session 过了咬钩窗口 60 秒 → 自动作废 (自愈)。
+//   · modules/room-host.js: 鱼塘说明补上「你正在钓鱼 / 你上一竿的结果」——
+//     以前聊天这条路只有「水面有没有鱼影」, AI 不知道自己是钓到了还是鱼跑了。
+//   · room-sandbox/room/room-fishpond.js: aiTick 把 biteAt 传给 aiReel。
+//   ?v= bump: garden-store 0.7.6->0.7.7 (沙盒) / 0.6.8->0.6.9 (顶层)、
+//            room-fishpond 0.5.12->0.5.13。
+//   ⚠️ CACHE_VERSION 必须 bump: garden-store / room-fishpond / room-host /
+//     room-sandbox/index.html 都在预缓存清单里。
+//   验: _reports/probe_fishing_stuck.mjs + _reports/probe_fishing_ai_stuck.mjs。
+const CACHE_VERSION = 'v0.2.376.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
