@@ -72,13 +72,22 @@
       try { frame.remove(); } catch (e) { /* noop */ }
       frame = null;
     }
+    // 2026-12-28 兜底: 万一 frame 变量丢了 / remove 没成, DOM 里还可能留着一个全屏 iframe。
+    //   那样用户看到的就是「退出了但小镇还在」, 而且它盖在最上层 —— 点哪都像「又进了小镇」。
+    var leftover = document.getElementById('mushroom-town-frame');
+    if (leftover) { try { leftover.remove(); } catch (e2) { /* noop */ } }
     ready = false;
     settleAll('town_closed');
     announce('mushroom-town:closed');
   }
 
   function openMushroomTown() {
-    if (frame) { closeMushroomTown(); return; }   // 再点一次 = 退出
+    // 兜底: DOM 里还留着上一次的 iframe (frame 变量指不到它) → 先清掉, 别开两个叠着;
+    //   也别把「有僵尸」误判成「已经开着」—— 那一下会走成「退出」, 用户点一次像没反应。
+    var stale = document.getElementById('mushroom-town-frame');
+    if (stale && stale !== frame) { try { stale.remove(); } catch (e) { /* noop */ } }
+    if (frame && frame.isConnected) { closeMushroomTown(); return; }   // 再点一次 = 退出
+    frame = null;
     frame = document.createElement('iframe');
     frame.id = 'mushroom-town-frame';
     frame.src = SANDBOX_URL;

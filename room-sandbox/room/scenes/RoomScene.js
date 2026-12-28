@@ -4203,7 +4203,7 @@ export class RoomScene extends Phaser.Scene {
     return true;
   }
 
-  performInteraction({ furnitureId, interaction, actorId = "owner", slotId = null, recipe = null, dish = null, ingredients = null }) {
+  performInteraction({ furnitureId, interaction, actorId = "owner", slotId = null, recipe = null, dish = null, ingredients = null, flowers = null }) {
     const entry = this.furniture.get(furnitureId);
     // 2026-12-24: 「看鱼塘」不是一个「动作」—— 它只是操作菜单里的第二个按钮,
     //   点了开面板 (看纪录 / 种碗莲)。放在这里拦掉, 别让它去查姿势贴图。
@@ -4259,7 +4259,7 @@ export class RoomScene extends Phaser.Scene {
     }
 
     this.reserveFurnitureSlot(actor, furnitureId, slot);
-    actor.pendingInteraction = { furnitureId, interaction, slot, recipe, dish, ingredients };
+    actor.pendingInteraction = { furnitureId, interaction, slot, recipe, dish, ingredients, flowers };
     const moving = this.moveCharacter(actorId, approach.target, {
       showTarget: actorId === "owner",
       forInteraction: true,
@@ -4430,7 +4430,10 @@ export class RoomScene extends Phaser.Scene {
     this.publishCameraState();
   }
 
-  executeFurnitureAction(actor, { furnitureId, interaction, slot, recipe, dish, ingredients }, options = {}) {
+  // ⚠️ flowers 必须在这里解构出来 (2026-12-28 修): 上一版只在下面用了 flowers 却忘了
+  //   在签名里解构 → 任何家具交互 (坐下/吃饭/浇水/插花) 都抛 ReferenceError:
+  //   flowers is not defined, 后面的 publishState 全不执行。
+  executeFurnitureAction(actor, { furnitureId, interaction, slot, recipe, dish, ingredients, flowers }, options = {}) {
     const entry = this.furniture.get(furnitureId);
     const action = INTERACTION_ACTIONS[interaction];
     if (!entry || !action) return;

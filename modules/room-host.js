@@ -557,6 +557,16 @@
   // ---------------------------------------------------------------- 开 / 关
 
   function createFrame() {
+    // 2026-12-28 兜底: 有个「僵尸」小镇 iframe 盖着 (frame 变量指不到它) → 先清掉,
+    //   不然新小屋建好了用户也看不见 (只会以为「又进了小镇」)。
+    try {
+      var staleTown = document.getElementById('mushroom-town-frame');
+      if (staleTown && !(global.MushroomTownHost
+        && typeof global.MushroomTownHost.isOpen === 'function'
+        && global.MushroomTownHost.isOpen())) {
+        staleTown.remove();
+      }
+    } catch (e) { /* ignore */ }
     if (document.body) document.body.classList.add('garden-room-active');
     pauseHostTimers();
 
@@ -578,11 +588,32 @@
     applyFrameVisibility(false);
     if (document.body) document.body.classList.remove('garden-room-active');
     resumeHostTimers();
+    // 2026-12-28: 退出小屋 = 离开整个「小屋 + 小镇」体系。
+    //   以前这里只管隐藏小屋 —— 要是小镇的 iframe 还留在 DOM 里 (用户没点「回花园」就退出,
+    //   或者它被别的路径留下了), 它盖在最上层, 用户看到的就还是小镇:
+    //   表现就是「退出小屋之后, 点悬浮球 / 聊天栏又进了小镇」。所以退出小屋时一并关掉它。
+    try {
+      if (global.MushroomTownHost && typeof global.MushroomTownHost.isOpen === 'function'
+        && global.MushroomTownHost.isOpen()
+        && typeof global.closeMushroomTown === 'function') {
+        global.closeMushroomTown();
+      }
+    } catch (e) { /* ignore */ }
   }
 
   /** 重新显示小屋 (之前隐藏过)。 */
   function showGardenRoom() {
     if (!frame) return false;
+    // 2026-12-28 兜底: DOM 里有个「僵尸」小镇 iframe (frame 变量指不到它, 但盖在最上层)
+    //   → 先清掉。不然小屋显示了用户也看不见, 只会以为「又进了小镇」。
+    try {
+      var staleTown = document.getElementById('mushroom-town-frame');
+      if (staleTown && !(global.MushroomTownHost
+        && typeof global.MushroomTownHost.isOpen === 'function'
+        && global.MushroomTownHost.isOpen())) {
+        staleTown.remove();
+      }
+    } catch (e) { /* ignore */ }
     applyFrameVisibility(true);
     if (document.body) document.body.classList.add('garden-room-active');
     pauseHostTimers();

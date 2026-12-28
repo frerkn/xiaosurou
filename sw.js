@@ -6040,7 +6040,20 @@
 //     (⚠️ room-flowerplot / room-fishpond / room-swing / room-vegplot / room-garden-night /
 //       RoomServiceClient 的 ?v= 号这次没跟着内容 bump —— 带 ?v= 就是 network-first,
 //       所以照样拿得到新代码, 只是版本号没体现改动。)
-const CACHE_VERSION = 'v0.2.389.0';
+// v0.2.390.0 (2026-12-28): 修 v0.2.389.0 带出来的两个问题 (用户实测)。
+//   ① 【严重】RoomScene.executeFurnitureAction 里用了没在签名解构的 flowers
+//        → 任何家具交互 (坐下/吃饭/浇水/插花) 全抛 ReferenceError: flowers is not defined,
+//        后面的 publishState 都不执行。补上 performInteraction / pendingInteraction /
+//        executeFurnitureAction 三处 flowers 透传。
+//   ② 退出小镇没关干净: closeMushroomTown 按 id 兜底移除 (#mushroom-town-frame 还留在 DOM 里
+//        就一起删), openMushroomTown 先清僵尸 iframe 再用 isConnected 判断「已经开着」;
+//        room-host 的 closeGardenRoom / createFrame / showGardenRoom 三处也兜一道
+//        —— 退出小屋 = 离开整个「小屋 + 小镇」体系, 不该还留个盖在最上层的小镇。
+//        表现就是用户报的「退出小镇 + 退出小屋之后, 点悬浮球/聊天栏又进了小镇」。
+//   ?v= bump: room-sandbox/index.html 里 main.js pose137→pose138;
+//             room/main.js 里 RoomScene.js pose127→pose128。
+//   ⚠️ CACHE_VERSION 必须 bump: './room-sandbox/room/scenes/RoomScene.js' 在预缓存清单里。
+const CACHE_VERSION = 'v0.2.390.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
