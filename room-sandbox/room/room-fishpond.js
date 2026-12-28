@@ -1181,6 +1181,17 @@ var POND_BASE_SCALE = 0.56;
     lotusLayer.setVisible(lotusList.length > 0);
   }
 
+  /**
+   * 鱼池 (含鱼影/浮漂/碗莲) 现在在相机视野里吗?
+   * ⚠️ scene.rectInCameraView 是 RoomScene.js (2026-12-28) 加的, 没有就返回 true。
+   */
+  function pondInView(geo) {
+    if (!scene || !geo) return true;
+    if (typeof scene.rectInCameraView !== 'function') return true;
+    // 留 240px 余量: 浮漂/播报条会飘到池子外面一点, 别一进边就整层消失。
+    return scene.rectInCameraView(geo.center.x, geo.center.y, geo.rx + 60, geo.ry + 60, 240);
+  }
+
   /** 每帧重画覆盖层 */
   function drawOverlay(nowMs, dtSec) {
     if (!overlay || !scene) return;
@@ -1189,6 +1200,17 @@ var POND_BASE_SCALE = 0.56;
     if (!entry) { overlay.container.setVisible(false); return; }
     var geo = pondGeometry(entry);
     if (!geo) { overlay.container.setVisible(false); return; }
+
+    // 🔴 2026-12-28 「动画在相机外就跳过」:
+    //   鱼池在画面外时, 这一整段 (每帧 g.clear() + 重画鱼影/浮漂/碗莲,
+    //   Graphics 的 clear + 逐点三角化是纯 CPU 活) 全是白干的。
+    //   → 直接整层隐藏并返回。鱼的状态存在宿主库里, 不受影响;
+    //     回到画面里时下一帧自然重画。
+    if (!pondInView(geo)) {
+      overlay.container.setVisible(false);
+      if (lotusLayer) lotusLayer.setVisible(false);
+      return;
+    }
 
     g.clear();
     var st = pondState;

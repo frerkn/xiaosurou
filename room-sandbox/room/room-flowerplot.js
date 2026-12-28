@@ -371,16 +371,21 @@
     if (!catalog || !crops || !crops.length) { setBoxBubble(box, null); return; }
     var now = Date.now();
     var hasCrop = false;
-    var allRipe = true;
+    var anyRipe = false;
     var needWater = false;
     for (var i = 0; i < crops.length; i += 1) {
       var cs = catalog.plotSlotState(crops[i], now);
       if (!cs) continue;
       hasCrop = true;
-      if (!cs.mature) allRipe = false;
+      if (cs.mature) anyRipe = true;
       if (cs.needsWater) needWater = true;
     }
-    if (allRipe && hasCrop) setBoxBubble(box, 'ready');
+    // 🔴 2026-12-28 用户实测:「有的花成熟了也没有收获提示」。
+    //    根因: 以前要求【全部坑都熟】(allRipe) 才提示「可以收啦」——
+    //    4 个坑里只要有一棵还在长, 那几棵已经开好的花就一直挂着「可以收」却
+    //    没有任何提示。现在只要【有一棵熟】就提示 (跟菜畦的 canHarvest 一个判据:
+    //    「有熟的就能收」)。
+    if (anyRipe && hasCrop) setBoxBubble(box, 'ready');
     else if (needWater) setBoxBubble(box, 'water');
     else setBoxBubble(box, null);
   }
@@ -1317,6 +1322,18 @@
       tickAcc += Number(delta) || 0;
       if (tickAcc < TICK_MS) return;
       tickAcc = 0;
+      // 🔴 2026-12-28 「动画在相机外就跳过」: 三个花箱都不在画面里就别去读库了。
+      //   生长是【按时间戳算】的 (catalog.plotAdvance), 晚几秒不影响结果。
+      //   ⚠️ scene.spriteInCameraView 是 RoomScene.js 加的, 没有就照常跑。
+      if (typeof scene.spriteInCameraView === 'function') {
+        var anyVisible = false;
+        for (var bi = 0; bi < boxes.length; bi++) {
+          var be = boxes[bi].entry;
+          if (!be || !be.sprite) continue;
+          if (scene.spriteInCameraView(be.sprite, 80)) { anyVisible = true; break; }
+        }
+        if (!anyVisible) return;
+      }
       if (busy) return;
       busy = true;
       var store = hostStore();

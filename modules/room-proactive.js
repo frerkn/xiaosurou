@@ -184,6 +184,29 @@
   }
 
   /**
+   * 蘑菇小镇的现状 (地点 + 站位) —— 读 room-host 缓存的那一份。
+   * 镇子关着 / 还没加载 → null (所有小镇相关的段落就整个不出现)。
+   */
+  function townStatus() {
+    try {
+      if (typeof window.gardenRoomTownStatus !== 'function') return null;
+      return window.gardenRoomTownStatus() || null;
+    } catch (e) { return null; }
+  }
+
+  /** 镇上地点 id → 中文名 (播报「走到占卜屋门口」用)。 */
+  function townPlaceName(id) {
+    try {
+      if (typeof window.gardenRoomTownPlaceName === 'function') {
+        return window.gardenRoomTownPlaceName(id) || '';
+      }
+      const list = (townStatus() && townStatus().places) || [];
+      for (const p of list) if (p && p.id === id) return p.name || '';
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  /**
    * 全屋清单: 每间房 + 那间房里能交互的家具。
    *
    * 【为什么必须有】
@@ -622,7 +645,14 @@
       || (companion && companion.current_room) || '';
     const lines = [];
     lines.push('# 你现在的状态');
-    lines.push('- 你在**' + (roomLabel(roomId) || '屋里') + '**（' + (roomId || '?') + '）。');
+    // 2026-12-28: 小镇开着 → 人其实在镇上, 不在屋里
+    //   (用户:「让AI男娃和宠物都知道这些地点, 后台巡视也加入这些地点」)
+    //   ⚠️ 不报屋子的坐标 —— 2D 沙盒里那个小人还停在原地, 报了会骗自己。
+    if (townStatus()) {
+      lines.push('- 你现在人**在蘑菇小镇**（从花园的花拱门出去的那个露天小镇），不在屋子里。');
+    } else {
+      lines.push('- 你在**' + (roomLabel(roomId) || '屋里') + '**（' + (roomId || '?') + '）。');
+    }
     if (isSleepingState(companion)) {
       lines.push('- 你正躺在床上睡着 (状态: 正在睡觉)。');
     } else {
@@ -1028,9 +1058,16 @@ ${(p && p.flowerText) || ''}
 
 ${(p && p.fishText) || ''}
 
+${(p && p.townOpen) ? `【小镇现在开着 —— 你人就在镇上】
+- 上面「蘑菇小镇」那张表里列了镇上的地点, 你可以挑一个走过去
+  (move + place_id, 只能从那张表里挑, 别自己编 id)。
+- 走过去【不算换房间】—— 用户看着你也不会切画面, 所以旁边有人也能走。
+- 走到门口看看、在镇上溜一圈、顺路说句话, 都算这一轮的事。
+- ⚠️ 镇上没有「用家具 / 换房间」(use / enter 在镇上没用), 想干活还是回屋里。
+` : ''}
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
 1. **必须挑一件事做, 只能挑一个**: 要么挑一个房间 + 那间房里一件东西的交互,
-   要么（宠物饿了的时候）去喂宠物。
+   要么（宠物饿了的时候）去喂宠物${(p && p.townOpen) ? ', 要么去镇上某个地点走一趟' : ''}。
    屋里的东西只能从上面「这屋都有啥」那张表里挑 —— 别自己编家具名。
 2. 别站着发呆: 走过去、坐下、躺下、泡个澡, 像个真住在屋里的人那样过日子。
 3. 写一句你此刻的【心里话】—— 为什么想做这件事 / 你心里在想什么。
@@ -1053,8 +1090,11 @@ ${(p && p.fishText) || ''}
 喂宠物时用这个 (动作只发一个, 二选一):
 [{"type":"text","content":"我去看看它。"},{"type":"pet_action","action":"feed","pet":"宠物名"}]
 
-要求:
-- 动作只发一个: 要么用 use 干屋里的活, 要么用 pet_action 喂宠物。
+${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表里写的那个):
+[{"type":"text","content":"我去镇上转一圈。"},{"type":"room_action","action":"move","target":{"kind":"place","place_id":"表里的地点id"}}]
+
+` : ''}要求:
+- 动作只发一个: 要么用 use 干屋里的活, 要么用 pet_action 喂宠物${(p && p.townOpen) ? ', 要么用 move 去镇上某个地点' : ''}。
 - furniture_id 和 interaction 必须跟上面表里**原样一样** (英文原名, 不要翻译, 不要自己编)。
 - pet 填上面「你的宠物」里写的那个名字。
 - 不许空数组, 不许只说不做。`;
@@ -1127,7 +1167,10 @@ ${(p && p.fishText) || ''}
       vaseText: formatVaseStatus(window.gardenRoomVaseStatus ? window.gardenRoomVaseStatus() : null),
       compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null),
       flowerText: formatFlowerCatalog(window.gardenRoomFlowerCatalog ? window.gardenRoomFlowerCatalog() : null),
-      fishText: formatFishPondStatus(window.gardenRoomFishPondStatus ? window.gardenRoomFishPondStatus() : null)
+      fishText: formatFishPondStatus(window.gardenRoomFishPondStatus ? window.gardenRoomFishPondStatus() : null),
+      // 2026-12-28: 小镇开着 → 提示词里允许「去镇上某个地点」作为这一轮的事
+      //   (地点清单本身在 scene 里, 由 room-host 的 gardenRoomContext 带进来)
+      townOpen: !!townStatus()
     });
 
     const messages = [
@@ -1276,7 +1319,12 @@ ${(p && p.fishText) || ''}
       return '走到' + (room || '屋里') + '，' + phrase;
     }
     if (action.action === 'stop') return '停下现在做的事';
-    if (action.action === 'move') return '在屋里走了走';
+    if (action.action === 'move') {
+      // 2026-12-28: 小镇里走过去 → 「走到占卜屋门口」(以前一律「在屋里走了走」)
+      const pid = (action.target && (action.target.place_id || action.target.furniture_id)) || '';
+      const placeName = pid ? townPlaceName(pid) : '';
+      return placeName ? ('走到' + placeName + '门口') : '在屋里走了走';
+    }
     // 2026-12-20: 宠物照顾 —— 「给安安喂了食」(不吹走到哪, 喂食本来就在宿主侧发生)
     if (action.action === 'pet_action') {
       const petName = String(action.pet || '').trim() || '宠物';
@@ -1410,6 +1458,12 @@ ${(p && p.fishText) || ''}
     if (action.action === 'pet_action') {
       const petName = String(action.pet || '').trim() || '宠物';
       return '想去照顾「' + petName + '」';
+    }
+    // 2026-12-28: 小镇里走过去
+    if (action.action === 'move') {
+      const pid = (action.target && (action.target.place_id || action.target.furniture_id)) || '';
+      const placeName = pid ? townPlaceName(pid) : '';
+      return placeName ? ('想去' + placeName + '门口看看') : '想去屋里走走';
     }
     if (action.action !== 'use') return '';
     const found = furnitureOf(houseMap, action.furnitureId);
@@ -1570,6 +1624,22 @@ ${(p && p.fishText) || ''}
           const moved = await window.gardenRoomTravel(targetRoom);
           if (!moved || !moved.ok) {
             console.warn('[花园小屋] 换房失败:', (moved && moved.error) || 'unknown');
+            // 🔴 2026-12-28 用户实测:「我退出花园小屋在主聊天框，他不会自己去交互。
+            //    除了浇花，做菜、去床上躺着、泡澡，好像都没能真正执行」。
+            //    真根因: 这些活儿全在【别的房间】(厨房/卧室/浴室)，用户不在时 AI 得先
+            //    gardenRoomTravel 换过去再干活。而隐藏的小屋 iframe 以前被缩成 1×1 px
+            //    (room-host.applyFrameVisibility)，Phaser 跟着 resize 到 1×1，
+            //    换房 + 走路全废 → 动作静默跳过 → 用户看到的只有「说了一句话」。
+            //    配套已修: applyFrameVisibility 隐藏时保持 100% 尺寸。
+            //    这里再补一条: 换房失败【不能静默】—— 在屋里留一句话，用户至少知道
+            //    「它想干这件事但没走成」，而不是以为 AI 在发呆。
+            if (typeof window.gardenRoomNotice === 'function') {
+              try {
+                window.gardenRoomNotice('他想去做'
+                  + (action && action.interaction ? action.interaction : '点什么事')
+                  + '，但没能走到' + roomLabel(targetRoom));
+              } catch (e) { /* ignore */ }
+            }
             results.push({ action: action, ok: false, roomId: currentRoomId, error: 'travel_failed:' + targetRoom });
             continue;
           }
@@ -1904,6 +1974,9 @@ ${(p && p.fishText) || ''}
     getConfig: getConfig,
     pushChatMessage: pushChatMessage,
     runAutonomyActions: runAutonomyActions,
+    // 2026-12-28: 蘑菇小镇 (地点 + 站位) —— 探针 / 调试用
+    townStatus: townStatus,
+    townPlaceName: townPlaceName,
     fetchHouseMap: fetchHouseMap,
     fetchRoomState: fetchRoomState
   };

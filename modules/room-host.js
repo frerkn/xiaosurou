@@ -24,7 +24,9 @@
 
   // 2026-12-25: bump 到 0.1.15 —— 小屋侧 room-garden-night.js 加了「夜里窗户/落地门变黑」,
   //   沙盒壳要重新拉一次才会带上新的脚本版本号。
-  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.23';
+  // 2026-12-28: bump 到 0.1.24 —— 小屋侧按房间加载贴图 (room-textures.json) + 大图动作帧按需 +
+  //   相机外跳过计算。沙盒壳要重新拉一次, 否则手机上还是旧的 main.js/RoomScene.js。
+  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.24';
   var frame = null;
   var ready = false;
   var visible = false;
@@ -133,6 +135,15 @@
    */
   function formatFarmStatus(houseMap) {
     if (!Array.isArray(houseMap) || !houseMap.length) return '';
+    // 🔴 2026-12-28 用户实测:「花需要浇水不会去浇, 就算让他浇, 他也只能按着
+    //    一个箱子浇水, 不知道哪些箱子需要浇」。
+    //    根因: 这个函数【遇到第一件带 status 的家具就 return】——
+    //      第一个箱子「不用管」时就直接返回了, 后面三个箱子渴了/熟了 AI 根本看不见;
+    //      就算第一个箱子渴了, 也只报它一个 → 表现就是「只会盯一个箱子浇」。
+    //    修法: 把【所有】带 status 的家具都列出来 (先列需要干活的, 再列不用管的),
+    //      并且明确告诉它「每个箱子要单独发一次指令」。
+    var needLines = [];
+    var idleLines = [];
     for (var i = 0; i < houseMap.length; i++) {
       var room = houseMap[i];
       if (!room) continue;
@@ -144,14 +155,20 @@
         var roomName = ROOM_LABELS[room.roomId] || room.roomId || '';
         var base = roomName + '的' + (f.label || '菜畦');
         if (!status.urgentAction) {
-          return '- ' + base + '：' + (status.message || '不用管') + '。';
+          idleLines.push('- ' + base + '：' + (status.message || '不用管') + '。');
+          continue;
         }
         var verb = INTERACTION_LABELS[status.urgentAction] || status.urgentAction;
-        return '- **' + base + '**：' + (status.message || '需要干活')
-          + '。需要的话可以用 ' + status.urgentAction + '（' + verb + '）。';
+        needLines.push('- **' + base + '**：' + (status.message || '需要干活')
+          + '。需要的话可以用 ' + status.urgentAction + '（' + verb + '）。');
       }
     }
-    return '';
+    var lines = needLines.concat(idleLines);
+    if (needLines.length > 1) {
+      lines.push('- ⚠️ 上面这些是【不同】的箱子，每个都要单独走一次、单独发一次指令，'
+        + '一次只能管一个箱子。');
+    }
+    return lines.join('\n');
   }
 
   /** 小时数说成人话 (品种单里用): 90 -> "3.8 天", 18 -> "18 小时" */
@@ -465,7 +482,17 @@
    *
    * ⚠️ 隐藏【不能用 display:none】: 不可见的 iframe 会被浏览器停掉 rAF,
    *    Phaser 的 update 循环一停, "走过去"这种逐帧动作永远走不完 → 命令卡死。
-   *    所以缩到 1×1 挪到屏幕外: 浏览器仍认为它可见, 循环照跑, 用户看不见。
+   *    所以挪到屏幕外 + 透明: 浏览器仍认为它可见, 循环照跑, 用户看不见。
+   *
+   * 🔴 2026-12-28 用户实测:「我退回主聊天框之后, AI 很久没动静, 有动静也是
+   *    只说一句话没有行动」。
+   *    根因: 隐藏时把 iframe 缩成了 1×1 px —— 尺寸虽小 rAF 确实还在跑,
+   *    但 Phaser 的 ScaleManager 会跟着 resize 到 1×1, 世界坐标/相机/寻路全按
+   *    1×1 的视口算。AI 那会儿要「换房再走过去」(gardenRoomTravel → travel),
+   *    在 1×1 的视口里切房 + 走路就废了 → 动作执行失败 → 只剩一句心里话。
+   *    修法: 隐藏时【保持 100% 尺寸】, 只把位置挪到屏幕外 (-9999px) + 透明。
+   *    代价是离屏仍在渲染(有 GPU 开销), 但功能是对的 —— 要 AI 自己过日子,
+   *    就得让它那间屋子真的还在正常跑。
    */
   function applyFrameVisibility(show) {
     if (!frame) return;
@@ -477,14 +504,54 @@
       frame.style.opacity = '1';
       frame.style.pointerEvents = 'auto';
     } else {
-      frame.style.width = '1px';
-      frame.style.height = '1px';
+      // ⚠️ 别缩成 1px (见上面 2026-12-28 的注释) —— 尺寸保持 100%, 只挪走。
+      frame.style.width = '100%';
+      frame.style.height = '100%';
       frame.style.left = '-9999px';
       frame.style.top = '0';
       frame.style.opacity = '0';
       frame.style.pointerEvents = 'none';
     }
     visible = !!show;
+  }
+
+  /**
+   * 小镇开着时把 2D 小屋的渲染循环睡掉 (2026-12-28 降负 ①)。
+   *
+   * 【为什么】用户: 「小镇开着时暂停/静默 2D 小屋的渲染」。
+   *   小镇是盖在小屋上面的全屏 iframe —— 底下那间 Phaser 屋子以前还在 60fps 满速画,
+   *   两个 WebGL 上下文叠着跑 (= 2026-11-05 影院真机发烫那一类)。
+   *   小屋隐藏时不能用 display:none (浏览器会停掉 rAF → 逐帧动作永远走不完, 见
+   *   applyFrameVisibility 的注释), 所以不靠 CSS: 直接让 Phaser 的 TimeStep 睡觉
+   *   (raf.stop()) —— 一帧都不画, JS 也停。
+   *
+   * 【顺序别反】
+   *   · 睡: loop.pause() (记下暂停时刻) → loop.sleep() (停 RAF)
+   *   · 醒: loop.resume() (resetDelta: lastTime=now + 清 delta 历史) → loop.wake()
+   *     resume 里那步必须在 wake 之前 —— 不然醒来第一帧 delta = 睡了好几分钟那么大。
+   *
+   * 【睡了不影响什么】state / describe / houseMap 都是直接读 RoomServiceClient 的数据
+   *   (不靠循环) → 小镇开着时照旧能拉到 2D 屋子的状态喂给 AI。
+   *   同源 iframe 直接读属性; 拿不到 (还没加载好 / 版本不对) 就静默跳过。
+   */
+  function sleepRoomLoop() {
+    try {
+      var g = frame && frame.contentWindow && frame.contentWindow.__roomGame;
+      if (!g || !g.loop || !g.loop.running || typeof g.loop.sleep !== 'function') return false;
+      if (typeof g.loop.pause === 'function') g.loop.pause();
+      g.loop.sleep();
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function wakeRoomLoop() {
+    try {
+      var g = frame && frame.contentWindow && frame.contentWindow.__roomGame;
+      if (!g || !g.loop || g.loop.running || typeof g.loop.wake !== 'function') return false;
+      if (typeof g.loop.resume === 'function') g.loop.resume();
+      g.loop.wake();
+      return true;
+    } catch (e) { return false; }
   }
 
   // ---------------------------------------------------------------- 开 / 关
@@ -792,7 +859,24 @@
    * @param {number} timeoutMs
    * @returns {Promise<{ok:boolean, state?:any, error?:string}>}
    */
+  /**
+   * 蘑菇小镇开着时, 这几种「让人 / 猫动起来」的命令改投到小镇 (2026-12-28)。
+   *   · move / say / stop       —— AI 回复里 room_action 走的那条路
+   *   · petWander / petCome     —— 宿主巡视 / 「到我这儿」走的那条路
+   * 只转发白名单里的: state / describe / houseMap / use 照旧发给 2D 小屋
+   * (提示词上下文、做菜、家具状态都靠它们, 不能断)。
+   */
+  var TOWN_FORWARD_KINDS = { move: 1, say: 1, stop: 1, petWander: 1, petCome: 1,
+    // 2026-12-28: 抓一帧画面给主 API 看图 —— 人在小镇里时得抓小镇那一帧,
+    //   不然 AI 看的是底下那间 2D 小屋 (它以为自己在花园, 图里却是镇子 → 说梦话)。
+    capture: 1 };
+
   function requestCommand(cmd, timeoutMs) {
+    if (cmd && TOWN_FORWARD_KINDS[cmd.kind]
+      && global.MushroomTownHost && global.MushroomTownHost.isReady()
+      && typeof global.mushroomTownRequest === 'function') {
+      return global.mushroomTownRequest(cmd, timeoutMs);
+    }
     if (!frame || !frame.contentWindow) {
       return Promise.resolve({ ok: false, error: 'room_not_open' });
     }
@@ -822,6 +906,9 @@
       ready = true;
       pushIdentity();          // 名字同步: 房间一就绪就把最新的角色名推过去
       refreshContext();        // 顺手拉一次房间状态, 提示词里就能说清"屋里有啥"
+      // 降负 ① (2026-12-28): 小镇已经开着的时候新起的 2D 循环立刻睡掉
+      //   (比如人在小镇里, 猫的巡视 ensureGardenRoom 把隐藏小屋拉了起来 → room:ready 才到)
+      if (townReady()) sleepRoomLoop();
       // 告诉小屋「屋里的人是谁」—— 聊天面板顶上那一行
       resolveIdentity().then(function (identity) {
         postToFrame({ type: 'room:chat', session: identity.companion.name || '屋里的人' });
@@ -936,12 +1023,141 @@
    *   gardenRoomContext     → 情景 (Part 2): 我住哪、屋里有啥
    *   gardenRoomActionRules → 能力 (Part 3): 我能下什么指令、怎么写
    */
-  function buildSceneContext(describe, state, identity, roomOpen, houseMap, userPresent) {
+  // ---------------------------------------------------------------- 蘑菇小镇 (2026-12-28)
+
+  /**
+   * 蘑菇小镇开着时的现状 (地点清单 + 三个人的站位)。
+   *
+   * 【为什么要单独一份】(用户 2026-12-28:
+   *   「把这两件事补了, 让AI男娃和宠物都知道这些地点, 后台巡视也加入这些地点」)
+   *   小镇本体在 iframe 沙盒里, 它的 state() 就带 6 个地点 (id / 名字 / 开没开张 / 坐标)。
+   *   以前 room-host 的 requestCommand 只把【动作】转发给小镇 (TOWN_FORWARD_KINDS),
+   *   state / describe / houseMap 照旧发 2D 小屋 (提示词、做菜、家具状态都靠它们, 不能断)
+   *   → 结果就是: 小镇开着的时候, AI 的提示词里写的还是「你现在在花园」,
+   *     脑子里一个小镇地点都没有, 也没法自己写对 place_id。
+   *   → 现在单独拉一份小镇 state 缓存下来, 拼进提示词 (男娃 + 猫各一份)。
+   *
+   * ⚠️ 这份数据【只用来拼提示词】—— 小屋那边的 state / describe / houseMap 一个字不动。
+   */
+  var cachedTownState = null;
+
+  /** 小镇开着并且桥通了没。 */
+  function townReady() {
+    return !!(global.MushroomTownHost && global.MushroomTownHost.isReady()
+      && typeof global.mushroomTownRequest === 'function');
+  }
+
+  /** 从小镇拉一次 state。拉不到就清空 (小镇关了就别留旧数据)。 */
+  async function refreshTownState() {
+    if (!townReady()) {
+      cachedTownState = null;
+      return null;
+    }
+    try {
+      var r = await global.mushroomTownRequest({ kind: 'state' }, 6000);
+      var st = (r && r.ok) ? r.state : null;
+      cachedTownState = (st && Array.isArray(st.places) && st.places.length) ? st : null;
+    } catch (e) {
+      cachedTownState = null;
+    }
+    return cachedTownState;
+  }
+
+  /** 镇上离 (x,z) 最近的地点。 */
+  function nearestTownPlace(townState, x, z) {
+    var best = null;
+    var list = (townState && townState.places) || [];
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (!p || typeof p.x !== 'number' || typeof p.z !== 'number') continue;
+      var d = Math.hypot(p.x - x, p.z - z);
+      if (!best || d < best.d) best = { place: p, d: d };
+    }
+    return best;
+  }
+
+  /** 某个人在镇上待在哪儿 —— 「在占卜屋门口」/「在镇上 (离占卜屋还有 9 米)」。 */
+  function whereInTown(townState, ch) {
+    var p = nearestTownPlace(townState, ch.x, ch.z);
+    if (!p) return '在镇上走着';
+    if (p.d <= 5) return '在' + p.place.name + '门口';
+    return '在镇上 (离' + p.place.name + '还有 ' + Math.round(p.d) + ' 米)';
+  }
+
+  /** 这个人是谁 (给提示词里那一行用)。 */
+  function townActorLabel(ch, who) {
+    if (who === 'pet' && ch.id === 'pet') return '你';
+    if (who !== 'pet' && ch.id === 'companion') return '你';
+    if (ch.display_name) return ch.display_name;
+    if (ch.id === 'companion') return '男娃';
+    if (ch.id === 'pet') return '小猫';
+    return '家里人';
+  }
+
+  /**
+   * 小镇那一段提示词。
+   *
+   * @param {object|null} townState refreshTownState() 的缓存
+   * @param {string} who 'companion' (男娃) | 'pet' (猫) —— 措辞略有不同
+   * @returns {string} 小镇关着 / 拉不到 → 空串 (那这一段就整个不出现)
+   */
+  function formatTownStatus(townState, who) {
+    var places = (townState && townState.places) || [];
+    if (!places.length) return '';
+    var lines = [];
+    lines.push('');
+    lines.push('## 蘑菇小镇 (从花园的花拱门走出去的那个露天小镇, 现在开着)');
+    lines.push('- 你**人现在在蘑菇小镇**, 不在屋子里 —— 上面写的屋子是你住的那间, 你人不在那儿。');
+    lines.push('- 镇上是露天的, 只能走到房子**门口**, 进不了屋子里面。');
+    lines.push('- 镇上的地点:');
+    for (var i = 0; i < places.length; i++) {
+      var p = places[i];
+      if (!p || !p.id) continue;
+      lines.push('  · ' + (p.name || p.id) + '（' + p.id + '）'
+        + (p.ready ? ' —— 开着, 到门口就能进' : ' —— 还没开张, 只能到门口看看'));
+    }
+    var chars = (townState && townState.characters) || [];
+    for (var c = 0; c < chars.length; c++) {
+      var ch = chars[c];
+      if (!ch || typeof ch.x !== 'number' || typeof ch.z !== 'number') continue;
+      lines.push('- ' + townActorLabel(ch, who) + '现在在' + whereInTown(townState, ch)
+        + ' (x=' + Math.round(ch.x) + ', z=' + Math.round(ch.z) + ')。');
+    }
+    if (who === 'pet') {
+      lines.push('- 想换地方就自己走过去; 家里人让你去哪个地点, 你就走到那个地点的门口。');
+    } else {
+      lines.push('- 走过去用这个指令 (place_id 只能用上面列出来的这几个, 别自己编):');
+      lines.push('  {"type":"room_action","action":"move","target":{"kind":"place","place_id":"tarot"}}');
+      lines.push('- ⚠️ 小镇里没有「用家具 / 换房间」这两回事 (use / enter 在镇上没用)。');
+    }
+    return lines.join('\n');
+  }
+
+  /** 镇上地点 id → 中文名 (播报「走到占卜屋门口」要用)。 */
+  function townPlaceName(id) {
+    var list = (cachedTownState && cachedTownState.places) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === id) return list[i].name || id;
+    }
+    return '';
+  }
+
+  function buildSceneContext(describe, state, identity, roomOpen, houseMap, userPresent, townState) {
     var lines = [];
     lines.push('');
     lines.push('# 花园小屋');
     lines.push('你住在这间屋子里 —— 你的人叫「' + (identity.companion.name || 'AI') + '」，');
     lines.push('住在屋里的是「' + (identity.owner.name || '用户') + '」。');
+
+    // 2026-12-28: 小镇开着 → 人其实在镇上, 不在屋里 (用户:「让AI男娃…都知道这些地点」)
+    //   ⚠️ 这段要在【读不到 2D 房间】的分支里也出现 (小镇开着时 describe 偶尔读不到)。
+    var townText = formatTownStatus(townState, 'companion');
+    var homeRoom = describe ? (ROOM_LABELS[describe.room] || describe.room) : '';
+    var townSelfLine = townText
+      ? (homeRoom
+        ? '- 你现在**人**在**蘑菇小镇**（你住的那间屋子在' + homeRoom + '，你人不在那儿）。'
+        : '- 你现在**人**在**蘑菇小镇**（不在屋子里）。')
+      : '';
 
     if (!describe) {
       if (!roomOpen) {
@@ -949,11 +1165,17 @@
       } else {
         lines.push('- 小屋开着, 但暂时读不到屋里的家具 (你只知道自己住这儿)。');
       }
+      if (townSelfLine) lines.push(townSelfLine);
+      if (townText) lines.push(townText);
       return lines.join('\n');
     }
 
     var roomLabel = ROOM_LABELS[describe.room] || describe.room;
-    lines.push('- 你现在在**' + roomLabel + '**。');
+    if (townSelfLine) {
+      lines.push(townSelfLine);
+    } else {
+      lines.push('- 你现在在**' + roomLabel + '**。');
+    }
 
     // ---- ① 你自己的坐标 + 在干什么 ----
     //   用户 2026-12-11: 「不知道自己在哪个房间哪个位置」
@@ -1042,6 +1264,11 @@
         lines.push('- 「' + petLabel + '」（你们的猫）这会儿不在屋里。');
       }
     }
+
+    // ---- ②.6 蘑菇小镇 (2026-12-28) ----
+    //   小镇开着 → 地点清单 + 三个人在镇上哪 + 走过去的指令写法。
+    //   放在家具清单【前面】—— 人不在屋里, 这段才是「他此刻在哪」的正经答案。
+    if (townText) lines.push(townText);
 
     // ---- ③ 当前房间的家具 (带坐标) ----
     if (describe.furniture && describe.furniture.length) {
@@ -1222,7 +1449,26 @@
     return parts.join('|');
   }
 
-  /** 拉一次房间状态, 刷新提示词上下文缓存。 */
+  /**
+   * 小镇开 / 关 → 上下文立刻跟着变 (2026-12-28)。
+   *
+   * 以前上下文只在 room:ready 和 TTL 到期时刷 —— 小镇一开, AI 还在说「你在花园」,
+   * 要等一个 TTL 才看得见小镇地点。现在桥那边 (mushroom-town-host.js) 开 / 关都会喊一声。
+   */
+  global.addEventListener('mushroom-town:ready', function () {
+    // 降负 ① (2026-12-28): 小镇盖上来 → 2D 小屋的循环睡掉, 两个 WebGL 别叠着跑
+    sleepRoomLoop();
+    refreshContext().catch(function () { /* ignore */ });
+  });
+  global.addEventListener('mushroom-town:closed', function () {
+    // 回花园 → 2D 小屋接着画
+    wakeRoomLoop();
+    cachedTownState = null;
+    refreshContext().catch(function () { /* ignore */ });
+  });
+
+  /**
+   * 拉一次房间状态, 刷新提示词上下文缓存。 */
   async function refreshContext() {
     try {
       var describe = null;
@@ -1255,7 +1501,8 @@
           }
         } catch (e) { /* ignore */ }
       }
-      cachedContext = buildSceneContext(describe, state, identity, open, houseMap, visible);
+      cachedContext = buildSceneContext(describe, state, identity, open, houseMap, visible,
+        await refreshTownState());
       cachedRulesEnabled = open;
       cachedContextAt = Date.now();
       cachedSceneSignature = sceneSignature(describe, state);
@@ -1408,6 +1655,7 @@
 
     // 告诉小屋"正在输入"
     postToFrame({ type: 'room:chat', state: 'typing' });
+    townChatState('typing');
 
     // 主聊天框那边正在生成的话, 等它完, 别抢同一个通道
     if (global.isGenerating) {
@@ -1575,6 +1823,20 @@
   /** 往小屋里喊一句话 (状态条)。 */
   function notifyRoom(text) {
     postToFrame({ type: 'room:notice', text: String(text || '') });
+    // 2026-12-28: 人在小镇里 → 2D 那条提示条被盖在下面看不见 → 改借小镇的提示条。
+    if (townReady()) {
+      try {
+        if (typeof global.mushroomTownNotice === 'function') global.mushroomTownNotice(text);
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  /** 小镇里聊天时的「对方正在输入…」(输入条 placeholder)。 */
+  function townChatState(state) {
+    if (!townReady()) return;
+    try {
+      if (typeof global.mushroomTownChatState === 'function') global.mushroomTownChatState(state);
+    } catch (e) { /* ignore */ }
   }
 
   // ---------------------------------------------------------------- 用户命令 (规则认, 不等模型)
@@ -1599,6 +1861,38 @@
 
   /** 「让他过去」的动词。 */
   var COMPANION_GO_WORDS = /(去|到|回|过来|过去|走进|出来|出去|溜|跑|钻|回屋)/;
+
+  /**
+   * 蘑菇小镇的地点 (2026-12-28) —— 用户说「去占卜屋」这种, 得让他在镇上真的走过去。
+   *
+   * ⚠️ 只在小镇开着的时候认 (镇子关着的时候这些地名没有意义)。
+   * ⚠️ 认出来之后走的是 `move` + place_id (小镇命令通道), 不是 2D 的 enter / 换房。
+   */
+  var COMPANION_TOWN_WORDS = [
+    { id: 'tarot', name: '占卜屋', words: ['占卜屋', '占卜', '菌冠之眼'] },
+    { id: 'bakery', name: '烘焙坊', words: ['烘焙坊', '面包房', '面包店', '烘焙'] },
+    { id: 'travel', name: '旅行社', words: ['旅行社', '旅行'] },
+    { id: 'adventure', name: '冒险馆', words: ['冒险馆', '冒险'] },
+    { id: 'candy', name: '糖果屋', words: ['糖果屋', '糖果'] },
+    { id: 'playground', name: '游乐场', words: ['游乐场', '乐园', '城堡'] }
+  ];
+
+  /**
+   * 在句子里找小镇地点 —— 按【出现位置】取最靠前的一个。
+   * @returns {{id:string, name:string, index:number}|null}
+   */
+  function findTownPlaceWord(body) {
+    var hit = null;
+    for (var r = 0; r < COMPANION_TOWN_WORDS.length; r++) {
+      var entry = COMPANION_TOWN_WORDS[r];
+      for (var w = 0; w < entry.words.length; w++) {
+        var idx = body.indexOf(entry.words[w]);
+        if (idx < 0) continue;
+        if (!hit || idx < hit.index) hit = { id: entry.id, name: entry.name, index: idx };
+      }
+    }
+    return hit;
+  }
 
   /**
    * 「到我这儿来」的各种说法 (2026-12-26 补齐)。
@@ -1698,12 +1992,39 @@
     // 问句不是命令 —— 「你回卧室了吗?」不该把他赶回卧室
     if (/吗\s*[?？]?\s*$/.test(body)) return null;
 
-    // ① 「过来 / 到我这儿 / 到这儿来」→ 去用户现在所在的那间房
+    // ① 小镇开着 → 「去占卜屋 / 去烘焙坊 / 去游乐场」= 在镇上走过去
+    //
+    //   【为什么排在房名前面】2026-12-28 用户:「让AI男娃和宠物都知道这些地点」
+    //     小镇的地点比 2D 房名具体得多 (「去糖果屋」跟 2D 的哪间房都没关系),
+    //     而且 2D 房名在小镇里没有意义 (人不在屋里)。
+    //   ⚠️ 要有「去 / 到 / 回」这类动词 —— 「占卜屋今天好漂亮」不是命令。
+    if (townReady()) {
+      var townHit = findTownPlaceWord(body);
+      if (townHit && COMPANION_GO_WORDS.test(body)) {
+        return { kind: 'move', placeId: townHit.id, label: '去' + townHit.name };
+      }
+    }
+
+    // ② 「过来 / 到我这儿 / 到这儿来」→ 去用户现在所在的那间房
+    //
+    //   2026-12-28: 人在小镇里 → 没有「房」可去 (2D 的 enter 在这儿没反应),
+    //     改成【走到用户身边】(move → character owner), 用户在小镇里看得见。
+    if (townReady()) {
+      var townLeave = body.match(/(回花园|回小屋|回屋子|回屋里|出小镇|离开小镇|出镇|回镇外)/);
+      if (townLeave) {
+        return { kind: 'leaveTown', label: '回花园' };
+      }
+      var townCome = (COMPANION_COME_WORDS.test(body) || COMPANION_EXIT_WORDS.test(body))
+        && !findCompanionRoomWords(body).length;
+      if (townCome) {
+        return { kind: 'moveToOwner', label: '到你那儿' };
+      }
+    }
     if (COMPANION_COME_WORDS.test(body)) {
       return { kind: 'enter', toOwner: true, label: '到你那儿' };
     }
 
-    // ② 【出口】语义: 出来 / 出去 / 离开 / 走出
+    // ③ 【出口】语义: 出来 / 出去 / 离开 / 走出
     //
     //   🔴 2026-12-17 用户报: 「我在客厅喊他从浴室出来, 他出不来」。
     //      老逻辑是「先抓房名, 再看动词」→ 命中「浴室」+ 动词里有「出来」
@@ -1753,7 +2074,7 @@
       return { kind: 'enter', roomId: 'home', label: '回客厅' };
     }
 
-    // ③ 有没有点名某间房
+    // ④ 有没有点名某间房
     var hitEntry = null;
     for (var r = 0; r < COMPANION_ROOM_WORDS.length; r++) {
       var entry = COMPANION_ROOM_WORDS[r];
@@ -1763,12 +2084,12 @@
       if (hitEntry) break;
     }
 
-    // ④ 「回屋 / 回主屋」→ 回客厅 (反向房的主出口都是客厅)
+    // ⑤ 「回屋 / 回主屋」→ 回客厅 (反向房的主出口都是客厅)
     if (!hitEntry && /(回屋|回主屋)/.test(body)) {
       return { kind: 'enter', roomId: 'home', label: '回客厅' };
     }
 
-    // ⑤ 「去花园 / 回卧室 / 到书房」→ 去那间房
+    // ⑥ 「去花园 / 回卧室 / 到书房」→ 去那间房
     if (hitEntry && COMPANION_GO_WORDS.test(body)) {
       return {
         kind: 'enter',
@@ -2006,10 +2327,66 @@
   }
 
   /**
-   * 执行一条用户直接下的「让他去哪」命令 (规则认出来的)。
-   * @param {object} cmd { kind:'enter', roomId, label }
+   * 执行一条用户直接下的命令 (规则认出来的)。
+   *   · { kind:'enter', roomId, label }              —— 2D 小屋换房 (老规矩)
+   *   · { kind:'move', placeId, label }              —— 小镇里走到某个地点 (2026-12-28)
+   *   · { kind:'moveToOwner', label }                —— 小镇里走到用户身边 (2026-12-28)
+   *   · { kind:'leaveTown', label }                  —— 回花园 (关掉小镇)
    */
   async function runCompanionCommand(cmd) {
+    // ---- 小镇: 走到用户身边 ----
+    if (cmd && cmd.kind === 'moveToOwner') {
+      try {
+        var or = await requestCommand({
+          kind: 'move',
+          who: 'companion',
+          target: { kind: 'character', character_id: 'owner' }
+        }, 25000);
+        if (!(or && or.ok)) {
+          console.warn('[花园小屋] 没能走到用户身边:', JSON.stringify(or));
+          notifyRoom('他没能走到你身边。');
+        }
+        refreshContext();
+        return or;
+      } catch (e) {
+        console.warn('[花园小屋] 走到用户身边出错:', (e && e.message) || e);
+        return null;
+      }
+    }
+    // ---- 小镇: 回花园 (关掉小镇) ----
+    if (cmd && cmd.kind === 'leaveTown') {
+      try {
+        if (typeof global.closeMushroomTown === 'function') global.closeMushroomTown();
+        console.log('[花园小屋] 用户让他回花园 → 关掉小镇');
+        refreshContext();
+        return { ok: true };
+      } catch (e) {
+        console.warn('[花园小屋] 回花园失败:', (e && e.message) || e);
+        return null;
+      }
+    }
+    // ---- 小镇: 走到某个地点门口 (走的是小镇命令通道的 move) ----
+    if (cmd && cmd.kind === 'move' && cmd.placeId) {
+      try {
+        var mr = await requestCommand({
+          kind: 'move',
+          who: 'companion',
+          target: { kind: 'place', place_id: cmd.placeId }
+        }, 25000);
+        if (mr && mr.ok) {
+          console.log('[花园小屋] 用户让他' + (cmd.label || '去镇上') + ':', JSON.stringify({ ok: true }));
+          refreshContext();
+        } else {
+          console.warn('[花园小屋] 小镇里没走过去:', JSON.stringify(mr));
+          notifyRoom('他没能走到' + (cmd.label || '那儿') + '。');
+        }
+        return mr;
+      } catch (e) {
+        console.warn('[花园小屋] 小镇里走路出错:', (e && e.message) || e);
+        notifyRoom('他这会儿走不过去。');
+        return null;
+      }
+    }
     if (!cmd || cmd.kind !== 'enter' || !cmd.roomId) return null;
     try {
       var r = await travelCompanionTo(cmd.roomId, { label: cmd.label });
@@ -2160,6 +2537,7 @@
     if (!body || !frame || !visible) return Promise.resolve({ ok: false, error: 'room_not_visible' });
     // 全文回传一份, 让小屋里那条输入框把「对方正在输入…」的提示收掉
     postToFrame({ type: 'room:chat', role: 'ai', text: body });
+    townChatState('');
     // 头顶气泡: 屋里唯一能看到的内容, 上限放宽到 80 字 (气泡会自动缩字号)
     var brief = body.length > 80 ? body.slice(0, 80) + '…' : body;
     return requestCommand({ kind: 'say', who: 'companion', text: brief }, 8000);
@@ -2508,10 +2886,37 @@
   global.isGardenRoomReady = function () { return ready; };
   /** 屋里那只宠物叫什么 (2026-12-12: @渺渺 路由要用)。 */
   global.gardenRoomPetName = roomPetName;
+  /**
+   * 从小屋 / 小镇里发一句话 (2026-12-28)。
+   * 2D 小屋走 room:chat 消息; 小镇走 mushroom:chat → 这里。两条路进同一个函数
+   * → 写进主聊天框同一个会话 + 女娃头顶冒泡 + 调 triggerAiResponse()。
+   */
+  global.gardenRoomSendChat = function (text) {
+    return handleRoomChat(text);
+  };
   global.hasUsedGardenRoom = function () { return everOpened; };
   global.gardenRoomRefreshContext = refreshContext;
   global.gardenRoomContext = getCachedContext;
   global.gardenRoomActionRules = getCachedActionRules;
+  /**
+   * 蘑菇小镇开着时的现状 (地点 + 三个人的站位), 关着就是 null。
+   * room-proactive.js (男娃巡视) / room-pet-proactive.js (猫) 都读这一份。
+   */
+  global.gardenRoomTownStatus = function () { return cachedTownState; };
+  /** 小镇那一段提示词 (who: 'companion' | 'pet') —— 猫那份用 'pet'。 */
+  global.gardenRoomTownText = function (who) { return formatTownStatus(cachedTownState, who || 'companion'); };
+  /**
+   * 在句子找小镇地点 → {id, name, index} | null (镇子关着时一律 null)。
+   * 猫的 parsePetCommand 用同一个词表 (两边的叫法不能各写一套)。
+   */
+  global.gardenRoomMatchTownPlace = function (text) {
+    if (!townReady()) return null;
+    return findTownPlaceWord(String(text == null ? '' : text));
+  };
+  /** 镇上地点 id → 中文名 (播报用)。 */
+  global.gardenRoomTownPlaceName = townPlaceName;
+  /** 提示词拼装本体 (探针用 —— 真机上 describe 来自 2D 沙盒, 探针里得自己喂一份)。 */
+  global.gardenRoomBuildSceneContext = buildSceneContext;
   // 2026-12-11: 「AI 自主生活」开关开着没 —— 主聊天和小屋都以它为准
   global.gardenRoomAutonomyEnabled = autonomyEnabled;
 })(window);

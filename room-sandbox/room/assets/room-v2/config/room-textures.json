@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "room-textures-v1",
+  "_note": "房间 → 贴图 key 清单。按房间加载时用这个决定加载哪些贴图。textures 是家具贴图 (manifest 的 key, 加载时前缀 furniture-); duoActions 是双人合成图 (actionPack 的 id)。",
+  "_generated": "2026-12-28",
+  "rooms": {
+    "home": {
+      "textures": [
+        "v2-christmas-tree-back",
+        "v2-coffee-bar-back",
+        "v2-coffee-bar-dishes",
+        "v2-coffee-table-back2",
+        "v2-fridge-back",
+        "v2-kitchen-cabinet-back",
+        "v2-pet-zone-back",
+        "v2-rug-back",
+        "v2-sofa-back",
+        "v2-stool-back",
+        "v2-television-off",
+        "v2-television-on",
+        "v2-vase-back",
+        "v2-vase-empty",
+        "v2-vase-floor-back",
+        "v2-wall-mural-back"
+      ],
+      "duoActions": [
+        "sofa/sit"
+      ]
+    },
+    "bedroom": {
+      "textures": [
+        "v2-carpet-back",
+        "v2-dresser-back",
+        "v2-pink-european-bed-back",
+        "v2-pink-european-bed-blanket-front",
+        "v2-wardrobe-back"
+      ],
+      "duoActions": [
+        "carpet/sit",
+        "pink-european-bed/sleep"
+      ]
+    },
+    "study": {
+      "textures": [
+        "v2-cinema-sofa-invisible",
+        "v2-cinema-tv-back",
+        "v2-cinema-tv-hotspot",
+        "v2-study-desk-back"
+      ],
+      "duoActions": [
+        "cinema-sofa/sit"
+      ]
+    },
+    "bathroom": {
+      "textures": [
+        "v2-bath-rug-back",
+        "v2-bathtub-back",
+        "v2-flower-pot-back",
+        "v2-washbasin-back"
+      ],
+      "duoActions": [
+        "bathtub/bathe"
+      ]
+    },
+    "garden": {
+      "textures": [
+        "v2-cinema-sofa-invisible",
+        "v2-compost-hut-back",
+        "v2-fish-bass",
+        "v2-fish-pond-back",
+        "v2-fish-snapper",
+        "v2-fish-tuna",
+        "v2-flower-big-leaf",
+        "v2-flower-bloom-daisy",
+        "v2-flower-bloom-delphinium",
+        "v2-flower-bloom-dusty_miller",
+        "v2-flower-bloom-eucalyptus",
+        "v2-flower-bloom-freesia",
+        "v2-flower-bloom-gerbera",
+        "v2-flower-bloom-gypsophila",
+        "v2-flower-bloom-hydrangea",
+        "v2-flower-bloom-lavender",
+        "v2-flower-bloom-lisianthus",
+        "v2-flower-bloom-peony",
+        "v2-flower-bloom-ranunculus",
+        "v2-flower-bloom-rose_blue",
+        "v2-flower-bloom-rose_crimson",
+        "v2-flower-bloom-rose_elpaso",
+        "v2-flower-bloom-rose_gold",
+        "v2-flower-bloom-rose_juicy",
+        "v2-flower-bloom-rose_juliet",
+        "v2-flower-bloom-sunflower",
+        "v2-flower-bloom-tulip",
+        "v2-flower-box-h-idle",
+        "v2-flower-box-h-tilled",
+        "v2-flower-box-v-idle",
+        "v2-flower-box-v-tilled",
+        "v2-flower-seedling",
+        "v2-flower-small-leaf",
+        "v2-lotus-bloom-guyuan",
+        "v2-lotus-bloom-jiangyun",
+        "v2-lotus-bloom-jinfeng",
+        "v2-lotus-bloom-qinhuai",
+        "v2-lotus-bloom-renmian",
+        "v2-lotus-bloom-shuimo",
+        "v2-lotus-mid",
+        "v2-lotus-sprout",
+        "v2-swing-frame",
+        "v2-swing-seat",
+        "v2-veg-grow-corn",
+        "v2-veg-grow-lettuce",
+        "v2-veg-grow-pumpkin",
+        "v2-veg-grow-shared",
+        "v2-veg-plot-idle",
+        "v2-veg-plot-sown",
+        "v2-veg-plot-tilled",
+        "v2-veg-ripe-carrot",
+        "v2-veg-ripe-corn",
+        "v2-veg-ripe-lettuce",
+        "v2-veg-ripe-pumpkin",
+        "v2-veg-ripe-tomato",
+        "v2-veg-sprout"
+      ],
+      "duoActions": [
+        "swing/sit"
+      ]
+    }
+  },
+  "_unassigned": [
+    "v2-bed-back",
+    "v2-bed-blanket-front",
+    "v2-chair-owner-back",
+    "v2-chair-companion-back",
+    "v2-desk-front",
+    "v2-coffee-table-back",
+    "v2-bookcase-back",
+    "v2-lounge-area-back",
+    "v2-wall-shelf",
+    "v2-wall-photo"
+  ]
+}

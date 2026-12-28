@@ -17,59 +17,117 @@
  *      (宿主把 move / say / stop / petWander / petCome 转发进来, 见 modules/mushroom-town-host.js)
  *   ⑧ 招牌不再是门头一块板: 雕花牌 (扇贝边 + 卷草纹 + 金钉), 每间房放的地方都不一样
  *      (立牌 / 挂墙侧 / 两根拐杖糖杆之间 / 城堡角塔上)
+ *   ⑨ (0.2.1) 草莓改成旋转体+绿萼 (原圆锥看着像红碗); 冒险馆/纸杯蛋糕房顶那颗大草莓
+ *      原来 scene.add 跑到了世界原点 (悬在喷泉上空) → 改回挂房子自身 (noBake)
+ *   ⑩ (0.2.2) 烘焙坊横幅牌: 文字改对 (原来写着「冒险馆」) + 朝向改朝路 (原来背对道路,
+ *      从路上看到一块空奶油板); 奶油路压进广场 0.8 米, 补掉路和广场之间那条绿草缝
+ *   ⑪ (0.2.3) 镜头 (用户: 「人物太小」「镜头太远拉不近」「点房子看近景」「旅行社门脸看不到」):
+ *      默认 16→11 米 / 俯角 0.4→0.36; 缩放 7~30 → 4.5~26; 滚轮/双指都改「当前视角」;
+ *      点房子 → enterLook 近景推近看门脸 (焦点在门口、相机站路边那侧); 点地面 / AI 叫走 → exitLook;
+ *      视角全部加了平滑 (view 追目标); 喷泉障碍 3.2→2.95 (贴着池沿, 能走到旁边)
+ *   ⑫ (0.2.4) 游乐场大门两边各加一道米色城墙 (直墙 + 垛口 + 尽头小墩粉球) ——
+ *      用户「不太像大型游乐场的大门」; 墙伸到城堡圆形障碍圈外 → buildPlace 沿墙补小圆障碍 (别穿墙)
+ *   ⑬ (0.2.5) 人物贴图放大: CHAR_HEIGHT 1.9→2.4 米 (用户「人物贴图再放大一点」; 用户选的档位)。
+ *      sprite 尺寸 / 气泡高度都跟着 CHAR_HEIGHT 走, 只改这一个常量
+ *   ⑭ (0.2.6) 城墙加高加长 (用户「城墙再画高一点, 长一点」→ 选的档位): 墙高 2.6 米、每边伸 18 米;
+ *      垛口数量跟着墙长走; 沿墙小圆障碍同步加长到 |x| 22.1 (局部)
+ *   ⑮ (0.2.7) 小镇里也能聊天 (用户:「在小镇里可以像在2D房里一样, 用户和AI聊天吗?
+ *      聊天的内容能写回主聊天框吗」): 底下那条窄输入条 → mushroom:chat → 宿主 handleRoomChat
+ *      → 写进主聊天框同一个会话 + 女娃头顶冒泡; AI 回的话从男娃头顶冒 (say 早就在转发白名单里)。
+ *      顺手补两条命令给宿主: capture (抓一帧给主 API 看图) / toast (宿主借小镇的提示条说话)
+ *   ⑯ (0.2.8) 降负 (用户 2026-12-28: 「把之前说的降负的方案做了吧」):
+ *      ② 阴影只烘一次: renderer.shadowMap.autoUpdate=false + needsUpdate=true 一次
+ *         (投影者全是静态布景 —— 房子/城堡/喷泉/花草; 角色是 Sprite, 不投影)
+ *         → 每帧省掉一整趟约 22 万面的深度图 pass, 画面一模一样
+ *      ③ 手机上像素比上限 2 → 1.5 (触屏设备走 1.5; 桌面显示器保留 2)
+ *         → 手机 dpr3 时画布 780×1688 → 585×1266, 像素量少约 44%
+ *      (① 「小镇开着时把 2D 小屋的渲染循环睡掉」在宿主 modules/room-host.js, 不在这儿)
+ *   ⑰ (0.2.9) 房门点击热点 (用户 2026-12-28: 「给旅行社小屋房门加点击热点, 点就跳转旅行社沙盒;
+ *      占卜屋房门也加点击跳转占卜屋沙盒」):
+ *      · 占卜屋 / 旅行社 各自的门扇上多一块「门热点」(盒子, 门大小, 跟着房子走)
+ *      · 点门 = 直接跳 (jumpIntoPlace: 立刻 mushroom:open, 不再等女娃走到门口);
+ *        点房子其它地方 = 老规矩 (镜头近景 + 走过去 + 到门口才开)
+ *      · 门热点在房子的圆柱热区【里面】→ 射线先打中的是圆柱 → 按 placeId 相同的 door 命中优先
+ *        (还得挨得近, 从房子背面穿过去的那扇门不算)
+ *      · 只有开了张的店才有门热点 (PLACES 里写了 doorZ 的那两间)
+ *   ⑱ (0.2.9) 被沙盒盖住就停渲染 (用户 2026-12-28: 「从蘑菇镇点门跳到占卜屋和旅行社沙盒之后,
+ *      会停掉蘑菇屋吗? 我觉得应该停了, 不然手机遭不住, 返回再渲染」):
+ *      · 占卜屋 / 旅行社是【再盖一层】全屏 iframe, 盖上来以后小镇原来还在满速跑 rAF + 22 万面
+ *        → 现在每 500ms 看一眼「屏幕中心是不是被别的 iframe 盖住了」, 盖住就 suspend()
+ *          (停 rAF, 画面冻结在最后一帧, 状态全保留), 露出来自动 resume() (clock.start 重置 delta)
+ *      · 判断靠同源读 window.frameElement + parent.document.elementFromPoint
+ *        → 单独打开 / 跨域读不到时一律当作「我在最上层」, 绝不误停
+ *      · 顺带: 底下那个 2D 小屋早就在宿主侧睡掉了 (room-host.js), 现在整条链上只有
+ *        用户正在看的那个场景在烧 GPU
  *
  * 【性能】所有静态布景 (房子 / 城堡 / 喷泉) 烘焙成 3 个带顶点色的网格;
  *   草莓 / 蛋糕 / 拐杖糖 / 花 / 草 全用 InstancedMesh。整场 draw call 20 个上下。
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.9';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
 // ---------------------------------------------------------------- 常量
 
-const TOWN_RADIUS = 56;      // 小镇可走半径
+const TOWN_RADIUS = 32;      // 小镇可走半径 (2026-12-28 收小: 一圈房子就够, 不用大公园)
 const WALK_SPEED = 5.0;      // 米/秒
-const CHAR_HEIGHT = 1.9;     // 角色牌子的世界高度 (画布 192x304)
+const CHAR_HEIGHT = 2.4;     // 角色牌子的世界高度 (画布 192x304) —— 0.2.5: 1.9→2.4 (用户「人物贴图再放大一点」)
 const CANVAS_W = 192, CANVAS_H = 304, ANCHOR_X = 96, ANCHOR_Y = 296;
-const SPAWN = { x: 0, z: 40 };   // 站远一点: 四栋建筑一进门就都在画面里 (手机竖屏)
-const PLAZA_R = 8;
-const ROAD_W = 3.0;
+/**
+ * 出生点【就在奶油路正中】(用户 2026-12-28: 「一点开人物就要站在参考图的路面上, 不是绿地」)。
+ * 路从 z=38 一直铺到广场, 所以镜头低头看到的是奶油路 + 奶油花边, 不是草。
+ */
+const SPAWN = { x: 0, z: 25 };
+const PLAZA_R = 6.2;
+const ROAD_W = 3.4;
 
-/** 三个角色进镇子时站哪儿 (男娃 / 猫【不跟班】, 自己站在路边) */
+/** 三个角色进镇子时站哪儿: 女娃站路正中, 男娃站前面一点的路面, 猫在路边 (都不跟班) */
 const ACTOR_STARTS = [
   { role: 'owner', x: SPAWN.x, z: SPAWN.z },
-  { role: 'companion', x: 2.4, z: 27 },
-  { role: 'pet', x: -3.2, z: 30.5 },
+  { role: 'companion', x: 1.1, z: 21 },
+  { role: 'pet', x: -1.15, z: 22.4 },
 ];
 
 /**
- * 三间房 + 游乐场城堡。ready=false 的只走到门口, 不跳。
- * face = 门朝哪儿 (世界坐标的一个点); 房子按它转, 所以「错落」不是摆整齐的一排。
+ * 沿路一条街: 5 间小房子左右错落, 路尽头是粉色蘑菇城堡 (游乐场)。
+ *   · 房子【不用写死朝向】—— 门一律朝路 (x 方向), 再按 p.rot 歪一点点, 所以不像列队
+ *   · x 不全是同一个数 (6.6 / 7.0 / 7.4 / 7.2 / 8.0), z 也不等距 → 错落
+ *   · style: mushroom 红橙蘑菇顶 / cake 巧克力淋面蛋糕房 / tower 奶油尖顶塔 /
+ *            cupcake 纸杯蛋糕房 / candy 粉蘑菇糖果屋
+ *   · scale: 房子整体缩放 (小房子才像参考图里那种; 也决定障碍圈 / 门口位置)
+ *   · ready=false 的只走到门口给提示, 不跳
  *
- * ⚠️ 手机竖屏水平视野只有 36° 出头: 从出生点 (0,40) 的镜头 (0,55.6) 看过去,
- *    这四栋的方位角是 -12.8° / +9.4° / -6.1° / +1.3°, 互相不挡 (2026-12-27 算过)。
+ * ⚠️ 手机竖屏水平视野约 38° (fov 74): 从出生点镜头 (0, ~41.6) 看, 这 5 间 + 城堡的方位角
+ *    都在 ±17° 内、互不遮挡 (2026-12-28 算过; 再往两边挪就被切出画面了)。
  */
 const PLACES = [
+  // doorZ (2026-12-28): 门在房子本地坐标里的 z (跟 buildMushroomHouse/buildTowerHouse 里 addDoor 的 z 一致)
+  //   —— 写了 doorZ 的才有「房门点击热点」(点门直接跳沙盒), 目前只有开了张的占卜屋 / 旅行社。
   { id: 'tarot', kind: 'house', style: 'mushroom', name: '占卜屋',
-    x: -11.5, z: 5, face: [-1, 2], target: 'tarot', ready: true },
+    x: -6.6, z: 12.6, rot: 0.10, scale: 0.84, target: 'tarot', ready: true, doorZ: 2.55 },
+  { id: 'bakery', kind: 'house', style: 'cake', name: '烘焙坊',
+    x: 7.1, z: 9.4, rot: -0.12, scale: 0.82, target: 'bakery', ready: false,
+    closedText: '烘焙坊还没开张 —— 以后再来买蛋糕' },
   { id: 'travel', kind: 'house', style: 'tower', name: '旅行社',
-    x: 10.5, z: -8, face: [0, -6], target: 'cove', ready: true },
-  { id: 'adventure', kind: 'house', style: 'cake', name: '冒险馆',
-    x: -8, z: -19, face: [0, -17], target: 'adventure', ready: false,
+    x: -7.6, z: 5.4, rot: -0.08, scale: 0.78, target: 'cove', ready: true, doorZ: 2.35 },
+  { id: 'adventure', kind: 'house', style: 'cupcake', name: '冒险馆',
+    x: 7.4, z: 1.4, rot: 0.12, scale: 0.84, target: 'adventure', ready: false,
     closedText: '冒险馆还没开张 —— 以后这里会开剧本杀 / 视觉小说' },
+  { id: 'candy', kind: 'house', style: 'candy', name: '糖果屋',
+    x: -8.0, z: -3.8, rot: 0.06, scale: 0.78, target: 'candy', ready: false,
+    closedText: '糖果屋还在布置 —— 以后再来' },
   { id: 'playground', kind: 'castle', name: '游乐场',
-    x: 2, z: -36, face: [2, -20], target: 'playground', ready: false,
+    x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: false,
     closedText: '游乐场还在建 —— 城堡先立在这儿' },
 ];
 
-/** 奶油小路 (折线)。第一段是拱门出来的路 —— 一直铺到镇子边上。 */
+/** 奶油路 (折线)。第一段: 拱门 → 广场, 一直铺到 z=46 (镜头跟着人往回退也在路上) */
 const ROADS = [
-  [[0, 57], [0, 7.4]],
-  [[0, -7.4], [-1.2, -13], [0.6, -20], [2, -26.6]],
-  [[5.1, -6.2], [5.9, -7.1]],
-  [[-0.3, -16.4], [-3.4, -17.9]],
+  // ⚠️ 第一段别停在 6.6: 广场圆只到 6.2, 中间会露一条绿草缝 (截图能看到) → 往广场里压 0.8 米
+  [[0, 46], [0, 5.4]],
+  [[0, -6.2], [0, -8.8]],
 ];
 
 // ---------------------------------------------------------------- 小工具
@@ -95,10 +153,10 @@ function mesh(geo, material, x = 0, y = 0, z = 0) {
 
 const GOLD = () => mat(0xf2c14e, { metalness: 0.6, roughness: 0.3 });
 
+/** 门朝哪儿: 房子一律朝路 (x 方向), 城堡门朝南 (对着路和入口) */
 function faceDir(p) {
-  const dx = p.face[0] - p.x, dz = p.face[1] - p.z;
-  const l = Math.hypot(dx, dz) || 1;
-  return { x: dx / l, z: dz / l };
+  if (p.kind === 'castle') return { x: 0, z: 1 };
+  return { x: p.x < 0 ? 1 : -1, z: 0 };
 }
 
 // ---------------------------------------------------------------- 烘焙 (合并网格)
@@ -172,6 +230,8 @@ const bakedMats = {
   gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 }),
   gold: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.65 }),
 };
+/** 烘出来的静态布景 (房子 / 城堡 / 喷泉) —— 门热点判遮挡用 (findDoorHit) */
+const bakedMeshes = [];
 
 function bakeAll() {
   const items = collectItems(bakeRoot);
@@ -183,6 +243,7 @@ function bakeAll() {
     const m = new THREE.Mesh(mergeGeos(list), bakedMats[key]);
     m.castShadow = true; m.receiveShadow = true;
     scene.add(m);
+    bakedMeshes.push(m);
   }
   for (const o of keep) scene.attach(o);     // 招牌面 (带贴图) 保持原来的世界位置
   scene.remove(bakeRoot);
@@ -288,29 +349,20 @@ function makeGrassTexture() {
 }
 
 function makeCreamTexture() {
+  // ⚠️ 2026-12-28 两轮: 第一版深斑块 → 像泥地; 第二版浅斑块 + 抹痕 → 截图还是看到
+  //   一块块发灰的云。奶油路就别画大斑块了 —— 底色干净, 只留很淡的细抹痕。
   return canvasTex(256, 256, (g, W, H) => {
-    g.fillStyle = '#fff1d2';
+    g.fillStyle = '#fcefd9';
     g.fillRect(0, 0, W, H);
-    for (let i = 0; i < 26; i++) {
-      const x = rnd() * W, y = rnd() * H, r = 26 + rnd() * 40;
-      const dark = rnd() < 0.45;
-      wrapDraw(g, W, H, x, y, r, (px, py) => {
-        const gr = g.createRadialGradient(px, py, 0, px, py, r);
-        gr.addColorStop(0, dark ? 'rgba(240,205,150,0.35)' : 'rgba(255,255,255,0.5)');
-        gr.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = gr;
-        g.beginPath(); g.arc(px, py, r, 0, Math.PI * 2); g.fill();
-      });
-    }
     g.lineCap = 'round';
     for (let i = 0; i < 40; i++) {
-      const x = rnd() * W, y = rnd() * H, len = 20 + rnd() * 40;
-      g.strokeStyle = 'rgba(244,214,168,0.5)';
-      g.lineWidth = 2 + rnd() * 3;
-      wrapDraw(g, W, H, x, y, 60, (px, py) => {
+      const x = rnd() * W, y = rnd() * H, len = 20 + rnd() * 34;
+      g.strokeStyle = i % 2 ? 'rgba(255,255,255,0.40)' : 'rgba(246,228,198,0.38)';
+      g.lineWidth = 1.5 + rnd() * 2;
+      wrapDraw(g, W, H, x, y, 64, (px, py) => {
         g.beginPath();
         g.moveTo(px, py);
-        g.quadraticCurveTo(px + len * 0.5, py + (rnd() - 0.5) * 14, px + len, py + (rnd() - 0.5) * 8);
+        g.quadraticCurveTo(px + len * 0.5, py + (rnd() - 0.5) * 9, px + len, py + (rnd() - 0.5) * 6);
         g.stroke();
       });
     }
@@ -478,16 +530,31 @@ const toastEl = document.getElementById('toast');
 const hintEl = document.getElementById('hint');
 const backBtn = document.getElementById('back');
 const bubblesEl = document.getElementById('bubbles');
+const chatForm = document.getElementById('chat');
+const chatInput = document.getElementById('chat-input');
+const chatSend = document.getElementById('chat-send');
+const CHAT_PLACEHOLDER = '跟他说点什么…';
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// 2026-12-28 降负 ③ (用户: 「手机上像素比上限 2 → 1.5 (省约 44% 像素)」):
+//   手机 dpr 3 → 上限 2 时画布 780×1688; 上限 1.5 时 585×1266 → 像素量约少 44%。
+//   桌面显示器 dpr 一般 ≤2, 卡到 1.5 会明显发糊 → 桌面保留 2。
+//   判据: 主指针是「粗的」(触屏) 或者有触点; 无头探针是鼠标 → 走桌面那支 (2)。
+const TOUCH_ONLY = (() => {
+  try {
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+  } catch (e) { /* noop */ }
+  return (navigator.maxTouchPoints || 0) > 0;
+})();
+const PIXEL_RATIO_CAP = TOUCH_ONLY ? 1.5 : 2;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_CAP));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xc8ecff);
-scene.fog = new THREE.Fog(0xc8ecff, 95, 200);
+scene.fog = new THREE.Fog(0xc8ecff, 58, 135);
 scene.add(bakeRoot);
 
 const camera = new THREE.PerspectiveCamera(50, 1, 0.3, 420);
@@ -497,9 +564,9 @@ const sun = new THREE.DirectionalLight(0xffe9c4, 2.3);
 sun.position.set(22, 40, 26);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
-sun.shadow.camera.left = -52; sun.shadow.camera.right = 52;
-sun.shadow.camera.top = 52; sun.shadow.camera.bottom = -52;
-sun.shadow.camera.near = 1; sun.shadow.camera.far = 160;
+sun.shadow.camera.left = -32; sun.shadow.camera.right = 32;
+sun.shadow.camera.top = 32; sun.shadow.camera.bottom = -32;
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 130;
 sun.shadow.bias = -0.0006;
 scene.add(sun);
 
@@ -521,37 +588,60 @@ function distToPaths(x, z) {
 /** 可点的门 / 房子 (射线检测用) */
 const clickables = [];
 const places = [];
+/** 房门点击热点 (2026-12-28, 0.2.9): placeId → { x, y, z, yaw } (门热点世界坐标 + 门朝外的偏航角) */
+const doorSpots = {};
 /** 猫能去待着的地方 (草莓丛 / 纸杯蛋糕) —— 对应 2D 小屋里「猫能趴的家具」 */
 const petSpots = [];
 
 function buildGround() {
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(TOWN_RADIUS + 30, 96),
+    new THREE.CircleGeometry(TOWN_RADIUS + 18, 96),
     new THREE.MeshStandardMaterial({ map: makeGrassTexture(), roughness: 0.95 }));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
 
+  // 远山 (实例化: 1 个 draw call)。
+  // ⚠️ 2026-12-28 踩过: 之前摆半径 54、球半径 17~25 → 南边那座**钻到镜头前面**,
+  //    把近处那段路整个盖住 (截图看到路面只剩一半, 还以为是贴图脏)。现在推到 80。
+  const hills = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 20, 12), mat(0x7cc46a, { roughness: 0.95 }), 12);
+  const hm = new THREE.Matrix4(), hq = new THREE.Quaternion(), hv = new THREE.Vector3(), hs = new THREE.Vector3();
+  const hc = new THREE.Color();
   const hillColors = [0x7cc46a, 0x6fb85f, 0x86cf78];
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + 0.3;
-    const hill = mesh(new THREE.SphereGeometry(24 + rnd() * 10, 20, 12),
-      mat(hillColors[i % 3], { roughness: 0.95 }), Math.cos(a) * 104, -6, Math.sin(a) * 104);
-    hill.scale.y = 0.55;
-    scene.add(hill);
-  }
-
-  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0xffffff, emissiveIntensity: 0.25 });
   for (let i = 0; i < 12; i++) {
-    const g = new THREE.Group();
-    const n = 3 + Math.floor(rnd() * 3);
-    for (let k = 0; k < n; k++) {
-      g.add(mesh(new THREE.SphereGeometry(1.6 + rnd() * 1.4, 14, 10), cloudMat, (k - n / 2) * 2.2, rnd() * 0.8, rnd() * 1.2));
-    }
-    const a = rnd() * Math.PI * 2;
-    g.position.set(Math.cos(a) * (50 + rnd() * 50), 24 + rnd() * 12, Math.sin(a) * (50 + rnd() * 50));
-    scene.add(g);
+    const a = (i / 12) * Math.PI * 2 + 0.3;
+    const r = 22 + rnd() * 9;
+    hv.set(Math.cos(a) * 80, -6, Math.sin(a) * 80);
+    hs.set(r, r * 0.55, r);
+    hm.compose(hv, hq, hs);
+    hills.setMatrixAt(i, hm);
+    hills.setColorAt(i, hc.setHex(hillColors[i % 3]));
   }
+  hills.instanceMatrix.needsUpdate = true;
+  if (hills.instanceColor) hills.instanceColor.needsUpdate = true;
+  scene.add(hills);
+
+  // 云 (实例化)
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 1, emissive: 0xffffff, emissiveIntensity: 0.25,
+  });
+  const puffsPerCloud = 4, cloudCount = 9;
+  const clouds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), cloudMat, puffsPerCloud * cloudCount);
+  const cm = new THREE.Matrix4(), cv = new THREE.Vector3(), cs = new THREE.Vector3();
+  let ci = 0;
+  for (let i = 0; i < cloudCount; i++) {
+    const a = rnd() * Math.PI * 2;
+    const cx = Math.cos(a) * (36 + rnd() * 26), cy = 22 + rnd() * 10, cz = Math.sin(a) * (36 + rnd() * 26);
+    for (let k = 0; k < puffsPerCloud; k++) {
+      const s = 1.7 + rnd() * 1.5;
+      cv.set(cx + (k - puffsPerCloud / 2) * 2.3, cy + rnd() * 0.9, cz + rnd() * 1.3);
+      cs.set(s, s * 0.78, s);
+      cm.compose(cv, hq, cs);
+      clouds.setMatrixAt(ci++, cm);
+    }
+  }
+  clouds.instanceMatrix.needsUpdate = true;
+  scene.add(clouds);
 }
 
 function buildRoads() {
@@ -589,26 +679,27 @@ function buildRoads() {
   plaza.receiveShadow = true;
   scene.add(plaza);
 
-  // 路两侧的奶油边 (参考图那种挤出来的奶油花边)
+  // 路两侧的奶油花边 (参考图那种挤出来的一条奶油花) —— 挨得密一点, 大小交替像挤花
   const puffSpots = [];
   for (const [ax, az, bx, bz] of pathSegs) {
     const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
     const nx = dz / len, nz = -dx / len;
-    const steps = Math.max(2, Math.round(len / 0.85));
+    const steps = Math.max(2, Math.round(len / 0.62));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const cx = ax + dx * t, cz = az + dz * t;
       if (Math.hypot(cx, cz) < PLAZA_R - 0.2) continue;
       for (const side of [-1, 1]) {
-        puffSpots.push([cx + nx * (ROAD_W / 2 + 0.15) * side, 0.22, cz + nz * (ROAD_W / 2 + 0.15) * side, 0.85 + rnd() * 0.4]);
+        const s = 0.82 + (i % 2) * 0.26 + rnd() * 0.1;
+        puffSpots.push([cx + nx * (ROAD_W / 2 + 0.13) * side, 0.21, cz + nz * (ROAD_W / 2 + 0.13) * side, s]);
       }
     }
   }
-  for (let i = 0; i < 52; i++) {
-    const a = (i / 52) * Math.PI * 2;
-    const x = Math.cos(a) * (PLAZA_R + 0.15), z = Math.sin(a) * (PLAZA_R + 0.15);
+  for (let i = 0; i < 46; i++) {
+    const a = (i / 46) * Math.PI * 2;
+    const x = Math.cos(a) * (PLAZA_R + 0.13), z = Math.sin(a) * (PLAZA_R + 0.13);
     if (distToPaths(x, z) < ROAD_W / 2 + 0.4) continue;
-    puffSpots.push([x, 0.24, z, 0.95 + rnd() * 0.35]);
+    puffSpots.push([x, 0.23, z, 0.86 + (i % 2) * 0.24 + rnd() * 0.1]);
   }
   const puffs = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.34, 10, 8), mat(0xfffdf8, { roughness: 0.85 }), puffSpots.length);
@@ -741,7 +832,7 @@ function buildTowerHouse(g) {
   g.add(holder);
 }
 
-/** 冒险馆: 巧克力淋面【蛋糕房】(两层蛋糕胚 + 巧克力圆顶 + 奶油滴边 + 顶上一颗大草莓) */
+/** 烘焙坊: 巧克力淋面【蛋糕房】(两层蛋糕胚 + 巧克力圆顶 + 奶油滴边 + 顶上一颗大草莓) */
 function buildCakeHouse(g) {
   const cream = mat(0xfff3e0, { roughness: 0.85 });
   const choco = mat(0x5a2e1a, { roughness: 0.35 });
@@ -770,10 +861,13 @@ function buildCakeHouse(g) {
     const a = (i / 8) * Math.PI * 2 + 0.2;
     g.add(mesh(new THREE.SphereGeometry(0.42, 12, 10), whip, Math.sin(a) * 1.5, 5.32, Math.cos(a) * 1.5));
   }
+  // ⚠️ 必须挂在房子 g 上 (局部坐标) 并 noBake: 挂 scene 会跑到世界原点 (0,5.5,0) 悬在喷泉上空;
+  //    而烘焙只认材质单色, 会把草莓的顶点色抹掉
   const top = new THREE.Mesh(strawberryGeo, propMat);
   top.position.set(0, 5.5, 0);
   top.scale.setScalar(2.4);
-  scene.add(top);
+  top.userData.noBake = true;
+  g.add(top);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + 0.3;
     g.add(mesh(new THREE.SphereGeometry(0.11, 8, 6), GOLD(), Math.sin(a) * 2.3, 4.72, Math.cos(a) * 2.3));
@@ -783,7 +877,9 @@ function buildCakeHouse(g) {
   addWindow(g, -0.95, 2.0, 2.62, 0.5);
   addWindow(g, 0.95, 2.0, 2.62, 0.5);
 
-  // 招牌: 两根拐杖糖杆中间拉着的横幅牌 (在门右边, 斜着朝广场)
+  // 招牌: 两根拐杖糖杆中间拉着的横幅牌 (在门右边, 斜着朝路)
+  //   ⚠️ 房子改朝路 (本地 +z 朝路) 之后, 这里原来是 -0.5 → 正面被转到西北、背对道路,
+  //      从路上只能看到一块空白的奶油色背板。+0.65 才是朝西南、对着走上路的人。
   const banner = new THREE.Group();
   for (const sx of [-1, 1]) {
     banner.add(mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.5, 12), mat(0xfffaf2), sx * 1.42, 1.25, 0));
@@ -792,11 +888,88 @@ function buildCakeHouse(g) {
     }
     banner.add(mesh(new THREE.SphereGeometry(0.2, 12, 10), GOLD(), sx * 1.42, 2.6, 0));
   }
-  const pl = addPlaque(banner, '冒险馆', 'choco', 2.4, 1.15);
+  const pl = addPlaque(banner, '烘焙坊', 'choco', 2.4, 1.15);
   pl.position.set(0, 1.62, 0.14);
   banner.position.set(3.3, 0, 3.2);
-  banner.rotation.y = -0.5;
+  banner.rotation.y = 0.65;
   g.add(banner);
+}
+
+/** 冒险馆: 纸杯蛋糕房 (巧克力蛋糕杯 + 奶油墙 + 顶上三层奶油挤花 + 大草莓) */
+function buildCupcakeHouse(g) {
+  const cream = mat(0xfff3e0, { roughness: 0.85 });
+  const cup = mat(0x7a4a2a, { roughness: 0.55 });
+  const whip = mat(0xfffaf2, { roughness: 0.6 });
+  g.add(mesh(new THREE.CylinderGeometry(2.5, 1.95, 1.7, 36), cup, 0, 0.85, 0));
+  const lip = mesh(new THREE.TorusGeometry(2.48, 0.2, 10, 40), mat(0x5a2e1a, { roughness: 0.35 }), 0, 1.72, 0);
+  lip.rotation.x = Math.PI / 2;
+  g.add(lip);
+  g.add(mesh(new THREE.CylinderGeometry(2.3, 2.42, 1.35, 36), cream, 0, 2.4, 0));
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    g.add(mesh(new THREE.SphereGeometry(0.5, 14, 10), whip, Math.sin(a) * 2.1, 3.15, Math.cos(a) * 2.1));
+  }
+  const r1 = mesh(new THREE.SphereGeometry(2.35, 28, 16), whip, 0, 3.35, 0); r1.scale.y = 0.55; g.add(r1);
+  const r2 = mesh(new THREE.SphereGeometry(1.8, 24, 14), whip, 0, 4.0, 0); r2.scale.y = 0.62; g.add(r2);
+  const r3 = mesh(new THREE.SphereGeometry(1.25, 22, 12), whip, 0, 4.55, 0); r3.scale.y = 0.7; g.add(r3);
+  const r4 = mesh(new THREE.SphereGeometry(0.72, 18, 12), whip, 0, 5.0, 0); r4.scale.y = 0.8; g.add(r4);
+  const top = new THREE.Mesh(strawberryGeo, propMat);
+  top.position.set(0, 5.2, 0);
+  top.scale.setScalar(2.1);
+  top.userData.noBake = true;
+  g.add(top);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.2;
+    g.add(mesh(new THREE.SphereGeometry(0.1, 8, 6), GOLD(), Math.sin(a) * 2.47, 0.55, Math.cos(a) * 2.47));
+  }
+  addDoor(g, 2.42);
+  addWindow(g, -0.95, 2.45, 2.33, 0.46);
+  addWindow(g, 0.95, 2.45, 2.33, 0.46);
+
+  // 招牌: 斜靠在门口右边地上 (没有杆子 —— 跟别的几间都不一样)
+  const pl = addPlaque(g, '冒险馆', 'choco', 2.3, 1.1);
+  pl.position.set(2.6, 0.66, 3.0);
+  pl.rotation.set(-0.24, -0.5, 0.05);
+}
+
+/** 糖果屋: 粉蘑菇顶 + 门口两根拐杖糖柱子 + 顶上金球 (像颗樱桃) */
+function buildCandyHouse(g) {
+  const cream = mat(0xfff3e0, { roughness: 0.85 });
+  g.add(mesh(new THREE.CylinderGeometry(2.3, 2.75, 3.2, 32), cream, 0, 1.6, 0));
+  g.add(mesh(new THREE.CylinderGeometry(2.95, 3.05, 0.32, 32), mat(0xf1dfc4), 0, 0.16, 0));
+  const cap = mesh(new THREE.SphereGeometry(3.8, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2),
+    mat(0xff9ebb, { roughness: 0.5 }), 0, 3.15, 0);
+  cap.scale.y = 0.82;
+  g.add(cap);
+  const rim = mesh(new THREE.TorusGeometry(3.75, 0.3, 10, 40), mat(0xfffaf2), 0, 3.15, 0);
+  rim.rotation.x = Math.PI / 2;
+  g.add(rim);
+  addDots(g, 0xfffaf2, 3.8, 3.15, 0.82, 14, 0.4);
+  g.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 8), mat(0x4caf50), 0, 6.15, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.42, 14, 12), GOLD(), 0, 6.45, 0));
+
+  addDoor(g, 2.55);
+  addWindow(g, -0.98, 1.95, 2.48);
+  addWindow(g, 0.98, 1.95, 2.48);
+
+  // 门口两根拐杖糖柱子
+  for (const sx of [-1, 1]) {
+    const cx = sx * 1.38, cz = 2.9;
+    g.add(mesh(new THREE.CylinderGeometry(0.13, 0.13, 2.5, 12), mat(0xfffaf2), cx, 1.25, cz));
+    for (let i = 0; i < 4; i++) {
+      g.add(mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.24, 12), mat(0xe8383f, { roughness: 0.45 }), cx, 0.4 + i * 0.55, cz));
+    }
+    g.add(mesh(new THREE.TorusGeometry(0.34, 0.13, 10, 18, Math.PI), mat(0xe8383f, { roughness: 0.45 }), cx + 0.34, 2.5, cz));
+  }
+
+  // 招牌: 挂在门左边的一根金横杆上 (吊牌)
+  const armRod = mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.3, 8), GOLD(), -2.7, 2.85, 2.62);
+  armRod.rotation.z = Math.PI / 2;
+  g.add(armRod);
+  g.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.34, 6), GOLD(), -3.25, 2.68, 2.62));
+  const pl = addPlaque(g, '糖果屋', 'pink', 1.9, 0.98);
+  pl.position.set(-3.2, 1.96, 2.62);
+  pl.rotation.z = 0.05;
 }
 
 /** 游乐场: 粉色蘑菇城堡 (主堡 + 四角尖顶小塔 + 垛口矮墙 + 拱门) */
@@ -844,13 +1017,31 @@ function buildCastle(g) {
   }
   g.add(mesh(new THREE.TorusGeometry(1.85, 0.3, 12, 32, Math.PI), pink, 0, 3.4, R));
 
-  // 气球
+  // 两侧米色城墙 (2026-12-28 用户: 「给游乐场再两边加点米色城墙, 现在不太像大型游乐场的大门」)
+  //   从拱门柱外侧往左右伸出去的直墙 + 垛口, 尽头一个小墩 + 粉球 —— 把「门」撑成游乐场入口的轮廓
+  //   ⚠️ 伸出去这段在城堡的圆形障碍圈 (obstacleR 7.0) 外面 → buildPlace 里沿墙补了小圆障碍, 别让人穿墙
+  //   0.2.6: 用户「城墙再画高一点, 长一点」→ 墙高 世界 2.6 米 (= 局部 2.74), 每边伸 18 米 (局部到 x=21.25)
+  for (const sx of [-1, 1]) {
+    const x0 = 2.3, x1 = 21.25, wallH = 2.74, wallT = 0.55;
+    const len = x1 - x0;
+    g.add(mesh(new THREE.BoxGeometry(len, wallH, wallT), cream, sx * ((x0 + x1) / 2), wallH / 2, R));
+    const n = Math.round(len / 0.82);          // 垛口跟着墙长走 (以前写死 8)
+    for (let i = 0; i < n; i++) {
+      const mx = x0 + (i + 0.5) * (len / n);
+      g.add(mesh(new THREE.BoxGeometry(0.46, 0.46, wallT), cream, sx * mx, wallH + 0.23, R));
+    }
+    // 尽头墩子 + 粉球
+    const px = x1 + 0.35;
+    g.add(mesh(new THREE.BoxGeometry(0.95, wallH + 0.95, 0.95), cream, sx * px, (wallH + 0.95) / 2, R));
+    g.add(mesh(new THREE.SphereGeometry(0.38, 16, 12), pink, sx * px, wallH + 0.95 + 0.34, R));
+  }
+
+  // 气球 (系在拱门两根柱子旁边 —— ⚠️ 别挂到蘑菇顶前面: 会被看成「帽子上多了几个彩球」)
   const balloonColors = [0xff8fb1, 0x8fd3ff, 0xffe08a];
   balloonColors.forEach((c, i) => {
-    const bx = -2.4 + i * 2.4, by = 9.2 + (i % 2) * 0.9;
-    g.add(mesh(new THREE.SphereGeometry(0.6, 14, 12), mat(c, { roughness: 0.35 }), bx, by, R - 0.3));
-    const str = mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.4, 6), mat(0xffffff), bx, by - 1.6, R - 0.3);
-    g.add(str);
+    const bx = -3.0 + i * 3.0, by = 5.0 + (i % 2) * 0.7;
+    g.add(mesh(new THREE.SphereGeometry(0.55, 14, 12), mat(c, { roughness: 0.35 }), bx, by, R + 0.7));
+    g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.2, 6), mat(0xffffff), bx, by - 1.5, R + 0.7));
   });
 
   // 招牌: 挂在正面右边的角塔上 (不压拱门)
@@ -862,36 +1053,100 @@ function buildCastle(g) {
   g.add(holder);
 }
 
+let padMat = null;
+/** 门口那块小奶油垫 (让「路 → 门」看着是连上的) */
+function doorPad(approach, scale) {
+  if (!padMat) {
+    padMat = new THREE.MeshStandardMaterial({
+      map: makeCreamTexture(), roughness: 0.9,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+  }
+  const geo = new THREE.CircleGeometry(1.45 * scale, 24);
+  const uv = geo.attributes.uv;
+  for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * 1.6, uv.getY(j) * 1.6);
+  geo.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, padMat);
+  m.position.set(approach.x, 0.075, approach.z);
+  m.receiveShadow = true;
+  scene.add(m);
+}
+
 function buildPlace(p) {
   const g = new THREE.Group();
-  let approachDist = 4.7, obstacleR = 3.6, clickR = 4.1, clickH = 6.4;
+  const scale = p.scale || 1;
+  let approachDist = 4.7, obstacleR = 2.9, clickR = 4.1, clickH = 6.4;
   if (p.kind === 'castle') {
     buildCastle(g);
-    approachDist = 9.5; obstacleR = 7.4; clickR = 7.2; clickH = 11;
+    approachDist = 9.5; obstacleR = 7.0; clickR = 7.2; clickH = 11;
   } else if (p.style === 'mushroom') {
     buildMushroomHouse(g);
     clickH = 6.6;
   } else if (p.style === 'tower') {
     buildTowerHouse(g);
     clickH = 9.4;
+  } else if (p.style === 'cupcake') {
+    buildCupcakeHouse(g);
+    clickH = 7.4;
+  } else if (p.style === 'candy') {
+    buildCandyHouse(g);
+    clickH = 6.6;
   } else {
     buildCakeHouse(g);
     clickH = 7.6;
   }
   const d = faceDir(p);
   g.position.set(p.x, 0, p.z);
-  g.rotation.y = Math.atan2(d.x, d.z);      // 本地 +z (门) 朝 face
+  g.rotation.y = Math.atan2(d.x, d.z) + (p.rot || 0);   // 本地 +z (门) 朝路, 再歪一点点
+  g.scale.setScalar(scale);
   bakeRoot.add(g);
 
-  obstacles.push({ x: p.x, z: p.z, r: obstacleR });
+  obstacles.push({ x: p.x, z: p.z, r: obstacleR * scale });
+  // 城堡两侧新加的米色城墙伸到了圆形障碍圈 (obstacleR 7.0) 外面 → 沿墙补小圆障碍, 别让人穿墙
+  //   局部: 墙在 z=R(6.5)、|x| 2.3~21.6 (含尽头墩子); 世界 = p.x ± wx*scale, p.z + 6.5*scale
+  if (p.kind === 'castle') {
+    const wz = p.z + 6.5 * scale;
+    for (const sx of [-1, 1]) {
+      for (let wx = 2.6; wx <= 22.1; wx += 1.0) {
+        obstacles.push({ x: p.x + sx * wx * scale, z: wz, r: 0.62 });
+      }
+    }
+  }
   const zone = new THREE.Mesh(
-    new THREE.CylinderGeometry(clickR, clickR, clickH, 16),
+    new THREE.CylinderGeometry(clickR * scale, clickR * scale, clickH * scale, 16),
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
-  zone.position.set(p.x, clickH / 2, p.z);
+  zone.position.set(p.x, (clickH * scale) / 2, p.z);
   zone.userData.placeId = p.id;
   scene.add(zone);
   clickables.push(zone);
-  return new THREE.Vector3(p.x + d.x * approachDist, 0, p.z + d.z * approachDist);
+  // 房门点击热点 (2026-12-28, 0.2.9): 只有开了张、且在 PLACES 里写了 doorZ 的店才有。
+  //   · 不能挂在房子 g 上 (g 之后会被 bakeAll 合并掉) → 单独 scene.add, 位置按房子变换算到世界坐标
+  //   · 门热点在房子的圆柱热区【里面】→ 射线会先打中圆柱, 所以 onTap / hitTest 里门命中优先 (findDoorHit)
+  if (p.ready && typeof p.doorZ === 'number') {
+    g.updateMatrixWorld(true);
+    const doorW = g.localToWorld(new THREE.Vector3(0, 1.2, p.doorZ + 0.16));   // 门扇中心 (局部 z 就是 addDoor 那 z)
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(2.05, 2.85, 0.6),                                   // 比门扇 (1.75×2.45) 放大一点, 手机上好点
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    door.position.copy(doorW);
+    door.rotation.y = g.rotation.y;
+    door.scale.setScalar(scale);
+    door.userData.placeId = p.id;
+    door.userData.door = true;
+    scene.add(door);
+    clickables.push(door);
+    doorSpots[p.id] = { x: doorW.x, y: doorW.y, z: doorW.z, yaw: g.rotation.y };
+  }
+  const approach = new THREE.Vector3(p.x + d.x * approachDist * scale, 0, p.z + d.z * approachDist * scale);
+  doorPad(approach, scale);
+  // 近景机位 (点这间房 → 镜头推近看门脸): 焦点在门脸前一点, 相机站路边那一侧
+  //   房子宽 ~2.3r*scale, 竖屏水平视野 38° → dist ≈ 8.4*scale 刚好把门脸框满
+  const look = p.kind === 'castle'
+    ? { x: p.x + d.x * 0.9 * scale, y: 2.2, z: p.z + d.z * 0.9 * scale,
+        yaw: Math.atan2(d.x, d.z), pitch: 0.16, dist: 14 }
+    : { x: p.x + d.x * 0.9 * scale, y: 2.0, z: p.z + d.z * 0.9 * scale,
+        yaw: Math.atan2(d.x, d.z), pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
+  return { approach, look };
 }
 
 // ---------------------------------------------------------------- 喷泉 (带流动的巧克力)
@@ -925,7 +1180,8 @@ function buildFountain() {
     const a = (i / 7) * Math.PI * 2;
     addProp(strawberryGeo, Math.cos(a) * 1.95, Math.sin(a) * 1.95, 0.9, a, 0.7);
   }
-  obstacles.push({ x: 0, z: 0, r: 3.2 });
+  // 障碍圈贴着池沿 (池底 r=2.9): 原来 3.2 太远, 走到旁边看着像隔了一截 —— 用户 2026-12-28「喷泉靠不近」
+  obstacles.push({ x: 0, z: 0, r: 2.95 });
 
   // 巧克力帘子: 贴图往下滚
   flow.tex = makeFlowTexture();
@@ -986,17 +1242,71 @@ function updateFlow(dt, t) {
 
 // ---------------------------------------------------------------- 小道具模板
 
-let strawberryGeo = null, cupcakeGeo = null, caneGeo = null, lollipopGeo = null;
+let strawberryGeo = null, cakeGeo = null, cupcakeGeo = null, caneGeo = null, lollipopGeo = null;
 
-function buildStrawberryTpl(g) {
-  const body = mesh(new THREE.ConeGeometry(0.36, 0.62, 14), mat(0xe8383f, { roughness: 0.5 }), 0, 0.31, 0);
-  body.rotation.x = Math.PI;      // 尖朝下
-  g.add(body);
-  g.add(mesh(new THREE.ConeGeometry(0.26, 0.16, 8), mat(0x4caf50), 0, 0.64, 0));
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    g.add(mesh(new THREE.SphereGeometry(0.03, 5, 4), mat(0xffe08a), Math.cos(a) * 0.24, 0.38, Math.sin(a) * 0.24));
+/** 草莓蛋糕 (参考图路边种着的那种: 巧克力蛋糕 + 奶油夹层 + 顶上一颗草莓) */
+function buildCakeTpl(g) {
+  const choco = mat(0x5a2e1a, { roughness: 0.45 });
+  const whip = mat(0xfffaf2, { roughness: 0.6 });
+  g.add(mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.34, 20), choco, 0, 0.17, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.12, 20), whip, 0, 0.4, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.37, 0.39, 0.3, 20), choco, 0, 0.61, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.1, 20), whip, 0, 0.81, 0));
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    const d = mesh(new THREE.SphereGeometry(0.085, 8, 6), whip, Math.cos(a) * 0.35, 0.75, Math.sin(a) * 0.35);
+    d.scale.set(1, 1.8, 1);
+    g.add(d);
   }
+  const sb = new THREE.Group();
+  buildStrawberryTpl(sb);
+  sb.position.set(0, 0.86, 0);
+  sb.scale.setScalar(0.62);
+  g.add(sb);
+}
+
+/**
+ * 草莓: 旋转体 (尖底圆肩, 见 prof 轮廓) + 5 圈黄籽 + 6 片摊开的绿萼 + 小蒂。
+ * ⚠️ 旧版是个圆锥 + 顶上一顶绿尖帽, 从上面看像「红碗里嵌个绿五边形」——别再用圆锥拼。
+ */
+function buildStrawberryTpl(g) {
+  const prof = [
+    [0.02, 0.0], [0.11, 0.08], [0.20, 0.18], [0.275, 0.30], [0.32, 0.42],
+    [0.33, 0.52], [0.30, 0.60], [0.23, 0.67], [0.13, 0.71], [0.0, 0.73],
+  ];
+  g.add(mesh(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 18),
+    mat(0xe8383f, { roughness: 0.5 })));
+  const rAt = (y) => {
+    for (let i = 1; i < prof.length; i++) {
+      if (y <= prof[i][1]) {
+        const [r0, y0] = prof[i - 1], [r1, y1] = prof[i];
+        return r0 + ((y - y0) / (y1 - y0)) * (r1 - r0);
+      }
+    }
+    return 0;
+  };
+  // 籽: 贴着轮廓撒 5 圈, 稍微浮出来一点
+  const seedMat = mat(0xffe08a, { roughness: 0.6 });
+  [0.15, 0.26, 0.37, 0.48, 0.58].forEach((y, row) => {
+    const n = 6 + (row % 2);
+    const r = rAt(y) + 0.006;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + row * 0.55;
+      g.add(mesh(new THREE.SphereGeometry(0.024, 5, 4), seedMat, Math.cos(a) * r, y, Math.sin(a) * r));
+    }
+  });
+  // 绿萼: 6 片薄叶从顶端往外摊开、尖头微垂
+  const leafMat = mat(0x4caf50, { roughness: 0.6 });
+  for (let i = 0; i < 6; i++) {
+    const lg = new THREE.Group();
+    lg.rotation.y = -(i / 6) * Math.PI * 2;
+    const lf = mesh(new THREE.SphereGeometry(0.1, 6, 4), leafMat, 0.16, 0.70, 0);
+    lf.scale.set(1.6, 0.22, 0.62);
+    lf.rotation.z = -0.32;
+    lg.add(lf);
+    g.add(lg);
+  }
+  g.add(mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.14, 6), leafMat, 0, 0.76, 0));
 }
 
 function buildCupcakeTpl(g) {
@@ -1032,114 +1342,125 @@ const flowerList = [];      // { x, z, s, c, rot }
 const tuftList = [];        // { x, z, s }
 const pearlList = [];       // { x, y, z, s }
 
-function buildProps() {
+/** 小道具模板先建好 (喷泉里的草莓也要用) */
+function initPropTemplates() {
   strawberryGeo = templateGeo(buildStrawberryTpl);
+  cakeGeo = templateGeo(buildCakeTpl);
   cupcakeGeo = templateGeo(buildCupcakeTpl);
   caneGeo = templateGeo(buildCaneTpl);
   lollipopGeo = templateGeo(buildLollipopTpl);
+}
 
+function buildProps() {
   const occupied = [];
-  for (const s of ACTOR_STARTS) occupied.push({ x: s.x, z: s.z, r: 1.3 });
+  for (const s of ACTOR_STARTS) occupied.push({ x: s.x, z: s.z, r: 1.2 });
   const free = (x, z, r) => {
     if (Math.hypot(x, z) > TOWN_RADIUS - 1.5) return false;
     if (Math.hypot(x, z) < PLAZA_R + 0.5) return false;
-    if (distToPaths(x, z) < ROAD_W / 2 + r * 0.6 + 0.3) return false;
+    if (distToPaths(x, z) < ROAD_W / 2 + r * 0.6 + 0.25) return false;
     for (const o of obstacles) if (Math.hypot(x - o.x, z - o.z) < o.r + r) return false;
-    for (const p of places) if (Math.hypot(x - p.approach.x, z - p.approach.z) < 2.2 + r) return false;
+    for (const p of places) if (Math.hypot(x - p.approach.x, z - p.approach.z) < 2.0 + r) return false;
     for (const o of occupied) if (Math.hypot(x - o.x, z - o.z) < o.r + r) return false;
     return true;
   };
   const put = (x, z, r) => occupied.push({ x, z, r });
   const flowerColors = [0xff8fb1, 0xffffff, 0xffe08a, 0xb99cff, 0xffb3c7];
 
+  /** 路边一份: 草莓 / 草莓蛋糕 / 纸杯蛋糕 / 拐杖糖 / 金珠 / 花 / 草丛 */
   const drop = (x, z) => {
     const k = rnd();
-    if (k < 0.30) {
-      const s = 1.3 + rnd() * 0.9;
-      if (!free(x, z, 0.45 * s)) return;
+    if (k < 0.26) {
+      const s = 0.9 + rnd() * 0.5;
+      if (!free(x, z, 0.42 * s)) return;
       addProp(strawberryGeo, x, z, s, rnd() * 6.28);
-      put(x, z, 0.4 * s);
-      petSpots.push({ x, z, kind: '草莓丛' });
+      put(x, z, 0.38 * s);
+      petSpots.push({ x, z, kind: '草莓' });
     } else if (k < 0.44) {
-      const s = 1.0 + rnd() * 0.45;
-      if (!free(x, z, 0.6 * s)) return;
+      const s = 0.78 + rnd() * 0.32;
+      if (!free(x, z, 0.5 * s)) return;
+      addProp(cakeGeo, x, z, s, rnd() * 6.28);
+      put(x, z, 0.46 * s);
+      petSpots.push({ x, z, kind: '草莓蛋糕' });
+    } else if (k < 0.52) {
+      const s = 0.55 + rnd() * 0.25;
+      if (!free(x, z, 0.5 * s)) return;
       addProp(cupcakeGeo, x, z, s, rnd() * 6.28);
-      put(x, z, 0.55 * s);
+      put(x, z, 0.45 * s);
       petSpots.push({ x, z, kind: '纸杯蛋糕' });
-    } else if (k < 0.54) {
-      if (!free(x, z, 0.4)) return;
-      addProp(caneGeo, x, z, 1.1 + rnd() * 0.5, rnd() * 6.28);
-      put(x, z, 0.35);
-    } else if (k < 0.63) {
+    } else if (k < 0.56) {
+      if (!free(x, z, 0.35)) return;
+      addProp(caneGeo, x, z, 0.62 + rnd() * 0.3, rnd() * 6.28);
+      put(x, z, 0.32);
+    } else if (k < 0.68) {
       if (!free(x, z, 0.25)) return;
       const n = 1 + Math.floor(rnd() * 3);
       for (let i = 0; i < n; i++) {
-        pearlList.push({ x: x + (rnd() - 0.5) * 0.9, y: 0.1, z: z + (rnd() - 0.5) * 0.9, s: 0.8 + rnd() * 0.7 });
+        pearlList.push({ x: x + (rnd() - 0.5) * 0.8, y: 0.09, z: z + (rnd() - 0.5) * 0.8, s: 0.7 + rnd() * 0.6 });
       }
       put(x, z, 0.2);
-    } else if (k < 0.82) {
+    } else if (k < 0.86) {
       if (!free(x, z, 0.3)) return;
       const n = 2 + Math.floor(rnd() * 3);
       for (let i = 0; i < n; i++) {
         flowerList.push({
-          x: x + (rnd() - 0.5) * 1.1, z: z + (rnd() - 0.5) * 1.1,
-          s: 1.1 + rnd() * 0.9, c: Math.floor(rnd() * flowerColors.length), rot: rnd() * 6.28,
+          x: x + (rnd() - 0.5) * 1.0, z: z + (rnd() - 0.5) * 1.0,
+          s: 0.9 + rnd() * 0.7, c: Math.floor(rnd() * flowerColors.length), rot: rnd() * 6.28,
         });
       }
       put(x, z, 0.3);
     } else {
       if (!free(x, z, 0.25)) return;
       for (let i = 0; i < 3; i++) {
-        tuftList.push({ x: x + (rnd() - 0.5) * 0.8, z: z + (rnd() - 0.5) * 0.8, s: 0.8 + rnd() * 0.8 });
+        tuftList.push({ x: x + (rnd() - 0.5) * 0.8, z: z + (rnd() - 0.5) * 0.8, s: 0.7 + rnd() * 0.7 });
       }
       put(x, z, 0.25);
     }
   };
 
-  // 路边: 沿着每段路两侧成排摆
+  // 路边: 沿着每段路两侧成排摆 (参考图那样挨着奶油花边)
   for (const [ax, az, bx, bz] of pathSegs) {
     const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
     const ux = dx / len, uz = dz / len, nx = uz, nz = -ux;
-    for (let d = 0.9; d < len; d += 1.05) {
+    for (let d = 0.7; d < len; d += 0.92) {
       for (const side of [-1, 1]) {
-        const off = ROAD_W / 2 + 0.9 + rnd() * 1.5;
+        const off = ROAD_W / 2 + 0.72 + rnd() * 1.5;
         drop(ax + ux * d + nx * off * side, az + uz * d + nz * off * side);
       }
     }
   }
   // 广场一圈
-  for (let i = 0; i < 20; i++) {
-    const a = (i / 20) * Math.PI * 2 + 0.2;
-    const r = PLAZA_R + 1.5 + rnd() * 1.2;
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + 0.2;
+    const r = PLAZA_R + 1.4 + rnd() * 1.1;
     drop(Math.cos(a) * r, Math.sin(a) * r);
   }
   // 路上的金珠 (参考图里路上也有)
   for (const [ax, az, bx, bz] of pathSegs) {
     const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
-    for (let d = 2; d < len - 1; d += 3.2 + rnd() * 3) {
+    for (let d = 2; d < len - 1; d += 2.8 + rnd() * 2.6) {
       const t = d / len;
       pearlList.push({
-        x: ax + dx * t + (rnd() - 0.5) * (ROAD_W - 0.8), y: 0.16,
-        z: az + dz * t + (rnd() - 0.5) * (ROAD_W - 0.8), s: 0.7 + rnd() * 0.5,
+        x: ax + dx * t + (rnd() - 0.5) * (ROAD_W - 0.9), y: 0.16,
+        z: az + dz * t + (rnd() - 0.5) * (ROAD_W - 0.9), s: 0.7 + rnd() * 0.4,
       });
     }
   }
 
-  // 草地里的花 / 草丛
+  // 草地里的花 / 草丛 (场景小了, 数量也少)
   let n = 0, guard = 0;
-  while (n < 300 && guard++ < 4000) {
-    const a = rnd() * Math.PI * 2, r = 9 + rnd() * (TOWN_RADIUS - 11);
+  while (n < 170 && guard++ < 4000) {
+    const a = rnd() * Math.PI * 2, r = 5 + rnd() * (TOWN_RADIUS - 7);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!free(x, z, 0.3)) continue;
-    flowerList.push({ x, z, s: 0.8 + rnd() * 0.9, c: n % flowerColors.length, rot: rnd() * 6.28 });
+    flowerList.push({ x, z, s: 0.75 + rnd() * 0.7, c: n % flowerColors.length, rot: rnd() * 6.28 });
     n++;
   }
   n = 0; guard = 0;
-  while (n < 620 && guard++ < 5000) {
-    const a = rnd() * Math.PI * 2, r = 9 + rnd() * (TOWN_RADIUS - 10);
+  while (n < 380 && guard++ < 5000) {
+    const a = rnd() * Math.PI * 2, r = 5 + rnd() * (TOWN_RADIUS - 6);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (!free(x, z, 0.2)) continue;
-    tuftList.push({ x, z, s: 0.7 + rnd() * 0.9 });
+    tuftList.push({ x, z, s: 0.65 + rnd() * 0.7 });
     n++;
   }
 
@@ -1147,14 +1468,14 @@ function buildProps() {
   const candy = [0xff8fb1, 0x8fd3ff, 0xffe08a, 0xb99cff, 0x9be7a8];
   const lollies = [];
   n = 0; guard = 0;
-  while (n < 14 && guard++ < 600) {
-    const a = rnd() * Math.PI * 2, r = 18 + rnd() * 34;
+  while (n < 9 && guard++ < 600) {
+    const a = rnd() * Math.PI * 2, r = 12 + rnd() * 18;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (!free(x, z, 1.4)) continue;
-    addProp(lollipopGeo, x, z, 0.9 + rnd() * 0.6, rnd() * 6.28);
+    if (!free(x, z, 1.3)) continue;
+    addProp(lollipopGeo, x, z, 0.75 + rnd() * 0.5, rnd() * 6.28);
     lollies.push({ x, z, c: candy[n % candy.length] });
-    obstacles.push({ x, z, r: 0.7 });
-    put(x, z, 1.0);
+    obstacles.push({ x, z, r: 0.6 });
+    put(x, z, 0.9);
     n++;
   }
 
@@ -1385,6 +1706,7 @@ function pushOutOfObstacles(v) {
 
 function walkTo(x, z) {
   if (!owner) return;
+  exitLook();                       // 点地面 → 回到「跟着人」的视角
   const t = new THREE.Vector3(x, 0, z);
   pushOutOfObstacles(t);
   owner.target = t;
@@ -1395,6 +1717,7 @@ function walkTo(x, z) {
 
 function goPlace(place) {
   if (!owner) return;
+  enterLook(place);                 // 点房子 → 镜头推近看门脸 (人同时往门口走)
   owner.target = place.approach.clone();
   owner.stopDist = 0.15;
   owner.pendingPlace = place;
@@ -1461,6 +1784,22 @@ function stepActor(a, dt) {
 
 function arriveAtPlace(place) {
   if (!place.ready) { toast(place.closedText || `${place.name}还没开张`); return; }
+  toast(`正在打开${place.name}…`);
+  postHost({ type: 'mushroom:open', target: place.target, place: place.id });
+}
+
+/**
+ * 点门 = 直接跳沙盒 (2026-12-28, 0.2.9): 不等女娃走到门口, 立刻发 mushroom:open。
+ *   ⚠️ 必须把她「正走去某间店」的 pendingPlace 清掉 —— 不清的话等她走到门口会再发一次 open,
+ *   宿主那边 openTarotRoom() / openCoveWalk() 的语义是「再点一次 = 退出」, 刚开的沙盒会被自己关掉。
+ */
+function jumpIntoPlace(place) {
+  if (!place || !place.ready) return;
+  if (owner) {
+    owner.pendingPlace = null;
+    owner.target = null;
+    owner.moving = false;
+  }
   toast(`正在打开${place.name}…`);
   postHost({ type: 'mushroom:open', target: place.target, place: place.id });
 }
@@ -1597,6 +1936,7 @@ async function handleCommand(cmd) {
     case 'move': {
       const a = actorById(c.who || 'companion');
       if (!a) return fail('no_such_actor');
+      if (a === owner) exitLook();   // AI 把女娃叫走 → 别还怼着房子拍
       const t = c.target || {};
       const tk = String(t.kind || 'tile');
       let dest = null;
@@ -1649,6 +1989,32 @@ async function handleCommand(cmd) {
     }
     case 'petTravel':
       return fail('single_space');           // 小镇就一个空间, 没有「换房」
+    case 'toast':
+      // 宿主借小镇的提示条说话 (2026-12-28): 「你还没有聊天对象」这类出错提示。
+      if (c.text) toast(String(c.text));
+      return { ok: true, state: snapshot() };
+    case 'capture': {
+      // 抓一帧给主 API 看图 (跟 2D 小屋的 capture 一个形状)。
+      // ⚠️ WebGL canvas 默认不保留绘制缓冲 → 必须先 render 再立刻画到 2D canvas 上,
+      //   不然 toDataURL 出来是空的 (用户会看到 AI 说「我看不到画面」)。
+      try {
+        renderer.render(scene, camera);
+        const src = renderer.domElement;
+        const maxSize = Number(c.maxSize) > 0 ? Number(c.maxSize) : 512;
+        const quality = typeof c.quality === 'number' ? c.quality : 0.55;
+        const scale = Math.min(1, maxSize / Math.max(src.width, src.height));
+        const w = Math.max(1, Math.round(src.width * scale));
+        const h = Math.max(1, Math.round(src.height * scale));
+        const out = document.createElement('canvas');
+        out.width = w;
+        out.height = h;
+        const ctx = out.getContext('2d');
+        ctx.drawImage(src, 0, 0, w, h);
+        return { ok: true, state: { ok: true, url: out.toDataURL('image/jpeg', quality), width: w, height: h } };
+      } catch (err) {
+        return fail('capture_failed');
+      }
+    }
     case 'use': case 'enterDoor': case 'travel': case 'companionTravel': case 'houseMap':
       return fail('not_supported_in_town');
     default:
@@ -1658,21 +2024,48 @@ async function handleCommand(cmd) {
 
 // ---------------------------------------------------------------- 镜头
 
+/**
+ * 2026-12-28 (用户: 「人物太小了」「镜头太远拉不近」「点房子能不能看近景」「旅行社门脸看不到」):
+ *   · 默认镜头拉近: 16 米 → 11 米, 俯角 0.4 → 0.36
+ *   · 能真拉近: 缩放下限 7 → 4.5, 上限 30 → 26 (滚轮 / 双指都改「当前正在用的那个视角」)
+ *   · 点房子 → enterLook(place): 镜头平滑推到门口、正对门脸 (近景); 点地面 / 点别处 → exitLook()
+ *   · 视角加了平滑 (view 追目标), 不会一跳一跳
+ */
 const camFocus = new THREE.Vector3(SPAWN.x, 1.4, SPAWN.z);
-let camYaw = 0;            // 0 = 镜头在角色南边 (朝北看)
-let camPitch = 0.4;        // 俯角: 太大就只看得到草地, 看不到房子和天
-let camDist = 17;
+const CAM_NEAR = 4.5, CAM_FAR = 26;
+const camFollow = { yaw: 0, pitch: 0.36, dist: 11 };      // 跟着人走的视角 (用户拖出来的)
+const view = { yaw: 0, pitch: 0.36, dist: 11 };           // 平滑后的实际视角
+let look = null;      // 近景: { placeId, yaw, pitch, dist, x, y, z } | null
+
+function activeView() { return look || camFollow; }
+
+/** 点房子 → 镜头推近看门脸 */
+function enterLook(place) {
+  const lk = place && place.look;
+  if (!lk) return;
+  look = { placeId: place.id, yaw: lk.yaw, pitch: lk.pitch, dist: lk.dist, x: lk.x, y: lk.y, z: lk.z };
+}
+function exitLook() { if (look) look = null; }
 
 function updateCamera(dt) {
   if (!owner) return;
   const k = Math.min(1, dt * 6);
-  camFocus.x += (owner.pos.x - camFocus.x) * k;
-  camFocus.z += (owner.pos.z - camFocus.z) * k;
-  camFocus.y = 1.4;
+  const tx = look ? look.x : owner.pos.x;
+  const ty = look ? look.y : 1.4;
+  const tz = look ? look.z : owner.pos.z;
+  camFocus.x += (tx - camFocus.x) * k;
+  camFocus.y += (ty - camFocus.y) * k;
+  camFocus.z += (tz - camFocus.z) * k;
+  const tv = activeView();
+  view.pitch += (tv.pitch - view.pitch) * k;
+  view.dist += (tv.dist - view.dist) * k;
+  let dy = tv.yaw - view.yaw;
+  dy = Math.atan2(Math.sin(dy), Math.cos(dy));            // 走最近的那边, 别绕 2π
+  view.yaw += dy * k;
   camera.position.set(
-    camFocus.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
-    camFocus.y + Math.sin(camPitch) * camDist,
-    camFocus.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist);
+    camFocus.x + Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist,
+    camFocus.y + Math.sin(view.pitch) * view.dist,
+    camFocus.z + Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist);
   camera.lookAt(camFocus);
 }
 
@@ -1680,8 +2073,8 @@ function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  // 竖屏手机: 视野放宽一点, 不然只能看到一条缝 (70°: 水平视野约 36°)
-  camera.fov = w < h ? 70 : 48;
+  // 竖屏手机: 视野放宽一点, 不然路两边的房子都被切出画面 (74°: 水平视野约 38°)
+  camera.fov = w < h ? 74 : 50;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
@@ -1695,11 +2088,44 @@ const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const pointers = new Map();
 let dragMoved = 0, downAt = 0, pinchStart = 0;
 
+/**
+ * 在射线命中列表里找「正面的门热点」(2026-12-28, 0.2.9)。
+ *   · 门热点在圆柱热区【里面】→ intersectObjects 按距离排序时圆柱排前面, 不能只看 hits[0],
+ *     要把整串扫一遍: 有门命中就优先。
+ *   · 「正面」= (镜头 − 门) · 门朝外的法线 > 0 —— 从房子背面穿过去打中的那扇门不算 (退回老规矩 goPlace)。
+ *   · 门前隔着【别的房子】的圆柱热区时 (圆柱比房子本身胖, 边界会搭到隔壁那间) 不能直接跳 ——
+ *     那一下看着点的到底是前面那栋楼还是后面那扇门? 拿烘好的真布景 (房子/城堡/喷泉) 沿同一条射线
+ *     再射一遍: 有东西比门热点正面还近 = 门被挡住了 → 不算 (退回老规矩 goPlace)。
+ *     门热点正面比它自己那扇门扇/门框都靠前 ≥0.15 米 → 自己家的门不会被误判成"挡住"。
+ *     这趟真布景射线只有「隔着别的房子」才会跑 (普通点门/点房子不走这儿)。
+ */
+function findDoorHit(hits) {
+  let firstZonePlace = null;
+  for (const h of hits) {
+    const ud = h.object.userData;
+    if (!ud.door) { if (firstZonePlace === null) firstZonePlace = ud.placeId; continue; }
+    const spot = doorSpots[ud.placeId];
+    if (!spot) continue;
+    const facing = (camera.position.x - spot.x) * Math.sin(spot.yaw)
+      + (camera.position.z - spot.z) * Math.cos(spot.yaw);
+    if (facing <= 0) continue;
+    if (bakedMeshes.length && firstZonePlace !== null && firstZonePlace !== ud.placeId) {
+      const occ = raycaster.intersectObjects(bakedMeshes, false);
+      if (occ.length && occ[0].distance < h.distance - 0.05) continue;   // 真被前面的房子挡住了
+    }
+    const place = places.find((p) => p.id === ud.placeId);
+    if (place) return { place, spot };
+  }
+  return null;
+}
+
 function onTap(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const hits = raycaster.intersectObjects(clickables, false);
+  const door = findDoorHit(hits);
+  if (door) { jumpIntoPlace(door.place); return; }      // 点门 = 直接跳沙盒
   if (hits.length) {
     const place = places.find((p) => p.id === hits[0].object.userData.placeId);
     if (place) { goPlace(place); return; }
@@ -1714,7 +2140,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (pointers.size === 1) { dragMoved = 0; downAt = performance.now(); }
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
-    pinchStart = Math.hypot(a.x - b.x, a.y - b.y) - camDist;
+    pinchStart = Math.hypot(a.x - b.x, a.y - b.y) - activeView().dist;
   }
 });
 
@@ -1726,12 +2152,14 @@ canvas.addEventListener('pointermove', (e) => {
   if (pointers.size === 1) {
     dragMoved += Math.abs(dx) + Math.abs(dy);
     if (dragMoved > 10) {
-      camYaw -= dx * 0.006;
-      camPitch = Math.min(1.15, Math.max(0.25, camPitch + dy * 0.004));
+      const v = activeView();
+      v.yaw -= dx * 0.006;
+      v.pitch = Math.min(1.15, Math.max(0.25, v.pitch + dy * 0.004));
     }
   } else if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
-    camDist = Math.min(30, Math.max(7, Math.hypot(a.x - b.x, a.y - b.y) - pinchStart));
+    const v = activeView();
+    v.dist = Math.min(CAM_FAR, Math.max(CAM_NEAR, Math.hypot(a.x - b.x, a.y - b.y) - pinchStart));
     dragMoved = 99;
   }
 });
@@ -1749,10 +2177,53 @@ canvas.addEventListener('pointerup', onPointerEnd);
 canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); });
 
 canvas.addEventListener('wheel', (e) => {
-  camDist = Math.min(30, Math.max(7, camDist + e.deltaY * 0.01));
+  const v = activeView();
+  v.dist = Math.min(CAM_FAR, Math.max(CAM_NEAR, v.dist + e.deltaY * 0.015));
 }, { passive: true });
 
 backBtn.addEventListener('click', () => postHost({ type: 'mushroom:closed' }));
+
+// ---------------------------------------------------------------- 聊天 (2026-12-28)
+//
+// 跟 2D 小屋里那条窄输入条一个用法 (room-sandbox/room/room-chat.js):
+//   你打的字 → postHost mushroom:chat → 宿主 handleRoomChat
+//              → 写进 330 主聊天框同一个会话 + 从女娃头顶冒气泡
+//   AI 的话   → 宿主发 say (已在转发白名单) → 从男娃头顶冒气泡
+//   ⚠️ 只做一条窄窄的输入条, 不要消息面板 (用户 2026-12-08 定的规矩)。
+
+function syncChatState() {
+  if (chatSend) chatSend.disabled = !(chatInput && chatInput.value.trim());
+}
+
+function setChatPlaceholder(text) {
+  if (chatInput) chatInput.placeholder = text || CHAT_PLACEHOLDER;
+}
+
+function sendChat() {
+  if (!chatInput) return;
+  const text = chatInput.value.trim();
+  if (!text) return;
+  postHost({ type: 'mushroom:chat', role: 'user', text });
+  chatInput.value = '';
+  syncChatState();
+  setChatPlaceholder('对方正在输入…');
+  // 打完字别让 canvas 抢焦点 (手机上会一直弹键盘)
+  try { chatInput.blur(); } catch (e) { /* noop */ }
+}
+
+if (chatForm) {
+  chatForm.addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
+}
+if (chatInput) {
+  chatInput.addEventListener('input', syncChatState);
+  // 输入条上的点击/触摸别穿到 canvas 上 (否则会被当成「点地面走路」)
+  chatInput.addEventListener('pointerdown', (e) => e.stopPropagation());
+  chatInput.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+  chatInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); sendChat(); }
+  });
+}
+syncChatState();
 
 // ---------------------------------------------------------------- 提示条 / 宿主桥
 
@@ -1774,6 +2245,12 @@ window.addEventListener('message', (e) => {
   const d = e.data || {};
   if (d.type === 'mushroom:init' && d.names) {
     identityNames = { ...identityNames, ...d.names };
+  } else if (d.type === 'mushroom:notice') {
+    // 宿主借小镇的提示条说话 (出错 / 没听清 之类) —— 复用输入框上面的 toast
+    if (d.text) toast(String(d.text));
+  } else if (d.type === 'mushroom:chat' && d.state) {
+    // 宿主说「对方正在输入 / 说完了」→ 改输入框的 placeholder (不加别的 UI)
+    setChatPlaceholder(d.state === 'typing' ? '对方正在输入…' : CHAT_PLACEHOLDER);
   } else if (d.type === 'mushroom:command' && d.id) {
     Promise.resolve(handleCommand(d.cmd || {})).then((r) => {
       postHost({
@@ -1792,9 +2269,71 @@ window.addEventListener('message', (e) => {
 const clock = new THREE.Clock();
 let running = false;
 let elapsed = 0;
+let frameCount = 0;
+
+/**
+ * 「被别的沙盒盖住就停渲染」(2026-12-28, 用户: 「从蘑菇镇点门跳到占卜屋/旅行社之后,
+ *   会停掉蘑菇屋吗? 不然手机遭不住, 返回再渲染」)。
+ *
+ * 为什么需要: 小镇是 iframe, 占卜屋 / 旅行社沙盒是【再盖一层】全屏 iframe ——
+ *   沙盒盖上来以后小镇还在跑 rAF + 每帧 22 万面, 手机等于两个场景一起烧。
+ *   (底下那个 2D 小屋早就在宿主侧睡掉了, 剩下这个 3D 小镇是最后一个还在转的。)
+ *
+ * 怎么判断"我被盖住了": 跟宿主同源 → 能读 `window.frameElement` (我自己那个 iframe)
+ *   和 `parent.document.elementFromPoint(屏幕中心)`。
+ *   · 中心点命中的还是我自己那个 iframe → 我在最上层, 照常渲染
+ *   · 命中的是【别的 iframe】(沙盒) → 被盖住了, 停
+ *   · 命中的是我自己的 DOM (canvas / 输入条) → 我在最上层
+ *   · 单独打开 (没有父页面) / 跨域读不到 → 当作在最上层 (绝不误停)
+ *   ⚠️ 轮询 500ms 就够 (用户从沙盒点返回, 半秒内画面恢复, 感知不到延迟),
+ *      而且【不能只在 frame() 里查】—— 停了之后就没有帧了, 得靠定时器才能醒来。
+ */
+let suspended = false;
+
+function coveredByOtherFrame() {
+  try {
+    const parentWin = window.parent;
+    if (!parentWin || parentWin === window) return false;      // 单独打开 (探针直开 / 新标签)
+    const me = window.frameElement;
+    if (!me) return false;                                     // 拿不到自己 → 不当被盖住
+    const doc = parentWin.document;
+    const el = doc.elementFromPoint(
+      Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2));
+    if (!el) return false;
+    if (el.tagName !== 'IFRAME') return false;                  // 命中的是我自己的 DOM → 我在最上层
+    return el !== me;                                          // 命中别的 iframe → 被盖住了
+  } catch (e) {
+    return false;                                              // 跨域 / 读不到 → 照常渲染
+  }
+}
+
+/** 停掉渲染循环 (画面冻结在最后一帧, 状态都还在) */
+function suspend() {
+  if (suspended || !running) return false;
+  suspended = true;
+  running = false;                    // frame() 下一帧就停, 不再排 rAF
+  return true;
+}
+
+/** 恢复渲染 (用户从沙盒返回) */
+function resume() {
+  if (!suspended) return false;
+  suspended = false;
+  running = true;
+  clock.start();                      // 重置 delta —— 不然醒来第一帧 delta = 睡了多久那么大
+  requestAnimationFrame(frame);
+  return true;
+}
+
+// 500ms 一次看一眼「我是不是被盖住了」。停着的时候也照查 (要靠它醒来)。
+setInterval(() => {
+  if (coveredByOtherFrame()) suspend();
+  else resume();
+}, 500);
 
 function frame() {
   if (!running) return;
+  frameCount++;
   // ⚠️ dt 上限放到 0.2: 之前卡 0.05, 慢机器 (软件渲染/老手机) 上小人直接变慢动作。
   const dt = Math.min(0.2, clock.getDelta());
   elapsed += dt;
@@ -1809,11 +2348,12 @@ function frame() {
 
 async function start() {
   resize();
+  initPropTemplates();
   buildGround();
   buildRoads();
   for (const p of PLACES) {
-    const approach = buildPlace(p);
-    places.push({ ...p, approach });
+    const { approach, look } = buildPlace(p);
+    places.push({ ...p, approach, look });
   }
   buildFountain();
   buildProps();
@@ -1823,9 +2363,16 @@ async function start() {
   for (const a of actors) animateActor(a, 0);
   updateCamera(0.016);
   updateFlow(0.016, 0);
+  // 2026-12-28 降负 ②: 阴影只烘一次 —— 投影者全是静态的 (房子/城堡/喷泉/花草,
+  //   角色是 Sprite 不投影; 喷泉流动只改贴图偏移, 不动几何) → 以前 shadowMap.autoUpdate
+  //   默认 true, 每帧白跑一趟 ~22 万面的深度图。这里关掉自动 + needsUpdate 一次:
+  //   下一帧 render 时烘一遍 (three 烘完自己把 needsUpdate 置回 false), 之后一帧都不重算。
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
 
   running = true;
+  suspended = false;
   clock.start();
   requestAnimationFrame(frame);
   loadingEl.classList.add('done');
@@ -1837,25 +2384,50 @@ window.__town = {
   version: VERSION,
   scene, camera, renderer, actors, places, obstacles, petSpots, flow,
   walkTo, goPlace, toast, showBubble,
+  /** 探针用: 手动停 / 恢复渲染循环 (跟「被沙盒盖住」走的是同一对函数) */
+  suspend, resume,
+  /** 探针用: 现在算不算被别的 iframe 盖住 */
+  coveredByOtherFrame,
   /** 探针 / 调试: 走一遍命令通道 (跟宿主转发进来的是同一条路) */
   command: (cmd) => handleCommand(cmd),
-  /** 探针用: 直接摆镜头 (截图看近景) */
+  /** 探针用: 直接摆镜头 (截图看近景) —— 会退出近景模式, 改的是「跟着人」那套视角 */
   setCam(o = {}) {
-    if (typeof o.yaw === 'number') camYaw = o.yaw;
-    if (typeof o.pitch === 'number') camPitch = o.pitch;
-    if (typeof o.dist === 'number') camDist = o.dist;
+    look = null;
+    if (typeof o.yaw === 'number') camFollow.yaw = o.yaw;
+    if (typeof o.pitch === 'number') camFollow.pitch = o.pitch;
+    if (typeof o.dist === 'number') camFollow.dist = o.dist;
+  },
+  /** 探针用: 模拟滚轮 / 双指缩放 (改当前视角的 dist, 夹在 [CAM_NEAR, CAM_FAR]) */
+  zoom(delta) {
+    const v = activeView();
+    v.dist = Math.min(CAM_FAR, Math.max(CAM_NEAR, v.dist + delta));
+    return v.dist;
   },
   state() {
     return {
       running,
+      /** 被别的沙盒盖住 → 渲染循环停了 (画面冻结, 状态都还在; 露出来会自动恢复) */
+      suspended,
+      /** 现在是不是「近景看某间房」(点房子 → 门脸近景), 没在近景就是 null */
+      lookingAt: look ? look.placeId : null,
+      cam: { yaw: +view.yaw.toFixed(3), pitch: +view.pitch.toFixed(3), dist: +view.dist.toFixed(2) },
       owner: owner ? { x: owner.pos.x, z: owner.pos.z, moving: owner.moving, dir: owner.dir } : null,
+      /** 女娃脚底下是不是奶油路 (不是草地) —— 用户 2026-12-28: 「一点开就要站在路面上」 */
+      ownerOnRoad: owner ? (Math.hypot(owner.pos.x, owner.pos.z) <= PLAZA_R
+        || distToPaths(owner.pos.x, owner.pos.z) <= ROAD_W / 2) : false,
       actors: actors.map((a) => ({ role: a.role, x: a.pos.x, z: a.pos.z, moving: a.moving, dir: a.dir })),
       places: places.map((p) => ({ id: p.id, name: p.name, ready: p.ready, kind: p.kind, ax: p.approach.x, az: p.approach.z })),
+      /** 房门热点 (2026-12-28, 0.2.9): 只有开了张的店有; x/y/z = 门热点世界中心, nx/nz = 门朝外的方向 */
+      doors: Object.entries(doorSpots).map(([id, s]) => ({
+        id, x: s.x, y: s.y, z: s.z, nx: Math.sin(s.yaw), nz: Math.cos(s.yaw),
+      })),
       names: identityNames,
       outfits: outfitActive,
       overrides: overrideUrls.size,
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
+      /** 渲染了多少帧 (探针用: 停了就冻结) */
+      frames: frameCount,
       petSpots: petSpots.length,
       flowers: flowerList.length,
       tufts: tuftList.length,
@@ -1863,12 +2435,14 @@ window.__town = {
       props: [...propBatches.values()].reduce((n, l) => n + l.length, 0),
     };
   },
-  /** 探针用: 这一下点在屏幕上会命中什么 (门热区 / 地面 / 什么都没有) —— 不改状态 */
+  /** 探针用: 这一下点在屏幕上会命中什么 (房门热点 / 房子圆柱热区 / 地面 / 什么都没有) —— 不改状态 */
   hitTest(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
     const hits = raycaster.intersectObjects(clickables, false);
+    const door = findDoorHit(hits);
+    if (door) return { kind: 'door', placeId: door.place.id, n: hits.length };
     if (hits.length) return { kind: 'place', placeId: hits[0].object.userData.placeId, n: hits.length };
     const pt = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(groundPlane, pt)) return { kind: 'ground', x: pt.x, z: pt.z };

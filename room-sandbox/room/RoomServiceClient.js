@@ -194,7 +194,10 @@ async function readFlowerBoxStatus() {
   }));
   const out = {};
   pairs.forEach(([id, plot, crops]) => {
-    const st = catalog.plotStatus(crops, plot ? plot.state : "idle", Date.now(), 0);
+    // 🔴 2026-12-28: 补上第 5 个参数 (plotLabel) —— 以前没传, plotStatus 默认
+    //   自称「菜畦」, 于是 AI 的提示词里写着「菜畦里的玫瑰渴了」(花箱里种的是花)。
+    //   AI 看到「菜畦」会去菜畦那儿浇水, 花箱一直没人管。
+    const st = catalog.plotStatus(crops, plot ? plot.state : "idle", Date.now(), 0, "花箱");
     st.plotId = id;
     out[id] = st;
   });
@@ -1027,9 +1030,20 @@ export class RoomServiceClient {
           petInteractions,
           // 2026-12-19: 菜畦是【有状态的】家具 —— 只有它带 status
           // 2026-12-21 S4: 花箱也是 (三个独立箱子, 每个 2 个坑)
+          // 🔴 2026-12-28 用户实测:「花需要浇水不会去浇, 就算让他浇, 他也只能按着
+          //    一个箱子浇水, 不知道哪些箱子需要浇」。
+          //    真根因: readFlowerBoxStatus() 返回的是【id -> status 的字典】
+          //    ({ 'garden-flower-box-h1': {...}, ... }), 而这里把【整个字典】
+          //    塞给了每一件花箱的 status 字段 —— 于是 f.status.hasCrop /
+          //    f.status.urgentAction / f.status.message 全是 undefined,
+          //    宿主那边 if (!f.status.hasCrop) continue; 直接把四个箱子全跳过
+          //    → AI 的提示词里【一个字都没有花箱】→ 永远不会去浇水。
+          //    修法: 取这个箱子自己那一份 (flowerStatus[item.id])。
           status: item.id === VEG_PLOT_ID
             ? vegStatus
-            : (FLOWER_BOX_IDS.indexOf(item.id) >= 0 ? flowerStatus : null),
+            : (FLOWER_BOX_IDS.indexOf(item.id) >= 0
+              ? ((flowerStatus && flowerStatus[item.id]) || null)
+              : null),
         });
       }
       const doors = (initial.doors ?? []).map((door) => ({

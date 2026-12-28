@@ -445,6 +445,45 @@
    * @param {{flowers?:string[], by?:'user'|'ai', byName?:string}} opts
    * @returns {Promise<{ok:boolean, rec?:object, error?:any}>}
    */
+  /**
+   * AI 那条路: 场景层把 arrange 递过来 (RoomScene.runFurnitureSideEffect)。
+   *
+   *   🔴 2026-12-28 用户实测:「在房间里让他去插花也插不了了, 说了几次都没生成
+   *      新的花, 也不知道是他没发插花命令, 还是生图失败」。
+   *      真根因: 这个函数【以前根本不存在】—— 命令没人接, 所以 AI 发一百遍
+   *      也只会摆个「插花」的姿势, 一张新花束都生成不出来。
+   *
+   *   detail.flowers = AI 报的品种清单 (["flower_rose_gold", ...]);
+   *     没带就退回「面板里勾选的那几种」。
+   *
+   *   ⚠️ 失败一定要【留个看得见的话】: 以前失败只弹面板里的 toast, 用户人不在
+   *      花瓶面板前就完全不知道发生了什么 (「也不知道是没发命令还是生图失败」)。
+   *      现在场景里也发一条 publishNotice。
+   */
+  function onFurnitureAction(detail) {
+    if (!detail) return;
+    if (detail.furnitureId !== VASE_ID) return;
+    if (String(detail.interaction || '') !== 'arrange') return;
+    var sceneRef = detail.scene || hostScene();
+    var actor = detail.actor || null;
+    var who = (actor && actor.state && actor.state.displayName) || companionName() || '他';
+    var flowers = (Array.isArray(detail.flowers) && detail.flowers.length) ? detail.flowers : null;
+    arrange({ by: 'ai', flowers: flowers, byName: who }).then(function (r) {
+      if (r && r.ok) return;
+      var msg = '';
+      if (r && r.reason === 'empty') msg = '没有选花';
+      else if (r && r.reason === 'busy') msg = '正在插另一束';
+      else if (r && r.reason === 'no_store') msg = '库存库没连上';
+      else if (r && r.reason === 'no_image') msg = '生图通道没加载（刷新一下页面）';
+      else msg = (r && r.error && r.error.message) ? r.error.message : '生图失败';
+      if (sceneRef && typeof sceneRef.publishNotice === 'function') {
+        sceneRef.publishNotice(who + ' 插花没成：' + msg);
+      }
+      // 顺手写进控制台, 方便对照
+      console.warn('[花瓶] AI 插花失败:', msg);
+    });
+  }
+
   function arrange(opts) {
     var o = opts || {};
     var keys = (Array.isArray(o.flowers) && o.flowers.length) ? o.flowers : Object.keys(selected);
@@ -461,12 +500,25 @@
 
     busy = true;
     updateGo();
-    if (els.body) {
-      var mask = document.createElement('div');
-      mask.className = 'vs-empty';
-      mask.id = 'vs-busy';
-      mask.textContent = '正在画花…（大概十几秒）';
-      els.body.appendChild(mask);
+    // 🔴 2026-12-28 用户实测:「让他去插花也插不了了, 说了几次都没生成新的花」。
+    //    真根因: 这里以前写的是 if (els.body) —— AI 那条路【根本不会打开花瓶面板】,
+    //    els 是 null → 读 null.body 直接抛 TypeError。
+    //    而 busy 在上一行已经置 true 了, 这个异常又不在 Promise 链里 → 永远没人还原,
+    //    于是【之后每一次插花都被判成「正在插另一束」】, 一次都插不成。
+    //    修法: ① 判 els 本身 ② 这段包 try/catch, 保证 busy 一定被还原。
+    try {
+      if (els && els.body) {
+        var mask = document.createElement('div');
+        mask.className = 'vs-empty';
+        mask.id = 'vs-busy';
+        mask.textContent = '正在画花…（大概十几秒）';
+        els.body.appendChild(mask);
+      }
+    } catch (e) {
+      busy = false;
+      updateGo();
+      console.warn('[花瓶] 画「正在画花」占位失败, 插花中止:', e);
+      return Promise.resolve({ ok: false, error: e });
     }
 
     // 1) 先看库存够不够（不够就一个都不动）
@@ -511,7 +563,17 @@
       busy = false;
       var mask = document.getElementById('vs-busy');
       if (mask && mask.parentNode) mask.parentNode.removeChild(mask);
-      showToast('插花没成：' + ((err && err.message) || err));
+      var msg = (err && err.message) || String(err || '');
+      showToast('插花没成：' + msg);
+      // 2026-12-28 用户:「生图失败能不能留个报错在那啊」——
+      //   toast 只在面板里, 人不在面板前就看不见。AI 那条路【同时在场景里播报一条】。
+      if (o.by === 'ai') {
+        var sc = hostScene();
+        if (sc && typeof sc.publishNotice === 'function') {
+          sc.publishNotice((o.byName || '他') + ' 插花没成：' + msg);
+        }
+        console.warn('[花瓶] AI 插花失败:', msg);
+      }
       updateGo();
       return { ok: false, error: err };
     });
@@ -723,6 +785,7 @@
     isOpen: isOpen,
     reload: load,
     arrange: arrange,
+    onFurnitureAction: onFurnitureAction,
     restore: restore,
     onRoomReady: onRoomReady,
     flowerName: flowerName,

@@ -5908,7 +5908,139 @@
 //   ⚠️ CACHE_VERSION 必须 bump: garden-store / room-fishpond / room-host /
 //     room-sandbox/index.html 都在预缓存清单里。
 //   验: _reports/probe_fishing_stuck.mjs + _reports/probe_fishing_ai_stuck.mjs。
-const CACHE_VERSION = 'v0.2.378.0';
+// v0.2.379.0 (2026-12-28): 蘑菇小镇大改 (用户看完第一版截图后的两轮要求)。
+//   ① 沿路一条街: 5 间小房子左右错落 (占卜屋=红橙蘑菇顶 / 烘焙坊=巧克力淋面蛋糕房 /
+//      旅行社=奶油尖顶塔 / 冒险馆=纸杯蛋糕房 / 糖果屋=粉蘑菇+拐杖糖), 路尽头是
+//      粉色蘑菇城堡 (游乐场)。房子一律朝路, x/z 都不等距。
+//   ② 人物出生【就在奶油路正中】; 路铺到镜头背后; 路两侧是挤出来的奶油花边;
+//      路边种草莓 / 草莓蛋糕 / 纸杯蛋糕 / 拐杖糖 / 金珠 / 花 / 草。
+//   ③ 地面换成带草叶的贴图; 喷泉加流动的巧克力 (帘子贴图往下滚 + 水滴 + 池面漩涡)。
+//   ④ 招牌不再挂门头: 雕花牌 (扇贝边 + 卷草纹 + 金钉), 六处放的位置各不相同
+//      (立牌 / 两杆之间 / 墙上侧面 / 靠地 / 吊牌 / 城堡角塔)。
+//   ⑤ 男娃 / 猫【不跟班】, 改 AI 控制 (跟 2D 小屋一个规矩):
+//      · mushroom-town/town.js: 命令通道 (move / say / stop / petWander / petCome /
+//        state / describe / identity) + 头顶气泡 (DOM)。
+//      · modules/mushroom-town-host.js: mushroom:command 转发 → global.mushroomTownRequest。
+//      · modules/room-host.js: requestCommand 入口加【白名单转发】—— 小镇开着才转,
+//        只转 move / say / stop / petWander / petCome;
+//        state / describe / houseMap / use 照旧发给 2D 小屋 (提示词上下文 / 做菜不能断)。
+//   ⑥ 场景收小 (可走半径 56→32), 视口 70°→74°、镜头 17→18。
+//   ?v= bump: 宿主 index.html 里 mushroom-town-host.js?v=0.2.0、room-host.js?v=0.4.36;
+//     沙盒 index.html 里 town.js?v=0.2.0。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html / room-host.js / mushroom-town-host.js /
+//     mushroom-town/index.html / mushroom-town/town.js 都在预缓存清单里。
+// v0.2.380.0 (2026-12-28): 蘑菇小镇看图修 (town.js 0.2.0→0.2.2)。
+//   ① 草莓造型: 原来是「圆锥 + 顶上一顶绿尖帽」, 从上面看像红碗里嵌了个绿五边形
+//      → 改成旋转体 (LatheGeometry 尖底圆肩) + 5 圈黄籽 + 6 片摊开的绿萼 + 小蒂。
+//   ② 烘焙坊 (蛋糕房) / 纸杯蛋糕房 顶上那颗大草莓原来是 scene.add(top) 挂在
+//      世界原点 —— 悬在喷泉上空 (城堡前那团红东西就是它) → 改回挂房子自身,
+//      加 noBake (烘焙只认材质单色, 会把草莓的顶点色抹掉)。
+//   ③ 烘焙坊横幅牌: 文字改对 (原来写成「冒险馆」) + 朝向改朝路 (原来背对道路,
+//      从路上只看到一块空奶油背板); 奶油路压进广场 0.8 米, 补掉路和广场间的绿草缝。
+//   ④ 镜头 (town.js 0.2.3): 默认 16→11 米、俯角 0.4→0.36; 缩放范围 7~30 → 4.5~26;
+//      点房子 → 镜头推近看门脸近景 (enterLook), 点地面 / AI 叫走 → 回到跟人视角;
+//      视角平滑过渡; 喷泉障碍 3.2→2.95 (能贴到池边); 提示条补「点房子看近景 · 双指/滚轮缩放」。
+//   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.3; 宿主 index.html 里 mushroom-town-host.js?v=0.2.3。
+// v0.2.383.0 (2026-12-28): 蘑菇小镇 (town.js 0.2.4) —— 游乐场大门两边各加一道米色城墙。
+//   ⑤ 用户: 「可以给游乐场再两边加点米色城墙吗? 现在不太像大型游乐场的大门」
+//      → buildCastle 在拱门柱外侧加直墙 + 垛口 + 尽头小墩粉球 (局部 |x| 2.3~10.2, z=R 6.5);
+//        墙伸到了城堡圆形障碍圈 (obstacleR 7.0) 外面 → buildPlace 沿墙补小圆障碍 (r 0.62), 不能穿墙。
+//   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.4; 宿主 index.html 里 mushroom-town-host.js?v=0.2.4。
+// v0.2.384.0 (2026-12-28): 蘑菇小镇 (town.js 0.2.5) —— 人物贴图放大: CHAR_HEIGHT 1.9 → 2.4 米
+//   ⑥ 用户: 「能不能把人物贴图再放大一点, 现在人看着太小了」→ 选了「2.4 米 (屏幕约 135px)」那一档。
+//      sprite 尺寸 / 头顶气泡高度都跟着 CHAR_HEIGHT 走, 只改一个常量。
+//   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.5; 宿主 index.html 里 mushroom-town-host.js?v=0.2.5。
+// v0.2.385.0 (2026-12-28): 蘑菇小镇 (town.js 0.2.6) —— 城墙加高加长。
+//   ⑦ 用户: 「城墙再画高一点, 长一点」→ 选的是「高 2.6 米 / 每边 18 米」那一档:
+//      buildCastle 的 wallH 1.95→2.74 (局部, ×0.95=2.6 米)、x1 9.4→21.25 (每边伸 18 米)、
+//      垛口数改成跟着墙长走 (Math.round(len/0.82)); buildPlace 沿墙小圆障碍同步伸到 |x|22.1。
+//   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.6; 宿主 index.html 里 mushroom-town-host.js?v=0.2.6。
+// v0.2.386.0 (2026-12-28): 蘑菇小镇 —— AI 男娃 / 猫 / 后台巡视 都知道镇上的地点。
+//   ⑧ 用户: 「把这两件事补了, 让AI男娃和宠物都知道这些地点, 后台巡视也加入这些地点」
+//      (上一轮的结论: 小镇的 move 通道通了, 但 state/describe 不转发 → 提示词里一个小镇地点都没有)
+//   · modules/room-host.js:
+//       - 新增小镇现状缓存 (refreshTownState): 开着时单独向小镇要一次 state
+//         (地点 id/名字/开没开张/坐标 + 三个人站位) —— 小屋那边的 state/describe/houseMap 一个字不动。
+//       - buildSceneContext 加「## 蘑菇小镇」段: 地点清单 + 谁在哪 + move(place_id) 的写法;
+//         开着时把「你现在在**花园**」改成「你人现在在蘑菇小镇」。
+//       - 规则层加 COMPANION_TOWN_WORDS (占卜屋/烘焙坊/旅行社/冒险馆/糖果屋/游乐场),
+//         只在小镇开着时认; 认出来 → move + place_id (不再发 2D 的 enter)。
+//       - 新增对外: gardenRoomTownStatus / gardenRoomTownText / gardenRoomMatchTownPlace /
+//         gardenRoomTownPlaceName (猫和巡视共用同一份, 别各写一套词表)。
+//   · modules/mushroom-town-host.js: 开/关时在 window 上派发 mushroom-town:ready / :closed
+//       —— 以前上下文只在 room:ready + TTL 时刷, 一进小镇 AI 还以为自己在花园。
+//   · modules/room-proactive.js (男娃巡视): formatSelfState 小镇优先; 巡视提示词允许
+//       「去镇上某个地点」作为这一轮的事 (move + place_id); 播报说「走到占卜屋门口」。
+//   · modules/room-pet-proactive.js (猫): petRoomContext 带小镇段; 用户说「去占卜屋」
+//       → move(who:'pet'); 巡视在小镇开着时改成带它去镇上某个地点。
+//   · modules/room-action-directive.js: move 的 target 放行 kind:'place'
+//       —— 以前只放 furniture / character / tile, AI 写小镇地点会被【整条丢掉】(不报错, 人不动)。
+//   ?v= bump: 宿主 index.html 里 room-host.js?v=0.4.37 / mushroom-town-host.js?v=0.2.7 /
+//             room-proactive.js?v=0.3.13 / room-pet-proactive.js?v=0.2.10 /
+//             room-action-directive.js?v=0.1.3。
+// v0.2.387.0 (2026-12-28): 蘑菇小镇 —— ① 小镇里能跟 AI 聊天 (写回主聊天框) ② 「过来 / 回花园」在镇上也能用。
+//   ⑨ 用户: 「在小镇里, 可以像在2D房里一样, 用户和AI聊天吗? 聊天的内容能写回主聊天框吗」
+//      + 「在小镇里喊『过来』他不会动; 『回花园』也一样。要不要一起补?」
+//   · mushroom-town/index.html + town.js (0.2.7): 底下加一条窄输入条 (跟小屋那条一个用法),
+//       打字 → mushroom:chat; 新增 capture (抓一帧给主 API 看图) / toast (宿主借提示条说话)。
+//   · modules/mushroom-town-host.js: mushroom:chat → room-host 的 handleRoomChat (同一个函数);
+//       对外 townNotice / townChatState / townCapture。
+//   · modules/room-host.js: 导出 gardenRoomSendChat; notifyRoom 在小镇开着时改走小镇提示条
+//       (2D 那条被盖在下面, 用户看不见 = 看起来「没反应」); capture 进转发白名单;
+//       规则层加 leaveTown (回花园) / moveToOwner (过来); 聊天时推「对方正在输入」。
+//   · modules/room-pet-proactive.js: 猫在小镇里「过来」→ move(character owner)。
+//   ?v= bump: 宿主 index.html 里 room-host.js?v=0.4.38 / mushroom-town-host.js?v=0.2.8 /
+//             room-pet-proactive.js?v=0.2.11; 沙盒 index.html 里 town.js?v=0.2.7。
+// v0.2.388.0 (2026-12-28): 蘑菇小镇降负 (用户选的 3 项 —— 「小镇是2D小屋同一个世界」, 不另开入口)。
+//   ① 小镇开着时 2D 小屋的渲染循环睡掉 (modules/room-host.js):
+//        sleepRoomLoop / wakeRoomLoop —— 直接让 Phaser 的 TimeStep 睡觉 (loop.pause → loop.sleep,
+//        raf.stop() 一帧都不画); 回花园时 loop.resume → loop.wake (resume 先 resetDelta,
+//        醒来第一帧 delta 不会爆)。触发点: mushroom-town:ready / :closed 两个事件 +
+//        room:ready 里「小镇已经开着」的兜底 (人蹲在小镇里时猫的巡视 ensureGardenRoom
+//        会把隐藏小屋拉起来 → 立刻睡回去)。state / describe / houseMap 直接读 RoomServiceClient
+//        的数据, 睡了照常能拉。
+//   ② 阴影只烘一次 (mushroom-town/town.js 0.2.8): shadowMap.autoUpdate=false + needsUpdate=true 一次
+//        (投影者全是静态布景; 角色是 Sprite 不投影) → 每帧少一整趟约 22 万面的深度图。
+//   ③ 手机像素比上限 2 → 1.5 (触屏设备走 1.5, 桌面保留 2) → 手机上像素量少约 44%。
+//   ?v= bump: 宿主 index.html 里 room-host.js?v=0.4.39; 沙盒 index.html 里 town.js?v=0.2.8。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html / room-host.js / mushroom-town/index.html /
+//     mushroom-town/town.js 都在预缓存清单里。
+// v0.2.389.0 (2026-12-28): 蘑菇小镇 —— 旅行社 / 占卜屋的【房门】点了直接跳对应沙盒 (town.js 0.2.9)。
+//   用户: 「给旅行社小屋房门加点击热点, 点就跳转旅行社沙盒; 占卜屋房门也加点击跳转占卜屋沙盒」。
+//   · buildPlace: 开了张且在 PLACES 里写了 doorZ 的店 (tarot 2.55 / travel 2.35) 各建一块门热点盒子
+//     (跟门一样跟着房子走, 2.05×2.85×0.6, 比门扇放大一点好点; 不能挂进 g —— 会被 bakeAll 合并掉)。
+//   · 门热点在房子的圆柱热区【里面】→ onTap / hitTest 走 findDoorHit: 扫整串命中, 门优先,
+//     但镜头得在门正面那侧 (从房子背面穿过去打中的门不算)。
+//   · 点门 = jumpIntoPlace: 立刻发 mushroom:open (不等女娃走到门口), 并清掉她正走着的 pendingPlace
+//     (不清的话到门口会再发一次 open → 宿主 openTarotRoom/openCoveWalk「再点一次=退出」会把刚开的关掉)。
+//     点房子其它地方 = 老规矩 (近景 + 走过去 + 到门口才开)。
+//   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.9。
+//   同一批还补了一条 (用户: 「点了跳沙盒之后会停掉蘑菇屋吗? 不然手机遭不住, 返回再渲染」):
+//     town.js 每 500ms 查一次「屏幕中心是不是被别的 iframe 盖住了」(同源读 window.frameElement +
+//     parent.document.elementFromPoint), 被占卜屋 / 旅行社沙盒盖住就 suspend (停 rAF, 画面冻结,
+//     状态全留), 露出来自动 resume (clock.start 重置 delta)。以前沙盒盖上来小镇还在满速跑
+//     22 万面 —— 手机上等于两个场景一起烧。单独打开 / 跨域读不到时一律当作最上层, 绝不误停。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html / mushroom-town/town.js 在预缓存清单里。
+//   同一批发布里还有【花园小屋】那批 (另一个窗口改的, 一起发):
+//   · 贴图按房间加载 (新增 room-sandbox/room/assets/room-v2/config/room-textures.json 映射表)
+//     + 大图动作帧按需加载: preload 不再一次装 94 张家具图 + 6 张双人图 (原来 166MB 常驻显存)。
+//     映射表取不到时 RoomScene 退回「加载全部贴图」的老行为, 房间照样完整。
+//   · 「动画在相机外就跳过」: 鱼池 / 三个花箱 / 菜畦 / 秋千 / 路灯光晕在画面外时不再算
+//     (RoomScene 新增 spriteInCameraView / rectInCameraView)。
+//   · 家具动作加「到点自动起身」兜底, 防止一坐就是几小时。
+//   · 修 AI 插花: room-vase.onFurnitureAction 以前【根本不存在】(命令没人接) +
+//     arrange() 里 els 为 null 时 busy 卡死 → 之后每次都被判「正在插另一束」。
+//   · 修花箱: RoomServiceClient 把整个 id→status 字典塞给每件家具的 status 字段
+//     → AI 提示词里一个字都没有花箱; formatFarmStatus 遇到第一件就 return → 只报一个箱子。
+//   · 修花箱成熟提示: 以前要「全部坑都熟」才提示, 现在「有一棵熟」就提示。
+//   · 修「退回主聊天框后 AI 不干活」: 隐藏的小屋 iframe 以前缩成 1×1 px, Phaser 跟着 resize,
+//     换房 + 走路全废 → 改成保持 100% 尺寸只挪到屏幕外 (-9999px); 换房失败不再静默。
+//   ⚠️ 这批里 RoomServiceClient.js / room-swing.js / room-vegplot.js 在下面预缓存清单里
+//     → 同样靠这次 CACHE_VERSION bump 刷新; 其余靠 room-sandbox/index.html 里的 ?v= 走 network-first。
+//     (⚠️ room-flowerplot / room-fishpond / room-swing / room-vegplot / room-garden-night /
+//       RoomServiceClient 的 ?v= 号这次没跟着内容 bump —— 带 ?v= 就是 network-first,
+//       所以照样拿得到新代码, 只是版本号没体现改动。)
+const CACHE_VERSION = 'v0.2.389.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

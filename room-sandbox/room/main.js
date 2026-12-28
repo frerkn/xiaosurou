@@ -1,4 +1,4 @@
-import { RoomScene } from "./scenes/RoomScene.js?v=pose126";
+import { RoomScene } from "./scenes/RoomScene.js?v=pose127";
 import { RoomServiceClient } from "./RoomServiceClient.js?v=store17";
 
 const Phaser = globalThis.Phaser;
@@ -60,6 +60,12 @@ const RUNTIME_CONFIG_URLS = {
   // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画; 缩到 0.8 -> v=pose32
   // 2026-12-10: 双人泡澡 GIF -> 3x3 多帧大图条目 (bathtub/bathe), 走标准 spritesheet 动画; 缩到 0.72 -> v=pose33
   actionPack: "room/assets/room-v2/config/action-pack.json?v=pose42",
+  // 🔴 2026-12-28 新增「房间 → 贴图」映射表 (按房间加载改造用)。
+  //   preload() 以前一次性 load 全部 94 张家具贴图 + 6 张双人图 (166MB 常驻显存),
+  //   现在只装起始房间的, 切房时按这张表补。
+  //   表由 _reports/build_room_textures.mjs 生成 (改家具/房间数据后要重新生成)。
+  //   → v=room1
+  roomTextures: "room/assets/room-v2/config/room-textures.json?v=room1",
   roomBundle: "room/data/bundle.json",
 };
 const ACTIVITY_LABELS = {
@@ -422,11 +428,20 @@ if (!Phaser) {
 }
 
 async function loadRuntimeConfig() {
+  // 🔴 2026-12-28: 单个配置取不到 → 只丢那一个, 不让整间房起不来。
+  //   以前是 Promise.all + 直接 throw, 任何一个 404/网络断 → 整间房白屏。
+  //   room-textures.json (按房间加载的映射表) 尤其危险: 它拿不到时
+  //   RoomScene 会退回「加载全部贴图」的老行为 (见 roomTexturesFor), 至少房间是完整的。
   const entries = await Promise.all(
     Object.entries(RUNTIME_CONFIG_URLS).map(async ([key, url]) => {
-      const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) throw new Error(`${url} returned ${response.status}`);
-      return [key, await response.json()];
+      try {
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error(`${url} returned ${response.status}`);
+        return [key, await response.json()];
+      } catch (error) {
+        console.warn(`[room] 配置加载失败, 该项留空: ${url}`, error);
+        return [key, null];
+      }
     }),
   );
   return Object.fromEntries(entries);

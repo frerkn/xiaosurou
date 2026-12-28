@@ -20,6 +20,29 @@ const PWA_VIEWPORT_WORLD_WIDTH = 864;
 //   · bouquetHeightRatio: 花束可见高度 = 瓶身高度 × 这个比例
 //   · bouquetSinkRatio:  花束从【瓶口上沿】往下沉多少 (占花束高度的比例)
 //                        —— 蝴蝶结/花茎落进瓶里被花瓶挡住, 花朵贴着瓶口
+/**
+ * 各家具动作的「最久持续多久」(2026-12-28)。到点自动起身, 防止一坐就是几小时。
+ *   · sleep / rest 故意【不列】—— 睡觉该睡到该起的时候, 硬掰起来更怪。
+ *   · 数值是「够演完这个动作」的量, 不是真实时长 (一顿饭 3 分钟足够看清)。
+ */
+const ACTOR_ACTION_TIMEOUT_MS = {
+  eat: 3 * 60000,
+  cook: 2 * 60000,
+  sit: 5 * 60000,
+  sit_bar: 5 * 60000,
+  read: 10 * 60000,
+  work: 10 * 60000,
+  toggle_tv: 15 * 60000,
+  bathe: 10 * 60000,
+  scrub: 3 * 60000,
+  arrange: 5 * 60000,
+  fish: 5 * 60000,
+  water: 5 * 60000,
+  fertilize: 5 * 60000,
+  harvest: 5 * 60000,
+  compost_add: 5 * 60000,
+  compost_collect: 5 * 60000,
+};
 const VASE_BOUQUET_HEIGHT_RATIO = 0.55;
 const VASE_BOUQUET_SINK_RATIO = 0.3;
 /**
@@ -130,6 +153,21 @@ const HOME_DOOR_HOTSPOTS = null;
 // 用 SVG 渲染的圆形 home 按钮,统一外观,跟具体房间尺寸无关。
 // (具体坐标在 createExitHotspots 里硬编码,不再需要房间级 hotspot 配置。)
 const DIRECTIONS = ["down", "left", "up", "right"];
+
+// 🔴 2026-12-28 动作贴图拆成两组 (首屏预载 vs 按需加载)。
+//
+//   【为什么拆】实测首屏常驻 220MB, 其中角色动作帧 86.8MB (34 张) ——
+//   最大头是 bathe/scrub/cook/fish/eat/water 这几张 1024x1536 级别的大图, 一张 6MB。
+//   而用户进屋时一个都用不上: 只有真的去泡澡/搓泡泡/做饭/浇水/钓鱼/吃饭才显示。
+//   → 首屏只装下面这一组小的 (合计 ~5MB), 大图在 create 之后后台补。
+//
+//   ⚠️ 加新姿势时先看它的图有多大:
+//     小图 (< 1MB) → 放进 PRELOAD; 大图 → 放进 LAZY, 并在 ensureRoomTextures 里补。
+//     (sit_bar 也放进 LAZY: 2 张 4.2MB, 而且它是个不常用的姿势。)
+const ACTION_POSES_PRELOAD = ["sit", "sit_floor", "sleep", "rest", "read"];
+// 大图姿势 —— 首屏不装, 走按需 (见 collectMissingCharacterActionJobs)。
+// ⚠️ work 不在任何一组里: 它按帧号 0/1 加载, 在 preload 里单独处理 (合计 0.8MB)。
+const ACTION_POSES_LAZY = ["sit_bar", "bathe", "scrub", "cook", "water", "fish", "eat"];
 // 走路帧「有哪些」以 character-pack.json 为准
 // (roles.<role>.outfits.<outfit>.frames.walk.<direction> 的键),
 // preload / configureCharacterTextures 按 pack 的键加载 —— 不再有一份写死的帧号表。
@@ -547,10 +585,40 @@ export class RoomScene extends Phaser.Scene {
     if (this.furnitureManifest.floor) {
       this.load.image(this.furnitureManifest.floor.key, this.furnitureManifest.floor.path);
     }
-    for (const [key, path] of Object.entries(this.furnitureManifest.textures)) {
+    // 🔴 2026-12-28 按房间加载改造。
+    //
+    //   以前这里一次性 load 了 manifest 里【全部 94 张】家具贴图 + 【全部 6 张】双人图。
+    //   实测 (探针 v8): 真实 GPU 纹理上传 562.6MB, 而花园实际只用到 20 张 ——
+    //   光这一项就是 141.7MB (家具) + 24.9MB (双人图) 的常驻显存, 而用户看到的画面
+    //   只有 20 张贴图。这就是「退出小屋后页面自己刷新」的根源 (手机扛不住 → 渲染进程被杀)。
+    //
+    //   现在改成: preload 只装【起始房间】的贴图, 其余房间切过去时再装 (见 ensureRoomTextures)。
+    //   映射表由 _reports/build_room_textures.mjs 生成 (room-textures.json):
+    //   它把「每个房间 initial-state 里引用的贴图」+「运行时动态切贴图的那批 (作物/花/鱼/荷花)」
+    //   一起归到房间名下。
+    //
+    //   ⚠️ 角色帧: 站走帧 + 小姿势保持全量预载; 【大图动作帧】(泡澡/搓泡泡/做饭/
+    //      浇水/钓鱼/吃饭) 改成按需 (见 ACTION_POSES_LAZY) —— 那 16 张就占 82.7MB。
+    const startRoomId = this.preloadStartRoomId();
+    let startRoomTextures = this.roomTexturesFor(startRoomId);
+    // 🔴 兜底: 映射表没拿到 (room-textures.json 加载失败 / 离线且没缓存) 时,
+    //   退回「加载全部家具贴图」的老行为。少了映射表【不能】变成空房间 ——
+    //   宁可首屏慢一点, 也不能让用户看到一间没有家具的屋子。
+    if (!startRoomTextures.textures.length) {
+      console.warn("[room] 没有房间贴图映射表, 回退到全量预载");
+      startRoomTextures = {
+        textures: Object.keys(this.furnitureManifest.textures ?? {}),
+        duoActions: (this.actionPack?.duoActions ?? []).map((item) => `${item.furniture}/${item.id}`),
+      };
+    }
+    for (const key of startRoomTextures.textures) {
+      const path = this.furnitureManifest.textures[key];
+      if (!path) continue;
       this.load.image(`furniture-${key}`, path);
     }
-    for (const item of this.actionPack.duoActions ?? []) {
+    for (const compositeId of startRoomTextures.duoActions) {
+      const item = this.duoActionDefinitionByComposite(compositeId);
+      if (!item) continue;
       const duoKey = this.duoActionTextureKey(item.furniture, item.id);
       if (item.sprite?.frameWidth) {
         // 2026-12-10: 双人泡澡用「GIF 拆出来的 3x3 多帧大图」, 走标准 spritesheet 动画。
@@ -605,7 +673,15 @@ export class RoomScene extends Phaser.Scene {
         // 🔴 2026-12-24 用户报「点挥杆没看见女娃的钓鱼图」——
         //   根因就是这个白名单里没有 "fish": 贴图压根没预载 → 场景里没这张图。
         //   加动作贴图时【必须】同步这里, 不然菜单点得出来、人走得过去、就是没图。
-        for (const pose of ["sit", "sit_floor", "sit_bar", "sleep", "rest", "read", "bathe", "scrub", "cook", "water", "fish", "eat"]) {
+        //
+        // 🔴 2026-12-28 大图动作帧改成【按需加载】(首屏不装)。
+        //   实测 (探针 diag_resident_vram3): 34 张动作帧 = 86.8MB, 其中
+        //   bathe/scrub/cook/fish/eat/water 这几张是 1024x1536 级别的大图, 一张 6MB。
+        //   它们在首屏一次全装 = 首屏常驻 220MB 里的 40%, 而用户进屋时一个都没用上
+        //   (只有真的坐吧凳/泡澡/搓泡泡/做饭/浇水/钓鱼/吃饭才会显示)。
+        //   → 首屏只装小姿势 (见 ACTION_POSES_PRELOAD), 大图走
+        //     collectMissingCharacterActionJobs() 在 create 之后后台补 (见 ensureRoomTextures)。
+        for (const pose of ACTION_POSES_PRELOAD) {
           const path = this.characterActionPathIfPresent(outfit, pose);
           if (!path) continue;
           loadCharacterTexture(
@@ -778,6 +854,9 @@ export class RoomScene extends Phaser.Scene {
       ?? this.roomBundle?.defaultRoom
       ?? "home";
     this.loadRoomData(defaultRoomId);
+    // 🔴 2026-12-28 按房间加载: preload 只装了 preloadStartRoomId() 那个房间的贴图,
+    //   但这里实际起始房间可能是 authority 指定的另一个 → 后台把缺的那间补上。
+    this.scheduleRoomTextureLoad(defaultRoomId);
 
     this.cameraBaseZoom = this.cameraBaseZoomFor(this.scale.width, this.scale.height);
     this.cameras.main.setZoom(this.cameraBaseZoom * INITIAL_CAMERA_ZOOM_RATIO);
@@ -1063,6 +1142,270 @@ export class RoomScene extends Phaser.Scene {
     // 阶段 5: 隐藏 HTML 浮动返回按钮 (切回 home 时由 createExitHotspots 重新显示)。
     const exitBtn = document.getElementById("room-exit-btn");
     if (exitBtn) exitBtn.style.display = "none";
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // 🔴 2026-12-28 按房间加载 (贴图按需)
+  //
+  //   背景: preload 以前一次性装 94 张家具 + 6 张双人图 = 166MB 常驻显存,
+  //   而花园实际只用到 20 张 → 手机扛不住 → 渲染进程被杀 → 页面自己刷新。
+  //
+  //   做法: room-textures.json (由 _reports/build_room_textures.mjs 生成) 给出
+  //   「房间 → 贴图 key」映射。preload 只装起始房间的, 切房时按需补。
+  //
+  //   ⚠️ switchRoom 保持【同步】签名 —— 它有 12 个调用方, 其中
+  //      syncRoomToAuthority() (本文件) 依赖 try/finally 的 _roomSwitchInProgress 门闩,
+  //      改 async 会让 finally 提前执行 → 门闩失效 → 切房竞争。
+  //      所以: 切房【先】用已加载的贴图把房间建起来 (缺图的那层跳过),
+  //      贴图加载完成后【再】补建缺图的那些家具。
+  // ─────────────────────────────────────────────────────────────
+
+  /** preload 阶段该装哪个房间的贴图。 */
+  preloadStartRoomId() {
+    try {
+      const urlRoom = new URLSearchParams(globalThis.location?.search ?? "").get("room");
+      if (urlRoom && this.roomBundle?.rooms?.some((r) => r.roomId === urlRoom)) {
+        return urlRoom;
+      }
+    } catch (_e) { /* ignore */ }
+    return this.roomBundle?.defaultRoom ?? "home";
+  }
+
+  /**
+   * 取某个房间要用到的贴图清单。
+   * @returns {{textures: string[], duoActions: string[]}}
+   */
+  roomTexturesFor(roomId) {
+    const empty = { textures: [], duoActions: [] };
+    const index = globalThis.ROOM_MCP_KIT_RUNTIME?.roomTextures?.rooms;
+    if (!index) return empty;
+    const entry = index[roomId];
+    if (!entry) return empty;
+    return {
+      textures: Array.isArray(entry.textures) ? entry.textures : [],
+      duoActions: Array.isArray(entry.duoActions) ? entry.duoActions : [],
+    };
+  }
+
+  /**
+   * "sofa/sit" → action-pack 里那条 duoActions 定义。
+   * ⚠️ duoActions 的 id 跨家具重名 (sofa/sit / swing/sit / cinema-sofa/sit 都是 "sit"),
+   *    所以映射表里存的是【家具/动作】完整形式。
+   *
+   * ⚠️ 名字不能叫 duoActionDefinition —— 类下面已经有一个同名方法
+   *    (另一个签名 entry/actors, 见 placeDuoAtFurnitureAction 那个),
+   *    同名会被后写的覆盖掉。
+   */
+  duoActionDefinitionByComposite(compositeId) {
+    const raw = String(compositeId || "");
+    const slash = raw.lastIndexOf("/");
+    if (slash < 0) return null;
+    const furniture = raw.slice(0, slash);
+    const id = raw.slice(slash + 1);
+    return (this.actionPack?.duoActions ?? []).find(
+      (item) => item.furniture === furniture && item.id === id,
+    ) ?? null;
+  }
+
+  /**
+   * 收集某房间【现在还缺】的贴图任务。
+   *
+   * ⚠️ 必须一次收集完再一起交给 Loader —— 一张一张 load 慢到不能用:
+   *    实测花园 56 张串行装, 每张 ~430ms (每次 this.load.start() 都走一整套
+   *    loader 生命周期 + 至少一帧等待) → 装完要 24 秒, 用户早就以为卡死了。
+   *    合成一批之后整间房 1 次 start() 装完。
+   *
+   * @returns {Array<{key: string, path: string, spriteFrameConfig: ?object}>}
+   */
+  collectMissingTextureJobs(roomId) {
+    const wanted = this.roomTexturesFor(roomId);
+    const jobs = [];
+    const seen = new Set();
+
+    // ① 家具贴图
+    for (const key of wanted.textures) {
+      const textureKey = `furniture-${key}`;
+      if (seen.has(textureKey) || this.textures.exists(textureKey)) continue;
+      const texturePath = this.furnitureManifest?.textures?.[key];
+      if (!texturePath) continue;
+      seen.add(textureKey);
+      jobs.push({ key: textureKey, path: texturePath, spriteFrameConfig: null });
+    }
+
+    // ② 双人合成图
+    for (const compositeId of wanted.duoActions) {
+      const item = this.duoActionDefinitionByComposite(compositeId);
+      if (!item) continue;
+      const duoKey = this.duoActionTextureKey(item.furniture, item.id);
+      if (seen.has(duoKey) || this.textures.exists(duoKey)) continue;
+      seen.add(duoKey);
+      jobs.push({
+        key: duoKey,
+        path: item.path,
+        spriteFrameConfig: item.sprite?.frameWidth
+          ? { frameWidth: item.sprite.frameWidth, frameHeight: item.sprite.frameHeight }
+          : null,
+      });
+    }
+
+    return jobs;
+  }
+
+  /**
+   * 大图动作帧 (坐吧凳 / 泡澡 / 搓泡泡 / 做饭 / 浇水 / 钓鱼 / 吃饭) 里还缺的。
+   *
+   * ⚠️ 首屏不装它们 (见 ACTION_POSES_LAZY 的注释): 34 张 86.8MB,
+   *    而用户进屋时一个都没用上。
+   */
+  collectMissingCharacterActionJobs() {
+    const jobs = [];
+    const seen = new Set();
+    for (const [id, role] of Object.entries(this.characterPack?.roles ?? {})) {
+      for (const [outfitId, outfit] of Object.entries(role.outfits ?? {})) {
+        for (const pose of ACTION_POSES_LAZY) {
+          const textureKey = this.characterActionTextureKey(id, pose, null, outfitId);
+          if (seen.has(textureKey) || this.textures.exists(textureKey)) continue;
+          const texturePath = this.characterActionPathIfPresent(outfit, pose);
+          if (!texturePath) continue;
+          seen.add(textureKey);
+          jobs.push({ key: textureKey, path: texturePath, spriteFrameConfig: null });
+        }
+      }
+    }
+    return jobs;
+  }
+
+  /**
+   * 确保某个房间的贴图都在显存里。缺什么补什么 (一批装完)。
+   *
+   * @returns {Promise<{loaded: boolean, added: string[]}>}
+   */
+  async ensureRoomTextures(roomId) {
+    const jobs = this.collectMissingTextureJobs(roomId);
+    // 大图动作帧跟房间无关 (三个角色都可能同时在场), 但也在这一批里装掉 ——
+    // 反正都是 create 之后的后台活, 合并成一次 Loader 周期最省。
+    jobs.push(...this.collectMissingCharacterActionJobs());
+    if (!jobs.length) return { loaded: false, added: [] };
+    const { loaded } = await this.loadTextureBatch(jobs);
+    if (loaded.length) {
+      console.log(`[room] 已按需加载 ${roomId} 的 ${loaded.length} 张贴图`);
+      this.retryPendingActionPlacements();
+    }
+    return { loaded: loaded.length > 0, added: loaded };
+  }
+
+  /**
+   * 一次 Loader 周期装一批贴图。
+   *
+   * ⚠️ 不能并发调 this.load.start() —— 上一个批次还在跑时再 start 会互相打断,
+   *    所以这里用一条 promise 链把批次排成队。
+   *
+   * @returns {Promise<{loaded: string[], failed: string[]}>}
+   */
+  loadTextureBatch(jobs) {
+    const run = () => new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        try {
+          this.load.off(Phaser.Loader.Events.COMPLETE, onComplete);
+        } catch (_e) { /* ignore */ }
+        const loaded = [];
+        const failed = [];
+        for (const job of jobs) {
+          if (this.textures.exists(job.key)) {
+            loaded.push(job.key);
+            // 运行时新加的贴图不会自动继承 preload 时设的 LINEAR 滤镜 → 补一次,
+            // 否则放大看是硬边 (跟 preload 出来的那批不一样)。
+            this.applyLinearFilterTo(job.key);
+          } else {
+            failed.push(job.key);
+          }
+        }
+        resolve({ loaded, failed });
+      };
+      const onComplete = () => finish();
+      try {
+        this.load.once(Phaser.Loader.Events.COMPLETE, onComplete);
+        for (const job of jobs) {
+          if (job.spriteFrameConfig) {
+            this.load.spritesheet(job.key, job.path, job.spriteFrameConfig);
+          } else {
+            this.load.image(job.key, job.path);
+          }
+        }
+        this.load.start();
+      } catch (error) {
+        console.warn("[room] 批量加载贴图失败:", error);
+        finish();
+      }
+    });
+    const chain = (this._textureBatchChain ?? Promise.resolve())
+      .catch(() => { /* 上一批失败不影响下一批 */ })
+      .then(run);
+    // 存下来只为了让下一批排在后面; 异常已经在上面的 catch 里吃掉。
+    this._textureBatchChain = chain.then(
+      () => undefined,
+      () => undefined,
+    );
+    return chain;
+  }
+
+  /**
+   * 运行时加载【一张】贴图 (Promise 化)。
+   *
+   * ⚠️ 只在确实只需要一张图的地方用 —— 批量场景请用 loadTextureBatch(),
+   *    一张一张 start() 会慢一个数量级 (见 collectMissingTextureJobs 的注释)。
+   */
+  loadTextureAsync(textureKey, path, spriteFrameConfig = null) {
+    return this.loadTextureBatch([{ key: textureKey, path, spriteFrameConfig }])
+      .then(({ loaded }) => (loaded.length ? textureKey : null));
+  }
+
+  /**
+   * 贴图补齐后, 把【之前因为缺图而没建出来 / 建了一半】的家具重建一次。
+   *
+   * ⚠️ 只处理当前房间 —— 别把别的房间的家具也重建了。
+   */
+  rebuildFurnitureAfterTextureLoad(roomId) {
+    if (this.currentRoomId !== roomId) return 0;
+    const initialState = this.cache.json.get(`room-${roomId}-initial`);
+    if (!initialState) return 0;
+    let rebuilt = 0;
+    for (const furniture of (initialState.furniture ?? [])) {
+      const entry = this.furniture.get(furniture.id);
+      // 已经有 entry 且层数齐全 → 不用重建
+      if (entry) {
+        const layers = entry.layerSprites || new Map();
+        const wantLayers = (furniture.layers || []).length;
+        if (layers.size >= wantLayers) continue;
+        // 层不全 → 销毁重建
+        this.destroyFurnitureEntry(entry);
+      }
+      const created = this.createFurniture(JSON.parse(JSON.stringify(furniture)));
+      if (created) rebuilt += 1;
+    }
+    if (rebuilt) {
+      this.rebuildFurnitureTiles();
+      this.refreshAllFurnitureActionVisuals();
+      this.publishState();
+    }
+    return rebuilt;
+  }
+
+  /** 销毁一件家具的 entry (补图重建前用)。 */
+  destroyFurnitureEntry(entry) {
+    if (!entry) return;
+    try {
+      if (entry.layerSprites) {
+        for (const layer of entry.layerSprites.values()) {
+          if (layer) layer.destroy();
+        }
+      }
+      if (entry.actionSprite) entry.actionSprite.destroy();
+    } catch (_e) { /* ignore */ }
+    this.furniture.delete(entry.state?.id);
   }
 
   /**
@@ -1380,6 +1723,13 @@ export class RoomScene extends Phaser.Scene {
    * 公开入口:切换到 roomId。已加载则 no-op。
    * 同步执行 (cleanupRoom + loadRoomData 都不需要 await)。
    * 异常时抛 Error (调用方决定如何处理,例如 console.error)。
+   *
+   * 🔴 2026-12-28 按房间加载: 本函数【保持同步】(12 个调用方, 门闩逻辑依赖它),
+   *   贴图按需加载放在【后台】做:
+   *     ① 先用【已经加载好】的贴图把房间建起来 (缺图的那层跳过, createFurniture 会跳过缺层)
+   *     ② 后台 ensureRoomTextures() 把缺的那些补上
+   *     ③ 补完再 rebuildFurnitureAfterTextureLoad() 把缺图的家具重建
+   *   → 用户看到的时序是: 房间先出来, 家具图晚几百毫秒补齐。
    */
   switchRoom(roomId) {
     if (roomId === this.currentRoomId) {
@@ -1394,7 +1744,38 @@ export class RoomScene extends Phaser.Scene {
     }
     this.cleanupRoom();
     this.loadRoomData(roomId);
+    this.scheduleRoomTextureLoad(roomId);
     return { roomId, switched: true };
+  }
+
+  /**
+   * 后台补齐某个房间的贴图, 补完重建缺图的家具。
+   *
+   * ⚠️ 用 token 防止竞态: 用户连续切房 (home→garden→home) 时,
+   *   早先那次 ensureRoomTextures 的 promise 可能后到 —— 那时 currentRoomId 已经变了,
+   *   rebuildFurnitureAfterTextureLoad 里的 currentRoomId 检查会挡掉, 但加载本身还是浪费。
+   *   token 让过期的加载任务直接放弃。
+   *
+   * ⚠️ 排队: 连续切房时每次都起一批会互相打断 Loader, 所以排在
+   *    _roomTextureChain 上串行跑; 轮到某一批时若 token 已经过期 → 直接跳过不装。
+   */
+  scheduleRoomTextureLoad(roomId) {
+    this._roomTextureLoadToken = (this._roomTextureLoadToken ?? 0) + 1;
+    const token = this._roomTextureLoadToken;
+    const task = (this._roomTextureChain ?? Promise.resolve())
+      .catch(() => { /* 上一批失败不影响下一批 */ })
+      .then(async () => {
+        // 轮到这一批时已经切走了 → 这张房的图不用装了
+        if (token !== this._roomTextureLoadToken) return;
+        const result = await this.ensureRoomTextures(roomId);
+        if (token !== this._roomTextureLoadToken) return;   // 已被更新的切房取代
+        if (!result?.added?.length) return;
+        this.rebuildFurnitureAfterTextureLoad(roomId);
+      })
+      .catch((error) => {
+        console.warn(`[room] 补加载 ${roomId} 贴图失败:`, error);
+      });
+    this._roomTextureChain = task;
   }
 
   /**
@@ -2435,6 +2816,8 @@ export class RoomScene extends Phaser.Scene {
     // 单件隐藏: state.visible === false 只藏这一件的渲染, 数据/碰撞/寻路完全不变。
     // 用于「旧家具还占着 scenes 但已经不想要了」的情况, 比删数据安全可逆。
     if (state.visible === false) this.hideFurnitureSprites(entry);
+    // 🔴 2026-12-28: 返回 entry —— 按房间加载后, 补图重建流程需要知道这件家具建成了没有。
+    return entry;
   }
 
   /**
@@ -3934,6 +4317,12 @@ export class RoomScene extends Phaser.Scene {
     }
     delete actor.activeFurnitureSlot;
     delete actor.activeFurnitureAction;
+    // 2026-12-28: 主动结束动作时把超时定时器一起撤掉 ——
+    //   否则「坐下 → 3 分钟内被叫去干别的 → 3 分钟到点又被掰起身」会打架。
+    if (actor.__actionTimer) {
+      clearTimeout(actor.__actionTimer);
+      actor.__actionTimer = null;
+    }
     this.clearActorActionVisual(actor);
     if (previousFurnitureId) this.refreshFurnitureActionVisual(previousFurnitureId);
   }
@@ -3957,6 +4346,55 @@ export class RoomScene extends Phaser.Scene {
       if (!nearest || path.length < nearest.path.length) nearest = { target, path };
     }
     return nearest;
+  }
+
+  /**
+   * 这个 sprite 在主相机视野里吗?
+   *
+   * 🔴 2026-12-28 「动画在相机外就跳过」用的。
+   *
+   *   背景: Phaser 4.2.1 【不会自动剔除画面外的普通 Sprite/Image】——
+   *   camera.cull() 只被 Tilemap 渲染器调用 (min.js 里只有 2 处调用点),
+   *   普通 Sprite 进渲染列表的唯一门槛是 visible && alpha > 0。
+   *   → 画面外的动画对象照样每帧算 + 每帧画 (鱼塘覆盖层每帧 clear() 重画、
+   *     秋千每帧算旋转、路灯光晕每帧填一大片像素)。
+   *
+   *   用法: 模块的每帧 tick 里先问一句, 不在视野里就跳过那几毫秒的计算,
+   *   顺便把纯装饰的图元 visible=false (省掉绘制调用)。
+   *
+   * ⚠️ worldView 是相机 preRender 之后才更新的, 可能比当前帧慢一帧 ——
+   *    对「要不要跳过计算」这种判断来说差一帧无所谓。
+   */
+  spriteInCameraView(sprite, margin = 0) {
+    if (!sprite) return false;
+    const camera = this.cameras?.main;
+    if (!camera) return true;
+    const view = camera.worldView;
+    if (!view) return true;
+    const halfW = (sprite.displayWidth ?? 0) / 2;
+    const halfH = (sprite.displayHeight ?? 0) / 2;
+    return (
+      sprite.x + halfW >= view.left - margin
+      && sprite.x - halfW <= view.right + margin
+      && sprite.y + halfH >= view.top - margin
+      && sprite.y - halfH <= view.bottom + margin
+    );
+  }
+
+  /**
+   * 一个世界坐标矩形在不在主相机视野里 (给 Graphics / 容器这种没有 displayWidth 的用)。
+   */
+  rectInCameraView(x, y, halfW, halfH, margin = 0) {
+    const camera = this.cameras?.main;
+    if (!camera) return true;
+    const view = camera.worldView;
+    if (!view) return true;
+    return (
+      x + halfW >= view.left - margin
+      && x - halfW <= view.right + margin
+      && y + halfH >= view.top - margin
+      && y - halfH <= view.bottom + margin
+    );
   }
 
   /**
@@ -4067,7 +4505,11 @@ export class RoomScene extends Phaser.Scene {
     this.syncActorDecorations(actor);
     // 2026-12-19 (S2b): 农活类交互 —— 人已经走到菜畦旁边了, 该【真的干活】了。
     //   干活的是 room-vegplot.js (它才有库和算法的访问权), 这里只递个话。
-    this.runFurnitureSideEffect(actor, entry, interaction, { recipe, dish, ingredients });
+    // 2026-12-28: 插花要带 flowers (AI 报的品种清单) —— 以前这里【没带】,
+    //   所以就算有人接 arrange 也拿不到要用哪几种花。
+    this.runFurnitureSideEffect(actor, entry, interaction, { recipe, dish, ingredients, flowers });
+    // 2026-12-28: 给这个动作排一个「到点自动起身」的兜底 (见 armActorActionTimeout)。
+    this.armActorActionTimeout(actor, interaction);
     if (options.publish !== false) this.publishState();
     const style = this.characterPack.roles[actor.state.id];
     const actorName = actor.state.displayName || style?.displayName || actor.state.id;
@@ -4099,6 +4541,23 @@ export class RoomScene extends Phaser.Scene {
       if (extra.recipe) detail.recipe = extra.recipe;
       if (extra.dish) detail.dish = extra.dish;
       if (extra.ingredients) detail.ingredients = extra.ingredients;
+      // 2026-12-28: 插花要带「用哪几种花」(AI 那条路会传 flowers)
+      if (extra.flowers) detail.flowers = extra.flowers;
+    }
+    // ⓪ 花瓶 (2026-12-28): 插花 —— 以前【完全没有这个分支】, 所以 AI 发
+    //   {"interaction":"arrange","flowers":[...]} 只会摆个「插花」的姿势,
+    //   一张新花束都生成不出来 (用户实测:「说了几次都没生成新的花」)。
+    if (interaction === "arrange") {
+      const vase = globalThis.RoomVase;
+      if (vase && typeof vase.onFurnitureAction === "function") {
+        try {
+          vase.onFurnitureAction(detail);
+        } catch (error) {
+          console.warn("[RoomScene] 插花失败:", error);
+        }
+      } else {
+        console.warn("[RoomScene] RoomVase 没加载, 插花指令被忽略");
+      }
     }
     // ① 菜畦 (S2b): 浇水 / 施肥 / 收获
     const veg = globalThis.RoomVegPlot;
@@ -4186,6 +4645,49 @@ export class RoomScene extends Phaser.Scene {
     body.reset(actor.sprite.x, actor.sprite.y);
   }
 
+  /**
+   * 家具动作的「超时自动起身」(2026-12-28)。
+   *
+   *   【用户原话】「感觉说吃饭，就能在吧凳上一坐几个小时，自主巡视被停掉了吗」
+   *
+   *   【根因】actor.activeFurnitureAction 只有【别人再给他一条指令】时才会清 ——
+   *   releaseActorSlot 的调用点全是「新一轮交互 / 走动 / 建造模式 / 权威状态移动」,
+   *   【从来没有任何「时间到」的出口】。AI 只要不发新指令, 人就永久坐在那儿;
+   *   而每轮巡视的提示词里写着「你正在吃饭」, 模型自然倾向于继续坐着
+   *   → 用户看到的就是「一坐几个小时」。
+   *
+   *   【修法】坐下时就排一个定时器, 到点自动起身 —— 复用 restoreActorFootAnchor,
+   *   它本来就会: action 归 idle / 清 active_furniture_id + interaction + slot_id /
+   *   换回站立贴图 / 装回世界边界碰撞。
+   *
+   *   【为什么 sleep / rest 不设】睡觉本来就该睡到该起床的时候, 硬把他掰起来更怪。
+   *   农活 (water/fertilize/harvest) 场景侧自己有 1.4 秒的延迟还原, 这里的 5 分钟
+   *   只是「万一那条链没跑通」的兜底, 不会抢在它前面。
+   */
+  armActorActionTimeout(actor, interaction) {
+    if (!actor) return;
+    if (actor.__actionTimer) {
+      clearTimeout(actor.__actionTimer);
+      actor.__actionTimer = null;
+    }
+    // 探针可以用 window.__roomActionTimeoutOverride = { eat: 300 } 把时长改短来验。
+    const override = (typeof window !== 'undefined' && window.__roomActionTimeoutOverride) || null;
+    const ms = (override && override[interaction]) || ACTOR_ACTION_TIMEOUT_MS[interaction];
+    // undefined = 这个动作不设超时 (sleep / rest)
+    if (!ms) return;
+    actor.__actionTimer = setTimeout(() => {
+      actor.__actionTimer = null;
+      // 这期间可能已经被下一条指令接手了 (activeFurnitureAction 换了/没了) → 别多管
+      if (!actor.activeFurnitureAction) return;
+      if (!actor.sprite || !actor.sprite.scene || !actor.sprite.scene.sys) return;
+      if (actor.pendingInteraction) return;
+      console.log('[小屋] 动作超时, 自动起身:', actor.state.id, interaction);
+      this.restoreActorFootAnchor(actor);
+      this.refreshAllFurnitureActionVisuals();
+      this.publishState();
+    }, ms);
+  }
+
   restoreActorFootAnchor(actor) {
     if (!actor || !actor.sprite) return;
     // 🔴 2026-12-26: 角色/场景已经没了就别再碰贴图 ——
@@ -4262,9 +4764,13 @@ export class RoomScene extends Phaser.Scene {
   placeDuoAtFurnitureAction(entry, definition, actors) {
     const textureKey = this.duoActionTextureKey(definition.furniture, definition.id);
     if (definition.sprite?.frameWidth) {
+      // 🔴 2026-12-28 按需加载: 双人图也可能还没到 (见 collectMissingTextureJobs)。
+      //   缺图时直接建 sprite 会变成 __MISSING 绿黑块 → 先不建, 等补图后重建。
+      if (!this.textures.exists(textureKey)) return;
       this.placeAnimatedDuoAction(entry, definition, actors, textureKey);
       return;
     }
+    if (!this.textures.exists(textureKey)) return;
     if (!entry.actionSprite) {
       entry.actionSprite = this.add.image(0, 0, textureKey).setOrigin(0.5, 1);
     } else {
@@ -4350,6 +4856,15 @@ export class RoomScene extends Phaser.Scene {
     //   不然用户照着预览拖, AI 真正上床时就不是那个位置 (见 charAdjustActionPlacement)。
     const place = this.actionPlacementFor(actor, entry, active);
     if (!place) return false;
+    // 🔴 2026-12-28 大图动作帧按需加载: 贴图可能还没到。
+    //   直接 setTexture(不存在的 key) 会让 Phaser 换成 __MISSING 占位图 (绿黑块) ——
+    //   用户看到的就是「人变成一块色块」。所以先不换, 记下这个人, 等这批图装完再补摆。
+    if (!this.textures.exists(place.textureKey)) {
+      this._pendingActionActorIds = this._pendingActionActorIds ?? new Set();
+      this._pendingActionActorIds.add(actor.state.id);
+      return false;
+    }
+    this._pendingActionActorIds?.delete(actor.state.id);
     // 2026-12-14: 这张动作图自己调过的大小
     const layoutScale = this.textureLayoutFor(place.textureKey).scale;
     actor.sprite.setTexture(place.textureKey).setScale(place.scale * layoutScale).clearTint().setVisible(true);
@@ -4361,6 +4876,34 @@ export class RoomScene extends Phaser.Scene {
     actor.actionBadge.setVisible(false);
     this.syncActorDecorations(actor);
     return true;
+  }
+
+  /**
+   * 大图动作帧补完之后, 把【当时因为缺图没摆上去】的角色补摆一次。
+   *
+   * 背景: placeActorAtFurnitureAction 在贴图缺失时会先返回 false 不换图
+   * (避免 Phaser 换成 __MISSING 绿黑块)。图到了以后得有人叫它重摆,
+   * 否则人会一直站着 —— 状态是对的 (activeFurnitureAction 已经记上了),
+   * 但画面上没有动作图。
+   */
+  retryPendingActionPlacements() {
+    const pending = this._pendingActionActorIds;
+    if (!pending || pending.size === 0) return 0;
+    let retried = 0;
+    for (const actorId of Array.from(pending)) {
+      const actor = this.actors?.get(actorId);
+      if (!actor || !actor.activeFurnitureAction) {
+        pending.delete(actorId);
+        continue;
+      }
+      const entry = this.furniture.get(actor.activeFurnitureAction.furnitureId);
+      if (!entry) continue;
+      if (this.placeActorAtFurnitureAction(actor, entry)) retried += 1;
+    }
+    // 双人合成图 (entry.actionSprite) 也是补图之后才建得出来的 → 顺手刷一遍。
+    // ⚠️ 只在「确实有补图」时调 —— 这个方法只在 ensureRoomTextures 装了图之后被调。
+    try { this.refreshAllFurnitureActionVisuals(); } catch (e) { /* ignore */ }
+    return retried;
   }
 
   /**
@@ -4642,7 +5185,13 @@ export class RoomScene extends Phaser.Scene {
     //    所以这里必须是 furniture-v2-coffee-bar-dishes (少了前缀 textures.exists 直接 false)。
     const key = "furniture-v2-coffee-bar-dishes";
     if (!this.textures.exists(key)) return;
-    const bar = this.furniture.get("home-coffee-bar-1") || entry;
+    // 🔴 2026-12-28 用户实测:「我怎么在花箱子上看到了菜贴图」
+    //    根因: 当前房间不是客厅时 (人站在花园看花箱), 咖啡吧台这件家具【根本不在
+    //    这个场景里】→ 原来这里 fallback 成 `entry` (正在刷新的那件家具) →
+    //    菜盘就画到了花箱上 (偏移 -66,-330 正好落在花箱左下角)。
+    //    修法: 找不到吧台就【不画】—— 菜只属于客厅吧台, 不属于任何别的东西。
+    const bar = this.furniture.get("home-coffee-bar-1");
+    if (!bar) return;
     // ⚠️ 菜只挂在【吧台】这一件家具上。
     //   两个人各点各的家具一起吃饭时, 两张菜图会按同一套坐标叠在一起
     //   (看着像重影), 所以别的家具上那份先清掉。
@@ -6623,24 +7172,44 @@ export class RoomScene extends Phaser.Scene {
   }
 
   configureFurnitureTextures() {
+    // 🔴 2026-12-28 按房间加载改造: 缺图【跳过】, 不再 throw。
+    //   以前这里 throw 是因为 preload 一次性加载了全部 94 张 —— 少一张就说明文件坏了,
+    //   整间房白屏反而比"少一张图"更容易发现。
+    //   改成按房间加载后, 「这个房间的贴图还没加载」是【正常状态】(别的房间的图本来就不在),
+    //   throw 会让每次切房都炸。
+    //   真正的"文件坏了"现在由 build_room_textures.mjs + 缺图告警负责暴露。
     for (const key of Object.keys(this.furnitureManifest.textures)) {
       const textureKey = `furniture-${key}`;
-      if (!this.textures.exists(textureKey)) {
-        throw new Error(`Missing Room furniture texture: ${textureKey}`);
-      }
+      if (!this.textures.exists(textureKey)) continue;
       // 2026-10-12: NEAREST -> LINEAR。手绘家具图缩放时最近邻会丢细节。
       this.textures.get(textureKey).setFilter(Phaser.Textures.FilterMode.LINEAR);
     }
   }
 
   configureDuoActionTextures() {
+    // 同上: 按房间加载后, 别的房间的双人图不在显存里是正常的。
     for (const item of this.actionPack.duoActions ?? []) {
       const textureKey = this.duoActionTextureKey(item.furniture, item.id);
-      if (!this.textures.exists(textureKey)) {
-        throw new Error(`Missing Room duo action texture: ${textureKey}`);
-      }
+      if (!this.textures.exists(textureKey)) continue;
       const texture = this.textures.get(textureKey);
       texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
+    }
+  }
+
+  /**
+   * 给【刚加载完】的贴图补上 LINEAR 滤镜。
+   *
+   * 🔴 2026-12-28: 按房间加载后, 贴图是【运行时】进来的, 不再经过 create() 里
+   *   那一轮 configureFurnitureTextures() → 所以新贴图必须单独补一次滤镜,
+   *   否则手绘家具图会用默认的最近邻采样, 缩放时细节糊掉 (2026-10-12 修过的问题)。
+   */
+  applyLinearFilterTo(textureKey) {
+    try {
+      if (!this.textures.exists(textureKey)) return false;
+      this.textures.get(textureKey).setFilter(Phaser.Textures.FilterMode.LINEAR);
+      return true;
+    } catch (_e) {
+      return false;
     }
   }
 

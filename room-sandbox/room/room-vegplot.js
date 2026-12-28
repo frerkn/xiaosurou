@@ -1397,6 +1397,12 @@
       tickAcc += Number(delta) || 0;
       if (tickAcc < TICK_MS) return;
       tickAcc = 0;
+      // 🔴 2026-12-28 「动画在相机外就跳过」: 菜畦不在画面里就别去读库了。
+      //   阶段推进是【按时间戳算】的 (store.plotAdvance(crop, now)), 晚几秒不影响结果。
+      //   ⚠️ scene.spriteInCameraView 是 RoomScene.js 加的, 没有就照常跑。
+      if (typeof scene.spriteInCameraView === 'function' && entry && entry.sprite) {
+        if (!scene.spriteInCameraView(entry.sprite, 80)) return;
+      }
       advanceStages();
     },
     // 给探针/调试用

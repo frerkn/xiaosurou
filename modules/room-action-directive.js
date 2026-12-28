@@ -315,7 +315,16 @@
       if (target.kind === 'furniture' && !target.furniture_id) {
         target.furniture_id = furnitureId || target.furnitureId || '';
       }
-      if (!target.furniture_id && target.kind !== 'furniture' && target.kind !== 'character' && target.kind !== 'tile') {
+      // 2026-12-28: 蘑菇小镇的地点 ({"kind":"place","place_id":"tarot"})
+      //
+      //   ⚠️ 以前这里只放行 furniture / character / tile ——
+      //      AI 写小镇地点会被【整条丢掉】, 连个报错都没有 → 用户看到的就是
+      //      「说了让他去占卜屋, 人纹丝不动」。小镇的命令通道本来是通的, 卡在解析这一层。
+      if (target.kind === 'place') {
+        if (!target.place_id && target.placeId) target.place_id = target.placeId;
+        if (!target.place_id) return null;
+      } else if (!target.furniture_id && target.kind !== 'furniture'
+        && target.kind !== 'character' && target.kind !== 'tile') {
         return null;
       }
       return { action: 'move', target: target };

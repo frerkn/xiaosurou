@@ -372,6 +372,20 @@
   }
 
   /**
+   * 蘑菇小镇的地点清单 (读 room-host 缓存的那一份)。
+   * 镇子关着 → 空数组 (所有小镇相关的分支就整个不走)。
+   */
+  function townPlaceList() {
+    try {
+      if (typeof window.gardenRoomTownStatus !== 'function') return [];
+      var st = window.gardenRoomTownStatus();
+      return (st && Array.isArray(st.places)) ? st.places.filter(function (p) {
+        return p && p.id;
+      }) : [];
+    } catch (e) { return []; }
+  }
+
+  /**
    * 给猫的提示词用的一段「屋里现在什么样」。
    *
    * 【用户 2026-12-13 原话】
@@ -390,9 +404,18 @@
     var pet = pickPet(state);
     var sceneRoom = currentSceneId(state);
     var myRoom = (pet && pet.current_room) || sceneRoom || '';
+    // 2026-12-28: 小镇开着 → 猫其实也在镇上 (用户:「让AI男娃和宠物都知道这些地点」)
+    var townText = '';
+    try {
+      if (typeof window.gardenRoomTownText === 'function') townText = window.gardenRoomTownText('pet') || '';
+    } catch (e) { townText = ''; }
 
     // ① 自己
-    lines.push('- 你现在在**' + (ROOM_LABEL[myRoom] || myRoom || '屋里') + '**。');
+    if (townText) {
+      lines.push('- 你现在人**在蘑菇小镇**（从花园的花拱门出去的那个露天小镇），不在屋子里。');
+    } else {
+      lines.push('- 你现在在**' + (ROOM_LABEL[myRoom] || myRoom || '屋里') + '**。');
+    }
     if (pet && pet.active_furniture_id) {
       lines.push('- 你正待在「' + pet.active_furniture_id + '」上'
         + (pet.interaction ? '（' + pet.interaction + '）' : '') + '。');
@@ -401,6 +424,10 @@
     } else {
       lines.push('- 你现在没在做什么，就在屋里待着。');
     }
+
+    // ①.5 蘑菇小镇 (2026-12-28) —— 地点清单 + 谁在镇上哪 + 「家里人让你去哪个地点你就过去」
+    //   放在②前面: 人不在屋里, 这段才是「此刻在哪」的正经答案。
+    if (townText) lines.push(townText);
 
     // ② 屋里还有谁 + 在哪 (用户要「用户的位置都知道」)
     //   2026-12-17: 用户不在小屋里时【不报他的坐标】——
@@ -538,6 +565,30 @@
   function parsePetCommand(text, state, houseMap) {
     var body = String(text == null ? '' : text);
     if (!body) return null;
+
+    // ⓪ 「去占卜屋 / 去糖果屋」→ 在小镇里走过去 (2026-12-28)
+    //
+    //   用户原话:「让AI男娃和宠物都知道这些地点」—— 猫也得认得镇上的地名。
+    //   词表跟男娃共用一份 (room-host 的 gardenRoomMatchTownPlace), 两边的叫法不能各写一套;
+    //   镇子关着时它回 null, 这里就自然落到下面老逻辑。
+    try {
+      if (typeof window.gardenRoomMatchTownPlace === 'function') {
+        var townHit = window.gardenRoomMatchTownPlace(body);
+        if (townHit && /(去|到|回|过来|过去|走进|出来|出去|溜|跑|钻)/.test(body)) {
+          return { kind: 'movePlace', placeId: townHit.id, name: townHit.name, label: '去' + townHit.name };
+        }
+      }
+    } catch (e) { /* 认不出就当没有, 走老逻辑 */ }
+
+    // ⓪.5 小镇开着 + 「过来 / 到这儿来」→ 走到用户身边 (2026-12-28)
+    //   2D 那条 petTravel(主人的房间) 在镇上没反应 (小镇回 single_space),
+    //   所以镇上直接发 move(character owner) —— 用户看得见它走过来。
+    try {
+      if (typeof window.gardenRoomTownStatus === 'function'
+          && window.gardenRoomTownStatus() && PET_COME_WORDS.test(body)) {
+        return { kind: 'moveOwner', label: '到你那儿' };
+      }
+    } catch (e) { /* 认不出就当没有 */ }
 
     // ① 「到我这儿 / 过来」→ 走到用户身边
     //
@@ -691,6 +742,27 @@
   async function runPetCommand(cmd) {
     if (!cmd) return null;
     try {
+      // ---- 小镇: 走到用户身边 (2026-12-28) ----
+      if (cmd.kind === 'moveOwner') {
+        var mo = await window.gardenRoomRequest({
+          kind: 'move',
+          who: 'pet',
+          target: { kind: 'character', character_id: 'owner' },
+        }, 25000);
+        console.log('[花园小屋·猫] 用户让它到你那儿:', JSON.stringify(mo));
+        return mo;
+      }
+      // ---- 小镇: 走到某个地点门口 (2026-12-28) ----
+      //   move 在白名单里 → room-host 会转给小镇; who:'pet' 让它走猫那只小人。
+      if (cmd.kind === 'movePlace' && cmd.placeId) {
+        var mp = await window.gardenRoomRequest({
+          kind: 'move',
+          who: 'pet',
+          target: { kind: 'place', place_id: cmd.placeId },
+        }, 25000);
+        console.log('[花园小屋·猫] 用户让它' + (cmd.label || '去镇上') + ':', JSON.stringify(mp));
+        return mp;
+      }
       if (cmd.kind === 'come') {
         // 先确保跟主人在同一间房 (不在就先过去), 再真的走到主人身边
         var t0 = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
@@ -865,6 +937,29 @@
     out.fromRoom = petRoom;
     out.roomId = petRoom;
 
+    // ⓪ 小镇开着 → 猫人就在镇上, 「换房」这条路在镇上没意义 (petTravel 会回 single_space)。
+    //   2026-12-28 用户:「后台巡视也加入这些地点」—— 巡视改成带它去镇上某个地点走一趟,
+    //   走不成 (例如它这会儿在屋里) 就落到下面老逻辑。
+    var townPlaces = townPlaceList();
+    if (townPlaces.length) {
+      var pick = townPlaces[Math.floor(Math.random() * townPlaces.length)];
+      try {
+        var tm = await window.gardenRoomRequest({
+          kind: 'move',
+          who: 'pet',
+          target: { kind: 'place', place_id: pick.id },
+        }, 25000);
+        out.placeId = pick.id;
+        out.placeName = pick.name || pick.id;
+        out.action = 'town-place';
+        out.roomId = 'mushroomTown';
+        if (tm && tm.ok) {
+          out.ok = true;
+          return out;
+        }
+      } catch (e) { /* 走不成 → 下面就地溜达 */ }
+    }
+
     // ① 它自己挑下一间房
     var stop = pickNextStop(state, houseMap);
     var target = (stop && stop.roomId) || '';
@@ -909,6 +1004,10 @@
    */
   function describeMove(m, houseMap) {
     if (!m || !m.ok) return '';
+    // 2026-12-28: 小镇里走过去 → 「自己在镇上溜达到了占卜屋门口」
+    if (m.action === 'town-place') {
+      return '自己在镇上溜达到了' + (m.placeName || '镇上') + '门口。';
+    }
     var roomLabel = ROOM_LABEL[m.roomId] || m.roomId || '屋里';
     var parts = [];
     if (m.action === 'travel' || m.action === 'travel+wander') {
@@ -1031,7 +1130,7 @@
       //   → 以前挪不动 (moved.ok=false) 时 notice 是空字符串 → 这一轮【一条都不写】→
       //     用户那边看着就是「宠物从没冒过泡」。现在挪不动也要说一句。
       if (!notice) {
-        notice = (name || '它') + '在屋里待着，这会儿没挪窝。';
+        notice = (name || '它') + (townPlaceList().length ? '在镇上待着，这会儿没挪窝。' : '在屋里待着，这会儿没挪窝。');
       }
       var chat = null;
       try {
@@ -1155,6 +1254,8 @@
     runPetCommand: runPetCommand,
     patrolMove: patrolMove,
     describeMove: describeMove,
+    // 2026-12-28: 蘑菇小镇 (地点清单 / 提示词那段) —— 探针和宿主用
+    townPlaceList: townPlaceList,
     fetchState: fetchState,
     fetchHouseMap: fetchHouseMap,
     getLastResult: function () { return lastResult; },

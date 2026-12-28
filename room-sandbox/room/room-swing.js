@@ -79,6 +79,18 @@
 
   // ---------------------------------------------------------------- 摆动
 
+  /**
+   * 秋千现在在相机视野里吗?
+   * ⚠️ scene.spriteInCameraView 是 RoomScene.js (2026-12-28) 加的。
+   *    万一没有这个方法 → 返回 true (照常摆), 宁可多算也不出错。
+   */
+  function swingInView(s) {
+    if (!s || typeof s.spriteInCameraView !== 'function') return true;
+    var seat = layerSprite('seat');
+    if (!seat) return true;
+    return s.spriteInCameraView(seat, 24);
+  }
+
   function update(dt) {
     var s = scene || hostScene();
     if (!s) return;
@@ -104,7 +116,12 @@
     if (seat) seat.setRotation(Phaser.Math.DegToRad(angle));
 
     // ② 坐着的人跟着一起转 (同一轴心、同一角度)
-    applyRidersRotation(s, r);
+    // 🔴 2026-12-28 「动画在相机外就跳过」:
+    //   秋千滑到画面外时, 坐着的人那套「每帧重算落点 + 转位置 + 转角度 + 重设缩放」
+    //   是白算的 (还要调 actionPlacementFor / textureLayoutFor)。
+    //   → 画面外只做【兜底复位】(谁下来了要转正), 不算落点。
+    //   ⚠️ 相位照常推进 —— 回到画面里时角度是对的, 不会突然跳一下。
+    applyRidersRotation(s, r, swingInView(s));
   }
 
   /**
@@ -139,7 +156,7 @@
    *    修法: RoomScene.restoreActorFootAnchor / clearActorActionVisual 里复位;
    *    这里再兜一道 —— 曾经坐过、现在不在椅子上的人, 一律把 rotation 归零。
    */
-  function applyRidersRotation(s, riderIds) {
+  function applyRidersRotation(s, riderIds, inView) {
     // 兜底: 上几帧还坐着、这帧已经下来的 → 转正 + 归位
     seenRiders.forEach(function (id) {
       if (riderIds.indexOf(id) >= 0) return;
@@ -150,6 +167,9 @@
 
     seenRiders = riderIds.slice();
     if (!riderIds.length) return;
+    // 🔴 2026-12-28 相机外跳过 (见 update 里的注释)。
+    //   只跳【重算落点/旋转】这部分; 兜底复位已经做完了。
+    if (inView === false) return;
     var e = entry();
     if (!e || !e.state) return;
 

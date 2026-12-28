@@ -340,11 +340,40 @@
   }
 
   /**
+   * 路灯光晕在画面外就把它们藏起来。
+   *
+   * 🔴 2026-12-28 「动画在相机外就跳过」。
+   *   两盏灯各是一张 360px 的 ADD 混合图, 虽然只有 2 个 sprite,
+   *   但 ADD 混合在大屏上是实打实的填充率 (手机上是 GPU 最贵的部分之一),
+   *   而院子里相机一移, 两盏灯经常同时不在画面里。
+   *   → 不在视野里就 visible=false, 回来再打开。
+   *
+   *   ⚠️ tween 不用管 —— 它只是改 alpha 数字, 一个 sprite 的可见性判断比
+   *      整块 ADD 填充便宜得多。
+   */
+  function updateGlowVisibility(scene) {
+    if (!state.glows.length || !scene) return;
+    for (var i = 0; i < state.glows.length; i++) {
+      var g = state.glows[i];
+      if (!g || !g.active) continue;
+      var lamp = LAMPS[i];
+      var inView = true;
+      if (typeof scene.rectInCameraView === 'function' && lamp) {
+        // 光晕半径 180 → 半个直径 180, 再留 40 余量, 别一进边就整个灯灭。
+        inView = scene.rectInCameraView(lamp.x, lamp.y, lamp.radius, lamp.radius, 40);
+      }
+      if (g.visible !== inView) g.setVisible(inView);
+    }
+  }
+
+  /**
    * 每帧调 (RoomScene.js 的 update 钩子调) —— 到点了自动切。
    * 内部每 20 秒才真的看一眼时间, 所以每帧调也不会有开销。
    */
   function tick(scene, delta) {
     if (!scene) return;
+    // 光晕的「画面外就藏」每帧都要判 (相机随时在动)。
+    updateGlowVisibility(scene);
     state.checkAcc += delta || 0;
     if (state.checkAcc < CHECK_INTERVAL_MS) return;
     state.checkAcc = 0;
