@@ -5908,7 +5908,7 @@
 //   ⚠️ CACHE_VERSION 必须 bump: garden-store / room-fishpond / room-host /
 //     room-sandbox/index.html 都在预缓存清单里。
 //   验: _reports/probe_fishing_stuck.mjs + _reports/probe_fishing_ai_stuck.mjs。
-const CACHE_VERSION = 'v0.2.376.0';
+const CACHE_VERSION = 'v0.2.378.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

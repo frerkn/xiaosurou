@@ -22,6 +22,15 @@ const PWA_VIEWPORT_WORLD_WIDTH = 864;
 //                        —— 蝴蝶结/花茎落进瓶里被花瓶挡住, 花朵贴着瓶口
 const VASE_BOUQUET_HEIGHT_RATIO = 0.55;
 const VASE_BOUQUET_SINK_RATIO = 0.3;
+/**
+ * 用户「调花」调出来的偏移存哪个 localStorage key (2026-12-28 换 V2)。
+ *
+ *   为什么换 key: 老 key `vaseBouquetOffset` 里存的值带着【旧 bug 的补偿】——
+ *   老代码 restore 时把 dy 又加到【瓶口】上, 等于每次切房往上跳约 141px;
+ *   用户为了把花拉下来会往下多拖 141px 再存, 那个值新代码拿去用就错位。
+ *   换 key 让老数据自动作废, 第一次进房间用正确的默认位置, 他拖一次就永久记住。
+ */
+const BOUQUET_OFFSET_KEY = "vaseBouquetOffsetV2";
 // 🔴 2026-10-13 PWA 视口高度基准。
 // 手机房间框约 378×573 (topbar + 相机条 + 人物卡 + 状态栏把上下占掉了), 所以
 //   视口世界高 = 864 × 573/378 ≈ 1310。
@@ -514,7 +523,7 @@ export class RoomScene extends Phaser.Scene {
       // 2026-12-23: 花园加鱼池 (garden-fish-pond-1, openPanel:fishpond) → v=68 破缓存
       // 2026-12-27: 花园加「花拱门」跳转类家具 (garden-mushroom-arch-1, openTarget:
       //   'mushroomTown' —— 点出去进蘑菇小镇) → v=82 破缓存
-      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=82`);
+      this.load.json(`room-${roomId}-initial`, `room/data/rooms/${roomId}/initial-state.json?v=83`);
       // 2026-10-13: bedroom/bathroom 的 walls 第 62~81 行 (世界 y992~1312) 清成可走地板 → v=2 破缓存
       // 2026-10-31: garden 地图重画 (顶部 32 行花墙带为墙, 其余草地可走 8500/12500) → v=3 破缓存
     // 2026-12-15: 客厅 room-map.json 的 walls 第 36..39 行改成墙 (之前那 4 行墙带被当成可走,
@@ -5097,9 +5106,17 @@ export class RoomScene extends Phaser.Scene {
     if (!sprite || !vase || !bp) return;
     const dx = sprite.x - vase.x;
     const dy = sprite.y - vase.y;
-    entry.bouquetOffset = { dx, dy };
+    entry.bouquetOffset = { dx, dy, tuned: true };
     try {
-      localStorage.setItem("vaseBouquetOffset", JSON.stringify({ dx, dy }));
+      // 2026-12-28: 多存一个 tuned —— restore 时得知道「这是用户亲手调过的」,
+      //   才能用【花瓶底边 + dy】这个跟拖动完全同一个基准 (见 setVaseBouquetImage)。
+      // ⚠️ 2026-12-28 换 V2 key: 老 key 里存的是【旧公式的补偿值】。
+      //   老代码 restore 时把 dy 又加到了「瓶口」上, 等于每次切房往上跳
+      //   (rimY + bouquetH×sinkRatio - vaseBottomY ≈ 141px)。用户为了把花拉下来,
+      //   会往下多拖 141px 再存 —— 这个值带着 bug 的补偿, 新代码拿去用就错位。
+      //   换 key 让老数据自动作废, 第一次进房间用【正确的默认位置】,
+      //   之后他拖一次就永久记住 (拖一次 = 存一次)。
+      localStorage.setItem(BOUQUET_OFFSET_KEY, JSON.stringify({ dx, dy, tuned: true }));
     } catch (e) { /* ignore */ }
     // 记到摆位里, 让 positionFurnitureLayers 按新位置摆
     bp.dxFromVase = dx;
@@ -5109,12 +5126,15 @@ export class RoomScene extends Phaser.Scene {
   /** 读用户调过的花束偏移 (没有就 0) */
   readBouquetOffset() {
     try {
-      const raw = localStorage.getItem("vaseBouquetOffset");
-      if (!raw) return { dx: 0, dy: 0 };
+      const raw = localStorage.getItem(BOUQUET_OFFSET_KEY);
+      if (!raw) return { dx: 0, dy: 0, tuned: false };
       const v = JSON.parse(raw);
-      return { dx: Number(v.dx) || 0, dy: Number(v.dy) || 0 };
+      const dx = Number(v.dx) || 0;
+      const dy = Number(v.dy) || 0;
+      // tuned: 用户真的拖过 (老存档没有这个字段 → 按「dx/dy 非 0 就算调过」兼容)
+      return { dx, dy, tuned: v.tuned === true || v.tuned === undefined && (dx !== 0 || dy !== 0) };
     } catch (e) {
-      return { dx: 0, dy: 0 };
+      return { dx: 0, dy: 0, tuned: false };
     }
   }
 
@@ -5161,7 +5181,15 @@ export class RoomScene extends Phaser.Scene {
     // 用户「调花」调出来的偏移 (没有就 0)
     const off = this.readBouquetOffset();
     const bouquetX = (vase ? vase.x : entry.state.position.x) + off.dx;
-    const bottomY = rimY + bouquetH * sinkRatio + off.dy;
+    // 🔴 2026-12-28 用户实测:「插的花每次进去都在天上, 我用调花按钮拉下来,
+    //    换个房间回来又在天上」——
+    //    根因: saveBouquetOffset 存的 dy 是【相对花瓶底边】的 (dy = sprite.y - vase.y),
+    //    可 restore 却又把它加到【瓶口 rimY】上 → 每切一次房就往上抬一段,
+    //    抬几次就飘到天上去。
+    //    修法: 调过就用【花瓶底边 + dy】(跟拖的时候完全同一个基准);
+    //    没调过才用默认的「瓶口往下沉 bouquetH × sinkRatio」。
+    const bottomY = off.tuned ? (vaseBottomY + off.dy)
+      : (rimY + bouquetH * sinkRatio);
     entry.bouquetOffset = off;
     // 记住这次算出来的摆位 —— positionFurnitureLayers 每次重建图层都会按种子 transform
     // 重摆一遍, 不记住就会被覆盖回「花飘在半空」。

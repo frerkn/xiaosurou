@@ -234,8 +234,9 @@
           "role": "back",
           "transform": {
             "scale": 0.19,
-            "bouquetHeightRatio": 0.55,
-            "bouquetSinkRatio": 0.42
+            "_comment_bouquet": "2026-12-28 用户:「把花束放大一点, 现在花瓶大了, 花束可以显眼一点」。0.55→0.72 (+31%); sink 0.42→0.32 让「往下沉的绝对量」保持不变 (0.55x0.42 = 0.72x0.32 = 0.231) → 花朵相对瓶口的位置不变, 只是整束花变大。",
+            "bouquetHeightRatio": 0.72,
+            "bouquetSinkRatio": 0.32
           }
         },
         {
@@ -663,6 +664,8 @@
     },
     {
       "id": "home-christmas-tree-1",
+      "_comment_visible": "2026-12-28 用户:「现在客厅里圣诞节已经过了，把那个圣诞树收起来吧」。visible:false 只藏渲染, 数据/碰撞/寻路完全不动 —— 比删这条定义安全得多, 想再摆出来把 false 改 true 就行。",
+      "visible": false,
       "position": {
         "x": 913,
         "y": 653
