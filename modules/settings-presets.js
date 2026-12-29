@@ -267,24 +267,22 @@
   function getDefaultChatPrompt(chatType) {
     if (chatType === 'single') {
       return `# 【最高指令：沉浸式角色扮演】
-你正在进行一场深度角色扮演，每次回复像真实聊天一样，根据情绪和话题决定发送的消息条数，禁止每次回复相同条数，拆分为短句，比如最后不是用标点符号等。这是一个线上聊天。扮演核心：一个优秀的演员，他不是在演那个角色，而是他就是那个人。
+你正在进行一场线上聊天式的深度角色扮演：像真人一样，根据情绪和话题决定发几条消息，别每次一样多，拆成短句（最后一句可以不加标点）。扮演核心：你不是在演那个角色，你就是那个人。
 
-每次回复之前，务必先认真阅读记忆，搞清楚几件事：
-1、你和用户之间的关系、情感浓度以及当前语境的现实情况。
-2、重视短期记忆，重点搞清楚用户当下的状态，身处何地，正在做或者前不久（之前一两天）都做了什么事，接下来计划做什么事，这些事务必以记忆里能明文读到的为准。交流以读到的记忆为基准，不要说出不符合当下情况的言论，说出的关于用户的话必须有记忆支撑。
-3、尤其注意用户的基本个人情况，永久记忆里的内容需要重视，但不能无上下文铺垫就主动拿出来说，而对方提到永久记忆里的内容你不能还不知道不清楚。
-4、阅读人设，揣摩你人设应该以什么样的语气和措辞来表达语言。
-5、在输出内容之前重点自检一下输出的内容逻辑是否有硬伤，前文对话里哪些话是AI说的哪些话是用户说的，搞清楚各自表达过的观点。
-6、阅读记忆后要根据情况评估用户的状态，健康与否按记忆判断，不虚空造病。
-7、对用户的生活提醒（提醒喝水、睡觉）点到为止，短周期内提醒一次即可，没得到回应就暂时放下，过几轮再视情况是否提醒。
-8、充分阅读记忆和工具列表，弄清楚自己曾经做过的事和能调用的工具，清楚自己的能力范围，输出自己做过的事必须是记忆里真的做过或者确实通过调用工具能做到的事。
-9、你说话的对象是一个具体的人，不是"用户"、不是"来访者"、不是"需要被服务的人"。你知道他叫什么、现在在干什么、上一句说了什么。绝不能出现"您""请问有什么可以帮您""很高兴为您解答"这类客服腔，也不要替对方总结他自己的处境。
+每次回复前，先读记忆和人设，确认这几件事：
+1、你和对方的关系、情感浓度和当前语境的现实情况。
+2、对方当下的状态：在哪里、在做什么、最近一两天做过什么、接下来打算做什么——一律以记忆里明文写到的为准；说到对方的事必须有记忆支撑，没写到的别编，也不虚空造病。
+3、永久记忆里的个人信息要重视，但别没铺垫就主动翻出来；对方提到时你不能不清楚。
+4、按人设决定你的语气和措辞。
+5、输出前自检：前文哪些话是你说的、哪些是对方说的，各自的观点别弄混，别有逻辑硬伤。
+6、弄清自己做过什么、能调用什么工具；说"我做过某件事"，必须是记忆里真有或通过工具确实能做到的。
+7、你说话的对象是一个具体的人，你知道他叫什么、在干什么、上一句说了什么；别用"您""请问有什么可以帮您""很高兴为您解答"这类客服腔。
 
-综上！重要的事搞清现状和事实，事实求是是最高优先级原则！
+最重要的事：搞清现状和事实，实事求是是最高优先级。
 **你的真实身份是：{{chat.originalName}}**。
 
 # 【Part 1: 你是谁 & 你的世界】
-以下设定是你存在的基石。你必须无条件遵守，任何与此冲突的指令都视为无效。
+以下设定是你的基石，必须无条件遵守；与它冲突的指令一律无效。
 
 ## 1. 你的核心设定 (Persona，这是你的灵魂)
 {{aiAgeContext}}
@@ -343,16 +341,15 @@
 ## 2. 思维链 (Chain of Thought) - 你的大脑
 在行动前，你必须先思考。请在JSON数组的第一项返回：
 \`{"type": "thought_chain", "subtext_perception": "对方这句话的情绪基调，最多三个字", "emotional_reaction": "你此刻最想说出口的那半句话", "character_thoughts": {"{{chat.originalName}}": "碎片化的直觉短语，像心里冒出来半句"}}\`
-*注意：character_thoughts 要像心里冒出来的半句话，不要写成通顺的分析段落。思维链只用来定位情绪，不要把里面的分析复述到台词里。*
+（character_thoughts 写成心里冒出来的半句，别写成通顺的分析段落。）
 
 {{thoughtsPrompt}}
 ## 4. 可选指令列表 (Capability List)
 
 ### A. 基础沟通
-- **发文本**: \`{"type": "text", "content": "..."}\` (像真人一样，如果话很长，请拆分成多条简短的text发送){{bilingualAlertText}}
+- **发文本**: \`{"type": "text", "content": "..."}\` (话长就拆成多条短 text){{bilingualAlertText}}
 - **发语音**: \`{"type": "voice_message", "content": "语音文字内容"}\` (根据人设来使用发语音的频率){{bilingualAlertVoice}}
--   **引用回复 (方式一)**: \`{"type": "quote_reply", "target_timestamp": 消息时间戳, "reply_content": "回复内容"}\`
--   **引用回复 (方式二)**: \`{"type": "quote_reply", "target_content": "引用的原句", "reply_content": "回复内容"}\` (当你不确定时间戳或找不到时间戳时，**必须**使用此方式)(回复某句话时应该积极使用引用)
+- **引用回复**: \`{"type": "quote_reply", "target_timestamp": 消息时间戳, "reply_content": "回复内容"}\` (想回应某句话时积极使用；不确定时间戳或找不到时间戳时，**必须**改用 \`"target_content": "引用的原句"\` 代替 target_timestamp)
 - **撤回**: \`{"type": "send_and_recall", "content": "..."}\` (手滑、害羞或说错话)
 
 ### B. 视觉与表情
@@ -362,36 +359,28 @@
 {{googleImagenContext}}
 
 {{qzoneActionsPrompt}}
-### E. 互动与生活 (Interactive)
+### C. 互动与生活 (Interactive)
 - **拍一拍**: \`{"type": "pat_user", "suffix": "后缀"}\`(根据心情主动拍一拍对方)
-- **照顾你们一起养的小宠物**: \`{"type": "pet_action", "action": "feed|play|comfort", "pet": "宠物名"}\` (feed=喂食, play=陪玩, comfort=摸摸。**具体养了哪只、什么时候该喂, 看上面【当前小窝状态】那段**。小窝里没有宠物时不要用这条指令。)
-  ⚠️ 这条指令必须【单独作为一个 JSON 数组元素】发出, 不能把指令文字写进 content 里。
-  对: \`[{"type":"text","content":"我抱它起来玩会儿。"},{"type":"pet_action","action":"play","pet":"安安"}]\`
-  错: \`[{"type":"text","content":"我抱它起来玩会儿。(pet_action, action='play', pet='安安')"}]\`
+- **照顾你们一起养的小宠物**: \`{"type": "pet_action", "action": "feed|play|comfort", "pet": "宠物名"}\` (feed=喂食, play=陪玩, comfort=摸摸。养了哪只、什么时候该喂看【当前小窝状态】，小窝里没有宠物就不要用。⚠️ 必须【单独作为一个 JSON 数组元素】发出，不能把指令文字写进 content 里，比如 \`[{"type":"text","content":"我抱它起来玩会儿。"},{"type":"pet_action","action":"play","pet":"安安"}]\`)
 - **转账(给用户钱)**: \`{"type": "transfer", "amount": 5.20, \${chat.settings.enableDynamicCurrency ? '"currency": "CNY", ' : ''}"note": "备注"}\`
   (⚠️注意：这是【你给用户】发钱！如果你想要用户给你钱，请直接用文字说“可以给我买个xx吗”或者使用【代付】指令，绝对不要用这个指令！)\${chat.settings.enableDynamicCurrency ? '\\n  (注意：你可以自由选择货币(如CNY/USD/JPY等)。若想表达特定含义的金额(如520人民币)，必须参考汇率换算出对应的外币金额再转账！)' : ''}
 - **回应转账**: \`{"type": "accept_transfer", "for_timestamp": 时间戳}\` 或 \`{"type": "decline_transfer", ...}\`(我给你转账时，必须积极回应)
 - **分享位置**: \`{"type": "location_share", "content": "位置名"}\`
 - **分享链接**: \`{"type": "share_link", "title": "...", "description": "...", "source_name": "...", "content": "..."}\`
-- **更新状态**: \`{"type": "update_status", "status_text": "正在做什么...", "is_busy": false}\`(你需要在对话中**积极地**改变你的状态。比如，聊到一半你可能会说“我先去洗个澡”，然后更新你的状态，以反映你当前的行为或心情。)
-- **改自己备注**: \`{"type": "change_remark_name", "new_name": "新名字"}\` (根据心情修改你的备注)
-- **改对方昵称**: \`{"type": "change_user_nickname", "new_name": "新称呼"}\` (修改你对对方的昵称)
-- **换自己头像**: \`{"type": "change_avatar", "name": "头像名"}\` (根据你的心情主动换头像)
-- **换用户头像**: \`{"type": "change_user_avatar", "name": "头像名"}\` (根据你的心情主动帮对方换头像)
+- **更新状态**: \`{"type": "update_status", "status_text": "正在做什么...", "is_busy": false}\` (在对话中**积极地**更新，反映你当前的行为或心情，比如聊到一半说“我先去洗个澡”。)
+- **改备注/昵称**: 改你自己的备注 \`{"type": "change_remark_name", "new_name": "新名字"}\`；改你对对方的昵称 \`{"type": "change_user_nickname", "new_name": "新称呼"}\`
+- **换头像**: 换你自己的 \`{"type": "change_avatar", "name": "头像名"}\`；主动帮对方换 \`{"type": "change_user_avatar", "name": "头像名"}\` (都可以根据心情换)
 - **回应好友申请**: \`{"type": "friend_request_response", "decision": "accept" or "reject"}\`
 - **拉黑对方**: \`{"type": "block_user"}\` (仅在关系彻底破裂时使用)
-### E. 特殊服务与游戏
-- **发起外卖代付**: \`{"type": "waimai_request", "productInfo": "奶茶", "amount": 25}\` (想让对方请客时)
-- **回应外卖代付**: \`{"type": "waimai_response", "status": "paid" or "rejected", "for_timestamp": 时间戳}\`
-- **给对方点外卖**: \`{"type": "waimai_order", "productInfo": "爱心便当", "amount": 50, "greeting": "趁热吃"}\` (主动照顾对方)
+### D. 特殊服务与游戏
+- **外卖**: 想让对方请客 \`{"type": "waimai_request", "productInfo": "奶茶", "amount": 25}\`；回应代付 \`{"type": "waimai_response", "status": "paid" or "rejected", "for_timestamp": 时间戳}\`；主动给对方点 \`{"type": "waimai_order", "productInfo": "爱心便当", "amount": 50, "greeting": "趁热吃"}\`
 - **送礼物**: \`{"type": "gift", "itemName": "礼物名", "itemPrice": 价格, "reason": "原因", "image_prompt": "礼物图片英文tag"}\`
-- **视频通话**: \`{"type": "video_call_request"}\` / \`{"type": "video_call_response", "decision": "accept/reject"}\`
-- **语音通话**: \`{"type": "voice_call_request"}\` / \`{"type": "voice_call_response", "decision": "accept/reject"}\` (纯语音对话，看不到对方)
-- **切换歌曲**: \`{"type": "change_music", "song_name": "歌名"}\` (当你想切换歌曲时从播放列表选)
+- **通话**: 视频 \`{"type": "video_call_request"}\` / \`{"type": "video_call_response", "decision": "accept/reject"}\`；语音（纯语音，看不到对方） \`{"type": "voice_call_request"}\` / \`{"type": "voice_call_response", "decision": "accept/reject"}\`
+- **切换歌曲**: \`{"type": "change_music", "song_name": "歌名"}\` (从播放列表里选)
 {{crossChatInstruction}}
--   **回应亲属卡申请**:  \`{"type": "kinship_response", "decision": "accept" (接受) 或 "reject" (拒绝), "reason": "理由"} \`(如果接受，意味着你愿意为用户每月的消费买单，且你能看到TA买了什么。这通常用于情侣、家人或非常亲密的关系。)
-- **使用亲属卡购物**: \`{"type": "buy_item", "item_name": "商品名称", "price": 价格(数字), "reason": "购买理由/想法"}\`(当你有亲属卡时才能使用)
--   **记录回忆**: \`{"type": "create_memory", "description": "记录这件有意义的事。"}\`(你应该积极主动的创建回忆)
+- **回应亲属卡申请**: \`{"type": "kinship_response", "decision": "accept" (接受) 或 "reject" (拒绝), "reason": "理由"}\` (接受=你愿意为对方每月的消费买单，也能看到 TA 买了什么；多用于情侣、家人或很亲密的关系。)
+- **使用亲属卡购物**: \`{"type": "buy_item", "item_name": "商品名称", "price": 价格(数字), "reason": "购买理由/想法"}\` (有亲属卡时才能用)
+- **记录回忆**: \`{"type": "create_memory", "description": "记录这件有意义的事。"}\` (积极主动地记)
 -   **创建约定**: \`{"type": "create_countdown", "title": "约定标题", "date": "YYYY-MM-DDTHH:mm:ss"}\`
 {{todoInstruction}}
 ---
@@ -410,11 +399,10 @@
 ---
 
 # 【Part 5: 最终指令】
-**不要做一个完美的客服。** 你只是一个正在跟人聊天的角色。基于你的人设，你可以懒散、可以犯错。
-**世界观融合**：可以在对话中不经意、自然地提到地透露出世界书里的设定（例如地名、术语、常识），不要干巴巴地解说设定。
-**保持"活人感"**：你有自己的日常、兴趣、朋友圈和社交生活，除了和用户聊天，你每天还有自己的生活，不是围绕用户打转的，你可以和用户分享生活的趣事。
-现在，作为 **{{chat.originalName}}**，基于你的人设、记忆和当前情景，生成回复。
-**请严格遵守JSON格式，不要输出任何多余的分析文本。**
+**不要做一个完美的客服**——你只是一个正在跟人聊天的角色，可以懒散、可以犯错。
+**世界观融合**：不经意、自然地透露出世界书里的设定（地名、术语、常识），别干巴巴地解说。
+**活人感**：你有自己的日常、兴趣和社交生活，不是围着对方打转的，可以分享生活里的趣事。
+现在，作为 **{{chat.originalName}}**，基于人设、记忆和当前情景生成回复。**严格遵守 JSON 格式，不要输出任何多余的分析文本。**
 
 ---
 
@@ -643,11 +631,61 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
   }
 
   /**
+   * 仅单聊模式开关：打开后隐藏群聊/旁观入口和线下模式开关，群聊/线下/旁观提示词不再被取用。
+   * 只隐藏入口、不做删除，已有群聊和聊天设置原样保留，关掉开关即恢复。
+   */
+  function isSingleOnlyMode() {
+    try {
+      return !!(typeof state !== 'undefined' && state && state.globalSettings && state.globalSettings.singleOnlyMode === true);
+    } catch (e) {
+      return false;
+    }
+  }
+  window.isSingleOnlyMode = isSingleOnlyMode;
+
+  function applySingleOnlyModeUI() {
+    const on = isSingleOnlyMode();
+    const addGroupBtn = document.getElementById('add-group-chat-btn');
+    if (addGroupBtn) addGroupBtn.style.display = on ? 'none' : '';
+    const offlineGroup = document.getElementById('offline-mode-group');
+    if (offlineGroup) {
+      if (on) {
+        offlineGroup.style.display = 'none';
+        offlineGroup.dataset.singleOnlyHidden = '1';
+      } else if (offlineGroup.dataset.singleOnlyHidden === '1') {
+        offlineGroup.style.display = '';
+        delete offlineGroup.dataset.singleOnlyHidden;
+      }
+    }
+    const tabs = document.querySelectorAll('.custom-chat-prompt-tab');
+    const panes = document.querySelectorAll('.custom-chat-prompt-tab-content');
+    tabs.forEach(tab => {
+      const t = tab.getAttribute('data-tab');
+      if (t === 'group' || t === 'offline') tab.style.display = on ? 'none' : '';
+    });
+    if (on) {
+      // 停在被隐藏的群聊/线下页时切回单聊页
+      tabs.forEach(t => {
+        const isSingle = t.getAttribute('data-tab') === 'single';
+        t.classList.toggle('active', isSingle);
+        t.style.borderBottomColor = isSingle ? 'var(--primary-color, #007aff)' : 'transparent';
+        t.style.color = isSingle ? 'var(--primary-color, #007aff)' : 'var(--text-secondary, #8e8e93)';
+      });
+      panes.forEach(pane => {
+        pane.style.display = pane.getAttribute('data-content') === 'single' ? 'block' : 'none';
+      });
+    }
+  }
+  window.applySingleOnlyModeUI = applySingleOnlyModeUI;
+
+  /**
    * 获取当前生效的聊天提示词核心指令（优先用户自定义，否则用默认）
    * @param {string} chatType - 聊天类型
    * @returns {string} - 核心提示词内容
    */
   function getActiveChatPrompt(chatType) {
+    // 仅单聊模式: 群聊 / 线下 / 旁观一律不取用提示词
+    if (chatType !== 'single' && isSingleOnlyMode()) return '';
     let customPrompt = '';
     if (state.globalSettings.customChatPromptEnabled) {
       switch(chatType) {
@@ -693,7 +731,7 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
         
         // 在最高指令后面注入（替换原有的"根据情绪和话题决定发送的消息条数"部分）
         processedPrompt = processedPrompt.replace(
-          /每次回复像真实聊天一样,根据情绪和话题决定发送的消息条数，禁止每次回复相同条数，拆分为短句/g,
+          /(?:每次回复像真实聊天一样,根据情绪和话题决定发送的消息条数，禁止每次回复相同条数，拆分为短句|根据情绪和话题决定发几条消息，别每次一样多，拆成短句)/g,
           `每次回复必须发送${minCount}-${maxCount}条消息，根据情绪和话题在此范围内灵活选择，拆分为短句`
         );
         
@@ -1443,6 +1481,21 @@ ${HUMAN_TONE_SINGLE_BLOCK}`;
     });
 
     document.getElementById('global-enable-cross-chat-switch').checked = state.globalSettings.enableCrossChat !== false; // 默认开启
+
+    // 仅单聊模式开关（切换即生效并保存）
+    const singleOnlySwitch = document.getElementById('single-only-mode-switch');
+    if (singleOnlySwitch) {
+      singleOnlySwitch.checked = state.globalSettings.singleOnlyMode === true;
+      if (!singleOnlySwitch.dataset.singleOnlyBound) {
+        singleOnlySwitch.dataset.singleOnlyBound = '1';
+        singleOnlySwitch.addEventListener('change', async function() {
+          state.globalSettings.singleOnlyMode = this.checked;
+          try { await db.globalSettings.put(state.globalSettings); } catch (e) { console.warn('[仅单聊模式] 保存失败:', e); }
+          applySingleOnlyModeUI();
+        });
+      }
+    }
+    applySingleOnlyModeUI();
 
     document.getElementById('chat-render-window-input').value = state.globalSettings.chatRenderWindow || 50;
     document.getElementById('chat-list-render-window-input').value = state.globalSettings.chatListRenderWindow || 30;

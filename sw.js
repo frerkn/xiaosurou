@@ -6297,7 +6297,25 @@
 // v0.2.403.0: 仅单聊模式开关 + 单聊内置提示词去重精简。
 //   index.html / settings-presets.js / ai-response.js / init-and-state.js /
 //   init-event-bindingsA.js / misc-features.js 都有改动, 必须 bump 让旧缓存失效。
-const CACHE_VERSION = 'v0.2.403.0';
+//
+// v0.2.404.0 (2026-12-29): Live 实时聊天 —— 补「Live 专用 Key」+ 中途推新设定。
+//   用户实测发现:「我现在在花园小镇上，问他我穿什么衣服，他看得清清楚楚？不会是你那个开关
+//   打开没起作用吧？主API填的其他中转站，谷歌轮询是关的」→ 确实没起作用。
+//   根因: 主 API 是中转站 (sk- 开头的站 Key) + 谷歌直连池关着 (getPoolKeys 直接返回 []),
+//         Live 手里一把谷歌 Key 都没有 → 连不上 → 静默回退到主 API。
+//         所以「看得清清楚楚」是主 API 在答 (它有看画面), 不是 Live。
+//   · 设置页新增「Live 专用 Key」输入框 (type=password), 填 AIza… / AQ.Ab… 就能用;
+//     留空则照旧先试主 API、再试池里的。取 Key 顺序: 专用 Key → 主 API → 池。
+//   · 全部 Key 都不是谷歌 Key 时, 报错说人话 ("这几把 Key 都不是谷歌 Key…"),
+//     不再只丢一句 "WebSocket 连接错误"。
+//   · 新增 contextUpdate (官方 BidiGenerateContentContextUpdate, 3.8/4 Live 支持):
+//     同一聊天连续多轮只连一次, 设定变了就用 {contextUpdate:{systemInstruction:…}}
+//     推给模型 —— 既省掉每次握手 + 重传 16 轮历史, 又能保证人设/记忆每轮都是最新的。
+//     ⚠️ 官方提醒: 只在设定真变了才发, 每次都发会让服务端前缀缓存失效。
+//   ?v= bump: modules/live-chat.js 1.0.0→1.0.1。
+//   ⚠️ CACHE_VERSION 必须 bump: live-chat.js 在下面的 URLS_TO_CACHE 预缓存清单里。
+// v0.2.405.0: 聊天「语音控制 (TTS)」提示词精简 (ai-response.js ?v=0.0.92, 需让 index.html 重新进预缓存)。
+const CACHE_VERSION = 'v0.2.405.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -1563,6 +1563,11 @@ ${stickerContext}
   async function triggerGroupAiAction(chatId) {
     const chat = state.chats[chatId];
     if (!chat || !chat.isGroup) return;
+    // 仅单聊模式: 群聊不响应 (只隐藏入口，不删数据)
+    if (window.isSingleOnlyMode && window.isSingleOnlyMode()) {
+      try { if (typeof showToast === 'function') showToast('已开启「仅单聊模式」，群聊已关闭'); } catch (e) {}
+      return;
+    }
 
     // 🔴 2026-11-29: 群聊后台活动是【第三条独立通道】, 开关是
     //   chat.settings.enableBackgroundActivity (UI: 「启用群内后台活动」),

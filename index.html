@@ -179,7 +179,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
   <script src="modules/style-selfcheck.js?v=0.0.12" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.3" defer></script>
-  <script src="modules/ai-response.js?v=0.0.91" defer></script>
+  <script src="modules/ai-response.js?v=0.0.92" defer></script>
   <script src="modules/ai-group.js?v=0.0.56" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
@@ -305,7 +305,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- Gemini 4 Live 纯协议层 (无 DOM)。Cinema Room 与已删除的旧观影共用这一份。必须在 init-features.js 之前加载。 -->
   <script src="modules/live-client.js?v=0.6.1" defer></script>
   <!-- [2026-12-29] 主聊天 Live 实时通道 (独立开关, 默认关)。协议层用上面的 live-client.js。 -->
-  <script src="modules/live-chat.js?v=1.0.0" defer></script>
+  <script src="modules/live-chat.js?v=1.0.1" defer></script>
   <script src="modules/notification-battery.js?v=0.0.49" defer></script>
   <script src="modules/background-activity.js?v=0.0.55" defer></script>
   <script src="modules/proactive-wake.js?v=0.2.17" defer></script>      
@@ -1807,6 +1807,15 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                     <input type="checkbox" id="live-chat-enabled">
                     <span class="slider"></span>
                 </label>
+            </div>
+            <div class="settings-item" style="flex-direction: column; align-items: stretch; gap: 8px;">
+                <div>
+                    <label>Live 专用 Key（只给实时聊天用）</label>
+                    <div class="settings-desc">填一把 <b>AIza</b> 开头的谷歌 Key。<b>不填就只能用主 API / 谷歌直连池里的 Key</b>——你的主 API 是中转站、池也关着的话，Live 连不上，会自动回原来的路。<b>每个 Key 都是不同项目的话，主聊天和影院可以同时连</b>（并发不共享）。</div>
+                </div>
+                <input type="password" id="live-chat-key" placeholder="AIzaSy… 或 AQ.Ab…" autocomplete="off"
+                       style="width: 100%; box-sizing: border-box;">
+                <div id="live-chat-key-state" class="settings-desc"></div>
             </div>
             <div class="settings-item">
                 <label>当前状态</label>

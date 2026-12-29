@@ -2254,6 +2254,8 @@ window.initEventBindingsA = async function(state, db) {
       state.globalSettings.customChatPromptGroup = document.getElementById('custom-chat-prompt-group-textarea').value;
       state.globalSettings.customChatPromptOffline = document.getElementById('custom-chat-prompt-offline-textarea').value;
       state.globalSettings.enableCrossChat = document.getElementById('global-enable-cross-chat-switch').checked;
+      const singleOnlySwitchEl = document.getElementById('single-only-mode-switch');
+      if (singleOnlySwitchEl) state.globalSettings.singleOnlyMode = singleOnlySwitchEl.checked;
 
       state.globalSettings.chatRenderWindow = parseInt(document.getElementById('chat-render-window-input').value) || 50;
       state.globalSettings.chatListRenderWindow = parseInt(document.getElementById('chat-list-render-window-input').value) || 30;
@@ -2288,6 +2290,7 @@ window.initEventBindingsA = async function(state, db) {
       // 🔴 2026-11-19: 「角色有音色样本时自动用 Cover」开关的保存逻辑删掉
 
       await db.globalSettings.put(state.globalSettings);
+      if (typeof window.applySingleOnlyModeUI === 'function') window.applySingleOnlyModeUI();
       
       // 如果安全渲染模式发生变化，提醒用户刷新页面
       if (safeRenderSwitch && oldSafeRenderMode !== safeRenderSwitch.checked) {
@@ -3439,7 +3442,7 @@ window.initEventBindingsA = async function(state, db) {
       // 🔴 2026-11-19: 专属音色样本区块删掉 (原 role-voice-sample-group / role-voice-sample-section 那段)
       document.getElementById('inject-thought-group').style.display = isGroup ? 'none' : 'block';
       document.getElementById('todo-list-setting-group').style.display = isGroup ? 'none' : 'flex';
-      document.getElementById('offline-mode-group').style.display = isGroup ? 'none' : 'block';
+      document.getElementById('offline-mode-group').style.display = (isGroup || (window.isSingleOnlyMode && window.isSingleOnlyMode())) ? 'none' : 'block';
       // 🔴 2026-11-28: 删掉 ai-cooldown-group 那行。
       //   背景: 「独立行动冷却」搬进【AI 后台活动】面板时, index.html 里这个
       //   settings-item 区块被删了, 但这行 JS 还在裸访问它 →

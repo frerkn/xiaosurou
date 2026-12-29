@@ -43,12 +43,13 @@
         if (o && typeof o === 'object') {
           return {
             enabled: !!o.enabled,
-            model: o.model || DEFAULT_MODEL
+            model: o.model || DEFAULT_MODEL,
+            apiKey: typeof o.apiKey === 'string' ? o.apiKey : ''
           };
         }
       }
     } catch (e) { /* 坏了就当默认 */ }
-    return { enabled: false, model: DEFAULT_MODEL };
+    return { enabled: false, model: DEFAULT_MODEL, apiKey: '' };
   }
 
   var config = loadConfig();
@@ -90,9 +91,9 @@
 
   /**
    * 取一个【谷歌直连】的 Key。
-   * 顺序: 调用方传的 (主 API 是谷歌原生时它才是谷歌 Key) → Key 池里的 (池里本来就是直连 Key)。
-   * ⚠️ 主 API 如果是中转站, 那个 Key 是站的 Key, 拿去连谷歌必失败 → 所以先试调用方的,
-   *    失败再试池里的, 全失败就让调用方回退老路。
+   * 顺序: ① 设置里「Live 专用 Key」 → ② 调用方传的（主 API 是谷歌原生时它才是谷歌 Key）
+   *       → ③ Key 池里的（池开着才有，池是关的就返回空）
+   * ⚠️ 主 API 是中转站时那个 Key 是站的，拿去连谷歌必失败 → 所以排在专用 Key 后面。
    */
   function collectKeys(preferred) {
     var out = [];
@@ -103,7 +104,8 @@
       seen[k] = true;
       out.push(k);
     }
-    add(preferred);
+    add(config.apiKey);      // ① 用户专门给 Live 填的那把
+    add(preferred);          // ② 主 API 那把
     try {
       if (window.GeminiKeyPool && typeof window.GeminiKeyPool.getPoolKeys === 'function') {
         var list = window.GeminiKeyPool.getPoolKeys();
@@ -118,7 +120,9 @@
   var S = {
     client: null,
     key: '',
+    chatId: '',
     promptSig: '',
+    needCtxUpdate: false,
     acc: '',
     lastChunk: '',
     turnResolve: null,
@@ -167,7 +171,9 @@
     var c = S.client;
     S.client = null;
     S.key = '';
+    S.chatId = '';
     S.promptSig = '';
+    S.needCtxUpdate = false;
     S.acc = '';
     S.lastChunk = '';
     if (c) {
@@ -233,7 +239,40 @@
     });
   }
 
-  async function ensureSession(systemPrompt, keys, signal) {
+  /**
+   * 中途把新的系统提示词推给模型（不重连）。
+   *
+   * 协议（官方 gemini-3.8/4 Live 都支持, 字段名照抄官方示例）:
+   *   { "contextUpdate": { "systemInstruction": { "parts": [{ "text": "..." }] } } }
+   *
+   * ⚠️ 官方提醒: 只有【字段真的变了】才发 —— 每次发都会让服务端的前缀缓存失效。
+   *    主聊天每轮的记忆块都会变, 所以这轮会真发; 没变就一个字都不发。
+   *
+   * 为什么需要它: 连接一活就是 ~10 分钟, systemInstruction 只在 setup 送一次,
+   * 不推的话人设/记忆就一直停在第一次连上时那份。推了 = 每轮都是最新的。
+   */
+  function sendContextUpdate(client, systemPrompt) {
+    try {
+      var ok = client._send({
+        contextUpdate: {
+          systemInstruction: {
+            parts: [{ text: String(systemPrompt || '') }]
+          }
+        }
+      });
+      if (ok) {
+        log('已推送新设定 (contextUpdate, 不重连) · ' + String(systemPrompt || '').length + ' 字');
+      } else {
+        logWarn('contextUpdate 没发出去 (连接不可写), 这一轮先用旧设定');
+      }
+      return !!ok;
+    } catch (e) {
+      logWarn('contextUpdate 发送失败:', e && e.message);
+      return false;
+    }
+  }
+
+  async function ensureSession(chatId, systemPrompt, keys, signal) {
     // 影院正连着 Live 就别去抢 —— 同一把 Key 同时只能一条连接, 抢了是两边都连不上。
     // (只读它一个 isReady(), 不碰影院那套代码)
     var cinemaBusy = false;
@@ -245,10 +284,19 @@
     if (cinemaBusy) throw new Error('影院正连着 Live (同一把 Key 只能挂一条连接)');
 
     var sig = promptSignature(systemPrompt);
-    if (S.client && S.promptSig === sig && S.client.isReady && S.client.isReady()) {
+
+    // 同一个聊天 + 连接还活着 → 【复用】, 不重连。
+    // 提示词变了 don't 重建 —— 改成走 contextUpdate 推给模型 (见 sendContextUpdate),
+    // 这样记忆/人设每轮都是新的, 还省掉一次握手 + 一次历史重传。
+    if (S.client && S.chatId === (chatId || '') && S.client.isReady && S.client.isReady()) {
+      if (S.promptSig !== sig) {
+        S.needCtxUpdate = true;
+        S.promptSig = sig;
+      }
       return S.client;
     }
-    // prompt 变了 / 连接死了 → 重建
+
+    // 换了聊天 / 连接死了 → 重建
     closeSession('重建会话');
 
     var lastErr = null;
@@ -265,7 +313,9 @@
         await waitForReady(client, READY_TIMEOUT_MS);
         S.client = client;
         S.key = key;
+        S.chatId = chatId || '';
         S.promptSig = sig;
+        S.needCtxUpdate = false;      // 刚连上, setup 里送的就是最新的, 不用再推
         S.createdPrompt = systemPrompt;
         S._fresh = true;               // 新会话 → 这一轮要重放历史
         log('会话已就绪 (key 尾号 ' + key.slice(-4) + ')');
@@ -278,7 +328,15 @@
         S.key = '';
       }
     }
-    throw lastErr || new Error('没有任何一条 Key 能连上 Live');
+    // 全部 Key 都试过了: 给一句人话, 别只丢个 "WebSocket 连接错误"
+    if (lastErr) {
+      var anyGoogleKey = keys.some(function (k) { return /^(AIza|AQ\.)/.test(k); });
+      if (!anyGoogleKey) {
+        throw new Error('这几把 Key 都不是谷歌 Key（AIza… / AQ.Ab…）—— 在设置里「实时聊天」那一栏填一把');
+      }
+      throw lastErr;
+    }
+    throw new Error('没有任何一条 Key 能连上 Live');
   }
 
   // ---------- 消息 → Live turns ----------
@@ -320,15 +378,17 @@
    * 跑一个回合。成功 → 返回完整回复文字; 失败 → 抛错 (调用方据此回退老路)。
    *
    * @param {object} p
+   *   chatId         string        当前是哪个聊天 (换了就重建会话)
    *   systemPrompt string        人物设定 + 全部提示词 (跟主 API 那份一样)
    *   messages     Array         跟主 API 发出去的那份 messages 一模一样
-   *   apiKey       string        调用方手上那把 Key (中转站的 Key 也照传, 连不上会自己换池里的)
+   *   apiKey       string        调用方手上那把 Key (中转站的 Key 连不上会自己换下一把)
    *   signal       AbortSignal   用户的「停止」
    *   onDelta      function      每收到一段字就调 (已经累计好的全文)
    * @returns {Promise<string>}
    */
   async function streamTurn(p) {
     p = p || {};
+    var chatId = String(p.chatId || '');
     var systemPrompt = String(p.systemPrompt || '');
     var messages = Array.isArray(p.messages) ? p.messages : [];
     var signal = p.signal || null;
@@ -339,9 +399,18 @@
     if (signal && signal.aborted) throw abortError();
 
     var keys = collectKeys(p.apiKey);
-    if (!keys.length) throw new Error('没有可用的谷歌 Key (主 API 是第三方站时, 请在「谷歌直连 Key 池」里加一个)');
+    if (!keys.length) {
+      throw new Error('没有可用的谷歌 Key —— 在设置里「实时聊天」那一栏填一把 AIza 开头的谷歌 Key');
+    }
 
-    var client = await ensureSession(systemPrompt, keys, signal);
+    var client = await ensureSession(chatId, systemPrompt, keys, signal);
+
+    // 提示词变了 → 用 contextUpdate 推给模型 (不重连)。
+    // 这一步必须排在 clientContent 前面: 官方保证 contextUpdate 与后续输入按顺序处理。
+    if (S.needCtxUpdate) {
+      sendContextUpdate(client, systemPrompt);
+      S.needCtxUpdate = false;
+    }
 
     // 最后一轮用户说的话 (REST 那份 messages 的最后一条就是它)
     var last = messages[messages.length - 1] || {};
@@ -413,12 +482,41 @@
   function syncUI() {
     var cb = document.getElementById('live-chat-enabled');
     if (cb) cb.checked = !!config.enabled;
+
+    var keyInput = document.getElementById('live-chat-key');
+    if (keyInput && document.activeElement !== keyInput) keyInput.value = config.apiKey || '';
+    var keyState = document.getElementById('live-chat-key-state');
+    if (keyState) {
+      var k = String(config.apiKey || '').trim();
+      if (!k) {
+        keyState.textContent = '当前: 没填。会去用主 API / 谷歌直连池里的 Key（池关着就用不了）。';
+      } else if (!/^(AIza|AQ\.)/.test(k)) {
+        keyState.textContent = '⚠️ 这个看着不像谷歌 Key（谷歌的是 AIza… 或 AQ.Ab… 开头），大概率连不上。';
+      } else {
+        keyState.textContent = '已存这把：' + k.slice(0, 6) + '…' + k.slice(-4) + '（谷歌 Key）';
+      }
+    }
+
     var desc = document.getElementById('live-chat-state');
     if (desc) {
-      desc.textContent = config.enabled
-        ? '当前: 主聊天会先试 Live，连不上自动回老路。'
-        : '当前: 关着，主聊天走原来的路。';
+      var hasKey = !!String(config.apiKey || '').trim();
+      if (!config.enabled) desc.textContent = '当前: 关着，主聊天走原来的路。';
+      else if (!hasKey) desc.textContent = '当前: 开着，但没填 Live 专用 Key —— 只能用主 API / 谷歌池里的；你的主 API 是中转站、池也关着的话会一直回老路。';
+      else desc.textContent = '当前: 开着，用你填的那把谷歌 Key 连 Live。';
     }
+  }
+
+  function setKey(value) {
+    var next = String(value || '').trim();
+    var changed = next !== String(config.apiKey || '').trim();
+    config.apiKey = next;
+    saveConfig();
+    // 换了 Key 而连接还活着 → 断掉, 下次发消息用新 Key 重连
+    if (changed && S.client) {
+      log('Key 改了, 断开旧连接 (下次发消息重连)');
+      closeSession('换了 Key');
+    }
+    syncUI();
   }
 
   function initUI() {
@@ -426,6 +524,13 @@
     if (cb) {
       cb.checked = !!config.enabled;
       cb.addEventListener('change', function () { setEnabled(cb.checked); });
+    }
+    var keyInput = document.getElementById('live-chat-key');
+    if (keyInput) {
+      keyInput.value = config.apiKey || '';
+      // 用 change (失焦/回车) 而不是 input: 边打字边存会让中途的半个 Key 被当成有效值
+      keyInput.addEventListener('change', function () { setKey(keyInput.value); });
+      keyInput.addEventListener('blur', function () { setKey(keyInput.value); });
     }
     syncUI();
   }
@@ -441,7 +546,9 @@
   window.LiveChat = {
     isEnabled: isEnabled,
     setEnabled: setEnabled,
-    getConfig: function () { return { enabled: config.enabled, model: config.model }; },
+    getConfig: function () {
+      return { enabled: config.enabled, model: config.model, hasKey: !!String(config.apiKey || '').trim() };
+    },
     streamTurn: streamTurn,
     isConnected: function () {
       return !!(S.client && S.client.isReady && S.client.isReady());

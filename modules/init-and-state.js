@@ -123,6 +123,7 @@ document.addEventListener('DOMContentLoaded', () => {
       customChatPromptOffline: '',         // 自定义线下模式提示词内容
       enableQzoneActions: false,          // 新增：全局动态开关，默认关闭
       enableCrossChat: true,              // 新增：全局跨聊天消息开关（群聊↔私聊），默认开启
+      singleOnlyMode: false,              // 新增：仅单聊模式开关，默认关闭；打开后隐藏群聊/旁观入口和线下开关（不删数据）
       enableBackgroundActivity: false,
       backgroundActivityInterval: 60,
       // 【2026-07-18 加 / 2026-08-08 v0.2.08 改】主动消息独立模块的全局配置
@@ -690,6 +691,11 @@ document.addEventListener('DOMContentLoaded', () => {
       initFloatingBall();
     }
     
+    // 仅单聊模式：启动时按已保存的设置隐藏群聊/旁观入口和线下开关
+    if (typeof window.applySingleOnlyModeUI === 'function') {
+      try { window.applySingleOnlyModeUI(); } catch (e) { console.warn('[仅单聊模式] 初始化 UI 失败:', e); }
+    }
+
     showScreen('home-screen');
   }
 

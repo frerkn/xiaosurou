@@ -151,6 +151,10 @@
   let selectedContacts = new Set();
 
   async function openContactPickerForGroupCreate() {
+    if (window.isSingleOnlyMode && window.isSingleOnlyMode()) {
+      try { if (typeof showToast === 'function') showToast('已开启「仅单聊模式」，群聊和旁观已关闭'); } catch (e) {}
+      return;
+    }
 
     const choice = await showChoiceModal('创建群聊', [{
       text: '创建普通群聊 (我参与)',
