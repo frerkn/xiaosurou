@@ -1635,9 +1635,13 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
             //    「它想干这件事但没走成」，而不是以为 AI 在发呆。
             if (typeof window.gardenRoomNotice === 'function') {
               try {
+                // 2026-12-29: 把【具体失败原因】也带上 —— 只说「没走成」用户没法判断
+                // 是「没开小屋 / 场景没就绪 / 切房超时 / 房间 id 不对」哪一种。
+                var why = (moved && moved.error) ? String(moved.error) : 'unknown';
                 window.gardenRoomNotice('他想去做'
                   + (action && action.interaction ? action.interaction : '点什么事')
-                  + '，但没能走到' + roomLabel(targetRoom));
+                  + '，但没能走到' + roomLabel(targetRoom)
+                  + '（' + why + '）');
               } catch (e) { /* ignore */ }
             }
             results.push({ action: action, ok: false, roomId: currentRoomId, error: 'travel_failed:' + targetRoom });

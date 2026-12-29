@@ -482,17 +482,15 @@
    *
    * ⚠️ 隐藏【不能用 display:none】: 不可见的 iframe 会被浏览器停掉 rAF,
    *    Phaser 的 update 循环一停, "走过去"这种逐帧动作永远走不完 → 命令卡死。
-   *    所以挪到屏幕外 + 透明: 浏览器仍认为它可见, 循环照跑, 用户看不见。
    *
-   * 🔴 2026-12-28 用户实测:「我退回主聊天框之后, AI 很久没动静, 有动静也是
-   *    只说一句话没有行动」。
-   *    根因: 隐藏时把 iframe 缩成了 1×1 px —— 尺寸虽小 rAF 确实还在跑,
-   *    但 Phaser 的 ScaleManager 会跟着 resize 到 1×1, 世界坐标/相机/寻路全按
-   *    1×1 的视口算。AI 那会儿要「换房再走过去」(gardenRoomTravel → travel),
-   *    在 1×1 的视口里切房 + 走路就废了 → 动作执行失败 → 只剩一句心里话。
-   *    修法: 隐藏时【保持 100% 尺寸】, 只把位置挪到屏幕外 (-9999px) + 透明。
-   *    代价是离屏仍在渲染(有 GPU 开销), 但功能是对的 —— 要 AI 自己过日子,
-   *    就得让它那间屋子真的还在正常跑。
+   * 🔴 2026-12-29 用户实测:「今天看见还是失败, 只是有播报了, 想收菜, 还是没走成」。
+   *    上一版把 iframe 挪到 `left:-9999px` —— 那是【视口外】。Chrome 对移出视口的
+   *    iframe 一样会节流 rAF（不只是 display:none 才停），于是 Phaser 该停还是停,
+   *    `switchRoom` / 走路全都不推进 → gardenRoomTravel 20 秒超时 → travel_failed。
+   *    → 尺寸和位置都保持【在视口内】, 只靠 opacity 藏起来 + z-index 垫到最底。
+   *      这样浏览器认为它「可见」, rAF 照跑, AI 的换房/走路才真的能推进。
+   *    ⚠️ 代价: 离屏仍在以 100% 尺寸渲染（有 GPU 开销）。要 AI 真的自己过日子,
+   *       它那间屋子就必须真的还在跑 —— 这个代价值。
    */
   function applyFrameVisibility(show) {
     if (!frame) return;
@@ -503,14 +501,16 @@
       frame.style.top = '0';
       frame.style.opacity = '1';
       frame.style.pointerEvents = 'auto';
+      frame.style.zIndex = '2147483647';
     } else {
-      // ⚠️ 别缩成 1px (见上面 2026-12-28 的注释) —— 尺寸保持 100%, 只挪走。
+      // 隐藏: 留在视口内 (保 rAF), 透明 + 垫底 + 不挡点击
       frame.style.width = '100%';
       frame.style.height = '100%';
-      frame.style.left = '-9999px';
+      frame.style.left = '0';
       frame.style.top = '0';
       frame.style.opacity = '0';
       frame.style.pointerEvents = 'none';
+      frame.style.zIndex = '-1';
     }
     visible = !!show;
   }
@@ -3049,7 +3049,24 @@
    *    调用方 (room-proactive.js) 负责判断用户在不在这屋里。
    */
   global.gardenRoomTravel = async function (roomId) {
-    if (!frame || !ready) return { ok: false, error: 'room_not_ready' };
+    // 🔴 2026-12-29 用户实测:「想收菜, 还是没走成」。
+    //    以前这里第一句是 `if (!frame || !ready) return {ok:false, error:'room_not_ready'}` ——
+    //    AI 巡视的时候小屋可能刚好被回收/还没 ready（用户退回主聊天框后它会被隐藏,
+    //    某些情况下 frame 会被清掉重建）, 于是**一次都不试**就直接失败,
+    //    用户看到的就是「它想干活却不动」。
+    //    现在: 没 frame 就自己拉起来, 没 ready 就等最多 8 秒, 还不行才报失败。
+    if (!frame) {
+      try { ensureGardenRoom(); } catch (e) { /* ignore */ }
+    }
+    if (!frame) return { ok: false, error: 'room_not_ready:frame_missing' };
+    if (!ready) {
+      var waited = 0;
+      while (!ready && waited < 8000) {
+        await new Promise(function (r) { setTimeout(r, 200); });
+        waited += 200;
+      }
+      if (!ready) return { ok: false, error: 'room_not_ready:timeout_' + waited + 'ms' };
+    }
     var r = await requestCommand({ kind: 'travel', roomId: roomId }, 20000);
     if (r && r.ok) refreshContext();
     return r;
