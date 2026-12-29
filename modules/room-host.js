@@ -1441,7 +1441,10 @@
     for (var c = 0; c < chars.length; c++) {
       var ch = chars[c];
       if (!ch || typeof ch.x !== 'number' || typeof ch.z !== 'number') continue;
-      lines.push('- ' + townActorLabel(ch, who) + '现在在' + whereInTown(townState, ch)
+      // ⚠️ 这里是 '现在' 不是 '现在在' —— whereInTown() 返回的已经是「在占卜屋门口」/
+      //   「在镇上 (离占卜屋还有 9 米)」, 本身带「在」。以前拼成「你现在在在镇上」
+      //   (2026-12-29 探针 probe_town_place_names 实测抓到的重复字)。
+      lines.push('- ' + townActorLabel(ch, who) + '现在' + whereInTown(townState, ch)
         + ' (x=' + Math.round(ch.x) + ', z=' + Math.round(ch.z) + ')。');
     }
     if (who === 'pet') {
