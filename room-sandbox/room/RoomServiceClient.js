@@ -59,6 +59,29 @@ const WALK_TIMEOUT_MS = 15000;
 const WALK_POLL_MS = 60;
 
 /**
+ * 蘑菇小镇的「房间 id」—— 2026-12-29。
+ *
+ * 【为什么 2D 小屋要认识一个不在屋里的房间】
+ *   用户 2026-12-29:「男娃和宠物在整个世界只能有一个坐标」。
+ *   以前 2D 小屋和 3D 小镇各存各的角色状态 → 同一时间真有两个男娃。
+ *   现在整个世界只有一份「谁在哪」, 2D 这边用一个普通的 room id 来表示
+ *   「他不在屋里, 他在镇上」:
+ *
+ *     record.room = 'mushroomTown'
+ *
+ *   然后 2D 侧【一行 Phaser 代码都不用改】就能把他从每间屋的画面里抹掉 ——
+ *   RoomScene.applyAuthorityState 本来就有这条规则:
+ *     roleRoom !== currentRoomId → destroyActorIfPresent(那个角色)
+ *   ('mushroomTown' 永远不等于任何一间屋的 id → 每间屋都不显示他)
+ *
+ *   🌍 于是「一个世界一个坐标」就成立了:
+ *     屋里那间房的 record.room  = 'garden'  → 他在花园, 屋里显示他
+ *     镇上那间房的 record.room  = 'mushroomTown' → 他在镇上, 屋里不显示他
+ *   两边共用同一个 characterRecords (同一份 localStorage), 不再是两份状态。
+ */
+const TOWN_ROOM_ID = "mushroomTown";
+
+/**
  * 场景动作 -> 对外活动名。
  *
  * 以前活动名是后端发的 ("sit" / "sleep" / "moving"), 界面上按这套词翻译
@@ -527,6 +550,13 @@ export class RoomServiceClient {
         changed = true;
       }
       if (roomId && this.capturing) {
+        // 🔴 2026-12-29: 【不要把在镇上的角色拽回屋里】。
+        //   record.room === 'mushroomTown' 意味着他此刻在 3D 小镇上,
+        //   屋里那间房的画面里【本来就不该有他】(current_room 过滤会把他销毁)。
+        //   但这里原来无条件写 record.room = roomId → 他立刻被改回屋里
+        //   → 屋里又画出一个他, 镇上那一个还在 → 「同一个世界两个男娃」回来了。
+        //   → 在镇上的角色整个跳过采集 (他的坐标由 setTownPosition 那条路写回)。
+        if (record.room === TOWN_ROOM_ID) continue;
         if (record.room !== roomId) {
           record.room = roomId;
           changed = true;
@@ -599,6 +629,9 @@ export class RoomServiceClient {
       const position = actor.state?.position;
       if (!id || !position) continue;
       const record = this.ensureCharacterRecord(id, actor.state);
+      // 🔴 2026-12-29: 同 captureSceneState —— 在镇上的角色不许被拽回屋里。
+      //   (他在镇上时屋里不该有这个 actor; 万一场景里还残留一个, 也不能拿它当权威)
+      if (record.room === TOWN_ROOM_ID) continue;
       if (record.room !== roomId) {
         record.room = roomId;
         changed = true;
@@ -1119,8 +1152,17 @@ export class RoomServiceClient {
 
     // 2026-12-12: 只带 owner + companion —— 渺渺会自己巡视全屋 (travelPet),
     //   不再跟着用户穿门, 否则它永远不可能出现在别的房间。
+    //
+    // 🔴 2026-12-29: 【在镇上的角色不许被换房拽回屋里】。
+    //   「换房」是屋内的概念 —— 但 companion 可能此刻在 3D 小镇上
+    //   (record.room === 'mushroomTown')。以前这里无条件 record.room = target
+    //   → 他被从镇上拖回屋里 → 屋里又画出一个他, 镇上那一个还在
+    //   → 「同一个世界两个男娃」回来了 (用户原话:「男娃和宠物在整个世界只能有一个坐标」)。
+    //   现在: 在镇上的角色这一轮【不参与屋内换房】——
+    //   他要回屋, 走的是 travelAcrossZones 那条跨区的路 (宿主统一调度)。
     for (const actorId of ["owner", "companion"]) {
       const record = this.ensureCharacterRecord(actorId);
+      if (record.room === TOWN_ROOM_ID) continue;   // 在镇上 → 不动
       record.room = target;
       // 这间房没记过落点 → 留空, 让场景用 initial-state 的种子位置建人
       delete record.positions[target];
@@ -1197,6 +1239,11 @@ export class RoomServiceClient {
     const record = this.ensureCharacterRecord("pet");
     const from = record.room;
     if (from === target) return { ok: true, moved: false, from, to: target, walked: false };
+    // 🔴 2026-12-29: 猫此刻在 3D 小镇上 → 屋内巡视跟它没关系, 别把它拽回屋里
+    //   (屋里出现它 = 「同一个世界两个猫」)。回屋要走 travelAcrossZones。
+    if (from === TOWN_ROOM_ID) {
+      return { ok: false, moved: false, from, to: target, walked: false, error: "actor_in_town" };
+    }
 
     // 🔴 2026-12-16 第二版: 按房间图【逐跳】走。
     //   用户原话: 「卧室到书房让它先去客厅再去书房不就完了」
@@ -1507,6 +1554,109 @@ export class RoomServiceClient {
     return { ok: true, moved: true, tile };
   }
 
+  // ==========================================================================
+  // 跨区移动 (2D 小屋 <-> 3D 蘑菇小镇) —— 2026-12-29
+  // ==========================================================================
+
+  /**
+   * 某个角色现在在哪个区。
+   *   'house' → 在屋里某间房 (record.room 是屋内房间 id)
+   *   'town'  → 在蘑菇小镇 (record.room === 'mushroomTown')
+   */
+  zoneOf(characterId) {
+    const record = this.characterRecord(characterId);
+    return record?.room === TOWN_ROOM_ID ? "town" : "house";
+  }
+
+  /**
+   * 把某个角色【搬到镇上】/【搬回屋里某间房】。
+   *
+   * 【为什么需要它】用户 2026-12-29:
+   *   「蘑菇小镇只是小屋的一个延伸, 以为是一体的, 所以 AI 巡视的时候也可以去小镇」
+   *   +「男娃和宠物在整个世界只能有一个坐标」
+   *   → 要让 AI 真的能【从屋里走进小镇】, 就得有一条跨区的路。
+   *   而且搬完以后, 屋里那间房的画面里【不能还留着一个他】——
+   *   这靠 record.room = 'mushroomTown' 自动实现 (见 TOWN_ROOM_ID 的注释)。
+   *
+   * 【位置怎么记】
+   *   · 屋里 → 镇上: 记录一条 【镇上坐标】 (米制 x/z), 存 record.positions[TOWN_ROOM_ID]。
+   *     2D 的 positions 是像素格 x/y, 这里同一张表里存米制 x/z —— 反正按 room 分开存,
+   *     两套坐标不会打架。
+   *   · 镇上 → 屋里: 落点用那间房的【种子位置】(跟他以前进这间房一样)。
+   *
+   * @param {string} characterId 'companion' | 'pet'
+   * @param {string} targetRoomId 'mushroomTown' 或屋内房间 id
+   * @param {object} opts { x, z } 镇上落点 (米)
+   */
+  async travelAcrossZones(characterId, targetRoomId, opts = {}) {
+    const id = String(characterId || "");
+    const target = String(targetRoomId || "");
+    if (id !== "companion" && id !== "pet") {
+      return { ok: false, error: "unknown_character:" + id };
+    }
+    const record = this.ensureCharacterRecord(id);
+    const from = record.room;
+    if (from === target) return { ok: true, moved: false, from, to: target };
+
+    record.room = target;
+    record.active_furniture_id = null;
+    record.interaction = null;
+    record.slot_id = null;
+
+    if (target === TOWN_ROOM_ID) {
+      // 进镇落点 (米制):
+      //   ① 宿主明确给了坐标 → 用它 (他刚从屋里被指定送到某个点)
+      //   ② 否则 → 用【上次在镇上的站位】(别把老位置冲掉!)
+      //      ⚠️ 2026-12-29 修: 以前这里无条件用默认值 (0, 21) → 每次回屋再进镇,
+      //        权威里保存的站位就被默认值冲掉了 (「往返不丢位置」的要求)。
+      //        现在权威只有一份, 权威说他在哪他就在哪 → 位置也得跟着权威走。
+      //   ③ 两者都没有 (他从没去过镇上) → 才用镇中心的默认值。
+      const saved = record.positions[TOWN_ROOM_ID];
+      const hasOptX = opts.x !== undefined && opts.x !== null && Number.isFinite(Number(opts.x));
+      const hasOptZ = opts.z !== undefined && opts.z !== null && Number.isFinite(Number(opts.z));
+      const hasSavedX = saved && Number.isFinite(Number(saved.x));
+      const hasSavedZ = saved && Number.isFinite(Number(saved.z));
+      const x = hasOptX ? Number(opts.x) : (hasSavedX ? Number(saved.x) : 0);
+      const z = hasOptZ ? Number(opts.z) : (hasSavedZ ? Number(saved.z) : 21);
+      record.positions[TOWN_ROOM_ID] = { x, z };
+    } else {
+      // 回屋: 用那间房的种子位置 (跟以前跨房间进屋一样)
+      const seed = this.seedPositionFor(target, id);
+      if (seed) record.positions[target] = seed;
+      else delete record.positions[target];
+    }
+    this.scheduleSave();
+    // 下发快照 → 屋里的画面立刻把他抹掉 (record.room 变了 → 过滤规则生效)
+    this.applyState(this.buildSnapshot());
+    return { ok: true, moved: true, from, to: target, zone: this.zoneOf(id) };
+  }
+
+  /**
+   * 把【镇上坐标】写回权威 —— 2026-12-29。
+   *
+   *   AI 在镇上走动时坐标会变 (小镇那边是米制 x/z)。
+   *   宿主每次同步时把新坐标发过来 → 存进 record.positions['mushroomTown']。
+   *   这样他离开小镇再回来, 站的位置还是上次那个 (而不是每次都被重置到出生点)。
+   */
+  async setTownPosition(characterId, x, z) {
+    const id = String(characterId || "");
+    if (id !== "companion" && id !== "pet") {
+      return { ok: false, error: "unknown_character:" + id };
+    }
+    const record = this.ensureCharacterRecord(id);
+    const nx = Number(x);
+    const nz = Number(z);
+    if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+      return { ok: false, error: "bad_position" };
+    }
+    const prev = record.positions[TOWN_ROOM_ID];
+    if (!prev || prev.x !== nx || prev.z !== nz) {
+      record.positions[TOWN_ROOM_ID] = { x: nx, z: nz };
+      this.scheduleSave();
+    }
+    return { ok: true, id, x: nx, z: nz };
+  }
+
   /**
    * 宠物的【对话】回复 —— 淡黄白相间气泡 (2026-12-12)。
    * 跟 sayPet (心里话那个奶油白药丸) 不是同一套: 这个是"小人同款, 只换颜色"。
@@ -1588,6 +1738,11 @@ export class RoomServiceClient {
     const record = this.ensureCharacterRecord("companion");
     const from = record.room;
     if (from === target) return { ok: true, moved: false, from, to: target, instant: true };
+    // 🔴 2026-12-29: 他在 3D 小镇上 → 屋里换房跟他没关系, 别把他拽回屋里
+    //   (他在屋里出现 = 「同一个世界两个男娃」)。回屋要走 travelAcrossZones。
+    if (from === TOWN_ROOM_ID) {
+      return { ok: false, moved: false, from, to: target, error: "actor_in_town" };
+    }
 
     record.room = target;
     // 落点写成【那间房的种子位置】—— 删成空的话 actor 会落在 (0,0) (不可走),
@@ -1617,6 +1772,13 @@ export class RoomServiceClient {
     if (!door) throw new Error(`door_not_found: ${doorId || roomId}`);
     const targetRoom = door.targetRoom ?? door.to ?? null;
     if (!targetRoom) throw new Error(`door_missing_target: ${doorId || roomId}`);
+
+    // 🔴 2026-12-29: 他此刻在 3D 小镇上 → 屋里穿门跟他没关系, 别把他拽回屋里
+    //   (屋里出现他 = 「同一个世界两个男娃」)。回屋要走 travelAcrossZones。
+    const compRecNow = this.ensureCharacterRecord("companion");
+    if (compRecNow.room === TOWN_ROOM_ID) {
+      return { ok: false, moved: false, to: targetRoom, error: "actor_in_town" };
+    }
 
     // 走到门口。⚠️ 顺序很重要 (2026-12-14 踩过):
     //   ① 先【照常走】—— 不动他的状态。正常站着时这样能走到, 用户看得见他走出去。

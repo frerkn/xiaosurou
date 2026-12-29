@@ -6092,7 +6092,73 @@
 //             room/main.js 里 RoomServiceClient.js store17→store18。
 //   ⚠️ CACHE_VERSION 必须 bump: room-host.js / embed-bridge.js / RoomServiceClient.js
 //     都在预缓存清单里, 且主 index.html 自己不带 ?v= (SW 对它是 cache-first)。
-const CACHE_VERSION = 'v0.2.392.0';
+// v0.2.393.0 (2026-12-29): 「一个世界一个坐标」+ 小镇改成隐藏不销毁。
+//   用户原话:
+//     「其实之前我想像中的是, 蘑菇小镇只是小屋的一个延伸, 以为是一体的,
+//       所以AI巡视的时候也可以去小镇, 但我发现如果我不在小屋里的话,
+//       AI想真的在小屋生活, 小屋的页面不能关, 如果还要巡视到小镇去,
+//       是不是意味着小镇也不能关?」
+//     +「为什么同一个世界要有两个男娃? 我在客厅喊, 会投到小镇上?
+//       小镇和花园同时有两个男娃? 还是说开着我就在镇上?
+//       其实也可以我离开镇上, 就把小镇像小屋一样挪到屏幕外啊?
+//       之前必然关是因为我离开小镇了, 但点主聊天框的悬浮球或其他什么都会回到小镇,
+//       其实这个问题的修法应该是把小镇挪到屏幕外防误点, 而不是必然关掉?
+//       男娃和宠物在整个世界只能有一个坐标」
+//
+//   【① 小镇不再销毁, 改成「收起来」】
+//     · 以前 closeMushroomTown() = frame.remove() → 整个镇子连同 AI 的位置一起没了。
+//     · 现在 hideMushroomTown() = 挪到屏幕外 (opacity 0 + z-index -1 + pointer-events none,
+//       【留在视口内】保 rAF) → 场景还活着, AI 还能在镇上继续生活/巡视。
+//     · ⚠️ 上一版「退出小屋就一并 closeMushroomTown()」是用【销毁】盖住了【盖住】这个
+//       真根因 —— 小镇 iframe 全屏 + z-index 顶满 → 它挡住了宿主界面 (点悬浮球又进小镇)。
+//       正确修法就是把它挪到屏幕外, 现在这么改了。
+//     · 配套: 小镇侧新增 hostHidden 标志 —— 收起来时【不能停渲染循环】
+//       (以前那套「被沙盒盖住就 suspend」是临时的省电机制, 收起来是用户主动离开, 停了 AI 就冻住)。
+//
+//   【② 修「我在客厅喊, 命令投到小镇上」】
+//     · room-host.js 的 requestCommand 以前只判「小镇开着且桥通了」, 注释里写的却是
+//       「用户当前在小镇里」—— 注释和代码不一致。以前被「离开小镇必关」这个巧合掩盖了,
+//       小镇改成常驻后台以后立刻变成真 bug。
+//     · 现在判 userInTown() (新增: MushroomTownHost.isUserFacing())。
+//     · 同一个改法也用在 notifyRoom / capture / sceneSignature / townChatState /
+//       提示词「你现在在蘑菇小镇」那几处 —— 它们以前全是按「小镇开着」判的。
+//
+//   【③ 一个世界一个坐标】
+//     · 权威统一在 2D 小屋的 characterRecords (本地持久化那份):
+//       record.room = 'mushroomTown' 表示「他在镇上」。
+//       → 2D 那边的 current_room 过滤规则 (RoomScene.applyAuthorityState:
+//         roleRoom !== currentRoomId → 销毁 actor) 【自动】把他从每间屋的画面里抹掉,
+//         一行 Phaser 代码都不用改。
+//     · 小镇侧新增 presence 命令: 宿主告诉它「谁在镇上 + 站哪儿」, 不在场的【不画】。
+//       snapshot() 也只报在场的角色。
+//     · 新增跨区移动 travelAcrossZones (屋里 ↔ 镇上) + setTownPosition (镇上坐标写回权威)。
+//     · ⚠️ captureSceneState / captureLivePositions 要跳过在镇上的角色,
+//       否则会把他拽回屋里 → 「两个男娃」立刻回来。
+//
+//   ?v= bump: 宿主 index.html 里 room-host.js 0.4.41→0.4.42、mushroom-town-host.js 0.2.8→0.2.9、
+//             room-proactive.js 0.3.13→0.3.14、room-pet-proactive.js 0.2.12→0.2.13;
+//             沙盒 index.html 里 embed-bridge.js 0.5.7→0.5.8。
+//   ⚠️ CACHE_VERSION 必须 bump: room-host.js / mushroom-town-host.js / mushroom-town/town.js /
+//     embed-bridge.js / RoomServiceClient.js 都在预缓存清单里, 且主 index.html 自己不带 ?v=。
+// v0.2.394.0 (2026-12-29): 蘑菇小镇新增「糖果树屋」(candytree, 照用户给的参考图捏的)。
+//   用户原话: 「在第一个蘑菇房子前面的草地后面再增加一个这个糖果屋…就是人物从2D花园出来,
+//            那条小路旁边后面的草地上」。
+//   · 位置: 小路左侧、占卜屋(第一间蘑菇房)前面(南边)的草地上 —— PLACES 新条目 id 'candytree',
+//     x:-8.6 z:19.0 rot:-0.62 scale:0.78 (rot 让门脸朝小路 + 花园出口, 从出生点第一眼能看到门和滑梯)。
+//     旧的 candy 条目(远处的粉蘑菇糖果屋)没动; 新条目也显示「糖果屋」, 只是 id 不同。
+//   · 外观 (mushroom-town/town.js 的 buildCandyTreeHouse, 纯 mesh/mat 走烘焙, 不贴图):
+//     奶油螺旋纹拐杖糖树干 + 圆拱木门(发光圆窗 / 两盏小灯笼) + 薄荷绿挂铃 + 圆阳台 + 两扇暖光格子窗
+//     + 彩球糖果树冠(糖球 / 小花 / 挂下来的滴状糖) + 粉白条纹人字顶小阁楼 + 红白条纹旋转滑梯(盘到地上, 深色洞口)
+//     + 邮箱 / 矮栅栏 / 踏脚石 / 马卡龙 / 「糖果屋」立牌。
+//     随机量全走本地种子, 不动全局 rnd() → 满镇花草道具的位置一个都不变。
+//   · 还没开张: ready:false 且不设 doorZ → 点它只是走过去看, 走到门口提示「糖果屋还在布置 —— 以后再来」。
+//   · buildPlace: 门垫 / 站位 / 近景机位改用【含 p.rot 的实际门朝向】(以前只用正东/正西, 歪得多的房子门垫会摆偏);
+//     树屋近景单独一组 (y:3.0, pitch:0.16, dist:10.6, 整棵树连滑梯框进去), 热区 5.2×10.4,
+//     另补 3 个障碍圆 (滑梯落地段 / 滑梯柱 / 邮箱), 人不会从上面穿过去。
+//   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.11→0.2.12 (town.js 里 VERSION 0.2.10→0.2.12)。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/town.js 在下面的 URLS_TO_CACHE 预缓存清单里, 不 bump
+//     断网时会回落到预缓存里的旧 town.js (没有糖果树屋)。
+const CACHE_VERSION = 'v0.2.394.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

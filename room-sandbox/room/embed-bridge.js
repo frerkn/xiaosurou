@@ -154,6 +154,16 @@
           // 2026-12-28 「到我这儿来」—— 男娃走到用户身边一格 (跟猫的 petCome 一个路数)。
           //   以前男娃没这条命令: 跨房间只能瞬移到【种子位置】, 同房间时干脆一动不动。
           promise = client.comeToOwnerCompanion();
+        } else if (kind === 'travelAcrossZones') {
+          // 2026-12-29 跨区移动 —— 屋里 <-> 蘑菇小镇。
+          //   「一个世界一个坐标」: 搬过去以后, 原来那间屋的画面里就不能还留着他。
+          //   这靠 record.room = 'mushroomTown' + 2D 现成的 current_room 过滤实现。
+          promise = client.travelAcrossZones(cmd.characterId, cmd.targetRoomId, {
+            x: cmd.x, z: cmd.z,
+          });
+        } else if (kind === 'setTownPosition') {
+          // 2026-12-29: 把小镇里的新坐标写回权威 (他离开小镇再回来, 站位还是上次那个)
+          promise = client.setTownPosition(cmd.characterId, cmd.x, cmd.z);
         } else if (kind === 'enterDoor') {
           // 2026-12-14: roomId 现在是【目标房间】; doorId 可以为空 (沙盒那边自己反查)。
           promise = client.enterDoor(cmd.doorId || "", cmd.roomId || "", cmd.fromRoom || "");

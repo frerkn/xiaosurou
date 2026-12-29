@@ -1202,7 +1202,11 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       //   townOpen = 「小镇可去」(地点表拿得到); selfInTown = 「我自己已经在镇上」。
       //   (地点清单本身在 scene 里, 由 room-host 的 gardenRoomContext 带进来)
       townOpen: !!townStatus(),
-      selfInTown: selfInTown(companion)
+      // ⚠️ 2026-12-29 bugfix: 这里【没有】名为 companion 的变量 —— askLLM 的入参是 info,
+      //   屋里那个人的记录在 info.companion 里。
+      //   之前误写成 selfInTown(companion) → 每轮自主巡视都抛 ReferenceError
+      //   「companion is not defined」→ 整轮直接中断 (AI 自主生活全废, 而且只在控制台报错)。
+      selfInTown: selfInTown(info && info.companion)
     });
 
     const messages = [

@@ -35,6 +35,16 @@
   var ready = false;
   var cmdSeq = 0;
   var pending = new Map();
+  /**
+   * 小镇【是不是正面对着用户】(2026-12-29)。
+   *
+   * ⚠️ 跟「小镇开着」是两件事 —— 小镇改成隐藏不销毁以后:
+   *   · frame 存在 (开着)      → 场景活着, AI 可以在镇上继续生活
+   *   · userFacing (对着用户)  → 用户此刻人在这镇上, 看得见
+   *   用户不在镇上但小镇在后台活着的时候, 命令【不能】投给小镇
+   *   (用户原话:「我在客厅喊, 会投到小镇上?」)。
+   */
+  var userFacing = false;
 
   function postToFrame(msg) {
     if (!frame) return false;
@@ -67,6 +77,66 @@
     }
   }
 
+  /**
+   * 隐藏小镇 —— 用户离开了, 但小镇【继续活着】(2026-12-29)。
+   *
+   * 【为什么不是销毁】用户 2026-12-29:
+   *   「其实也可以我离开镇上, 就把小镇像小屋一样挪到屏幕外啊?
+   *     之前必然关是因为我离开小镇了, 但点主聊天框的悬浮球或其他什么都会回到小镇,
+   *     其实这个问题的修法应该是把小镇挪到屏幕外防误点, 而不是必然关掉?」
+   *
+   *   —— 他说得对。上一版用「销毁」盖住了「盖住」这个真根因:
+   *     小镇 iframe 是 position:fixed + 全屏 + z-index 顶满 → 它【盖住】了宿主界面,
+   *     所以「退出小屋后点悬浮球又进了小镇」。
+   *   正确修法 = 把小镇挪到屏幕外 (透明 + 垫底 + 不吃点击), 它就不挡任何东西了,
+   *   而场景还在 → AI 可以在镇上继续生活/巡视。
+   *
+   * 【怎么挪】照 2D 小屋 applyFrameVisibility 的老规矩:
+   *   尺寸位置都留在视口内, 只靠 opacity 藏 + z-index 垫底 + pointer-events:none。
+   *   ⚠️ 千万别用 display:none 或 left:-9999px ——
+   *     浏览器会节流/停掉不可见 iframe 的 rAF, 3D 渲染循环一停, 场景就冻在那儿。
+   *   另外这里【不】调 town 的 suspend() —— 那会把渲染循环整个停掉,
+   *   小镇就变成一具「活着但不动的尸体」。用户要的是「AI 还能在镇上走动」。
+   *
+   * @param {boolean} keepAlive true = 场景留着 (AI 还能用); false = 真的关掉
+   */
+  function hideMushroomTown(keepAlive) {
+    if (!frame) return false;
+    if (keepAlive === false) {
+      // 真的要关 (比如页面卸载) —— 走销毁那条路
+      try { frame.remove(); } catch (e) { /* noop */ }
+      frame = null;
+      ready = false;
+      userFacing = false;
+      settleAll('town_closed');
+      announce('mushroom-town:closed');
+      return true;
+    }
+    // 挪到屏幕外: 留在视口内 (保 rAF), 透明 + 垫底 + 不吃点击
+    frame.style.opacity = '0';
+    frame.style.pointerEvents = 'none';
+    frame.style.zIndex = '-1';
+    userFacing = false;
+    // 2026-12-29: 告诉小镇「我被收起来了, 别停渲染」——
+    //   它自己有个「被沙盒盖住就 suspend」的省电机制, 但那种是临时的;
+    //   收起来是用户主动离开, AI 还得在镇上继续生活, 停了它就冻住了。
+    postToFrame({ type: 'mushroom:hostHidden' });
+    announce('mushroom-town:hidden');
+    return true;
+  }
+
+  /** 把小镇重新摆到用户面前 (用户又回来了)。 */
+  function showMushroomTown() {
+    if (!frame) return false;
+    frame.style.opacity = '1';
+    frame.style.pointerEvents = 'auto';
+    frame.style.zIndex = '2147483647';
+    userFacing = true;
+    postToFrame({ type: 'mushroom:hostShown' });
+    announce('mushroom-town:shown');
+    return true;
+  }
+
   function closeMushroomTown() {
     if (frame) {
       try { frame.remove(); } catch (e) { /* noop */ }
@@ -77,6 +147,7 @@
     var leftover = document.getElementById('mushroom-town-frame');
     if (leftover) { try { leftover.remove(); } catch (e2) { /* noop */ } }
     ready = false;
+    userFacing = false;
     settleAll('town_closed');
     announce('mushroom-town:closed');
   }
@@ -86,7 +157,15 @@
     //   也别把「有僵尸」误判成「已经开着」—— 那一下会走成「退出」, 用户点一次像没反应。
     var stale = document.getElementById('mushroom-town-frame');
     if (stale && stale !== frame) { try { stale.remove(); } catch (e) { /* noop */ } }
-    if (frame && frame.isConnected) { closeMushroomTown(); return; }   // 再点一次 = 退出
+    if (frame && frame.isConnected) {
+      // 2026-12-29: 小镇已经活着, 只是被挪到屏幕外了 → 这次是【摆回用户面前】,
+      //   不是「再点一次 = 退出」。
+      //   ⚠️ 老行为 (再点一次 = 退出) 会让用户「从花拱门点进来 → 再点一次就消失」,
+      //      在新模型下不对: 小镇现在是常驻的, 用户离开只是把它藏起来。
+      if (userFacing) { hideMushroomTown(true); return; }   // 正面对着 → 这一下是「收起来」
+      showMushroomTown();
+      return;
+    }
     frame = null;
     frame = document.createElement('iframe');
     frame.id = 'mushroom-town-frame';
@@ -97,6 +176,7 @@
       'position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:2147483647;' +
       'background:#bfe9ff;';
     document.body.appendChild(frame);
+    userFacing = true;
   }
 
   /** 发一条命令给小镇, 等它回包 (形状跟 room-host 的 requestCommand 一样) */
@@ -159,7 +239,11 @@
       ready = true;
       announce('mushroom-town:ready');
     } else if (d.type === 'mushroom:closed') {
-      closeMushroomTown();
+      // 2026-12-29: 小镇里的「回花园」按钮 → 【收起来】, 不是销毁。
+      //   小镇现在是常驻的 (用户不在时它也在后台活着, AI 能在镇上继续巡视),
+      //   销毁等于把整个镇子连同 AI 的位置一起抹掉 —— 跟「一个世界一个坐标」直接冲突。
+      //   ⚠️ 真正的销毁只在页面卸载那种情况才做。
+      hideMushroomTown(true);
     } else if (d.type === 'mushroom:commandResult') {
       var p = pending.get(d.id);
       if (!p) return;
@@ -191,6 +275,9 @@
 
   global.openMushroomTown = openMushroomTown;
   global.closeMushroomTown = closeMushroomTown;
+  /** 2026-12-29: 收起来但不销毁 (场景留着, AI 还能在镇上生活)。 */
+  global.hideMushroomTown = hideMushroomTown;
+  global.showMushroomTown = showMushroomTown;
   global.mushroomTownRequest = townRequest;
   global.mushroomTownCommand = townCommand;
   global.mushroomTownNotice = townNotice;
@@ -199,8 +286,16 @@
   global.MushroomTownHost = {
     open: openMushroomTown,
     close: closeMushroomTown,
+    hide: hideMushroomTown,
+    show: showMushroomTown,
     isOpen: function () { return !!frame; },
     isReady: function () { return ready; },
+    /**
+     * 2026-12-29: 用户此刻是不是【正面对着小镇】(人在这镇上)。
+     *   「小镇开着」(isOpen) ≠ 「用户在镇上」—— 小镇现在常驻后台, 两者必须分开。
+     *   命令转发就靠这个判断 (不然用户在客厅喊人, 命令会全被投到后台小镇去)。
+     */
+    isUserFacing: function () { return userFacing; },
     postToFrame: postToFrame,
     request: townRequest,
     command: townCommand,

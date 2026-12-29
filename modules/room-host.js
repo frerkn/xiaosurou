@@ -101,7 +101,6 @@
     for (var i = 0; i < state.characters.length; i++) {
       var ch = state.characters[i];
       if (!ch || !ch.id) continue;
-      var isOwner = ch.id === 'owner';
       var inTown = String(ch.current_room || '') === 'mushroomTown';
       var p = worldPlacement[ch.id];
       if (!p) {
@@ -110,20 +109,65 @@
       var newZone = inTown ? 'town' : 'house';
       if (p.zone !== newZone) { p.zone = newZone; changed = true; }
       if (!inTown) p.room = String(ch.current_room || '');
-      // owner 跟着用户视野走 —— 用户不在屋里时他也在屋里 (用户不在时整体系不可见)
+      // 坐标: 2D 那边统一放在 character.position 里。
+      //   在镇上时 position = {x, z} (米制); 在屋里时 position = {x, y} (像素格)。
+      var pos = ch.position || null;
+      var px = pos && Number.isFinite(Number(pos.x)) ? Number(pos.x) : p.x;
+      var pz = pos && Number.isFinite(Number(pos.z)) ? Number(pos.z) : p.z;
+      if (inTown) {
+        if (Number.isFinite(px)) p.x = px;
+        if (Number.isFinite(pz)) p.z = pz;
+      }
       townActors.push({
         id: ch.id,
         present: inTown,
-        x: Number(ch.x) || p.x || 0,
-        z: Number(ch.z) || p.z || 0,
+        x: Number.isFinite(px) ? px : (p.x || 0),
+        z: Number.isFinite(pz) ? pz : (p.z || 0),
       });
-      void isOwner;
+    }
+
+    // owner (用户化身) 的在场不看 record.room, 看【用户此刻是不是正面对着小镇】——
+    //   用户走进镇上时他在镇上; 用户回屋了他就回屋。
+    //   (owner 在 2D 那边的 current_room 恒等于用户视野, 不反映他是不是在看镇上。)
+    //   ⚠️ 他的坐标【不】带过去: 2D 那边 owner 的 position 是像素格 (x=32,y=70),
+    //     当米制塞进 3D 镇 → owner 跑到几十米外 → 镜头跟着他 → 整个镇子都在画面外。
+    //     他在镇上的位置由用户自己在 3D 里走动决定。
+    for (var oi = 0; oi < townActors.length; oi++) {
+      if (townActors[oi].id === 'owner') {
+        townActors[oi].present = userInTown();
+        townActors[oi].x = undefined;
+        townActors[oi].z = undefined;
+        break;
+      }
     }
 
     // 2. 把「谁在镇上」推给小镇 (它只画在场的)
     if (townReady()) {
       try {
         await global.mushroomTownRequest({ kind: 'presence', actors: townActors }, 6000);
+      } catch (e) { /* ignore */ }
+      // 2.5 ② 把 AI 在镇上的【新坐标】写回权威 —— 小镇里走完路, 位置变了,
+      //   下次同步要带着新位置走 (不然他每次回镇上都被重置到出生点)。
+      try {
+        var ts = await global.mushroomTownRequest({ kind: 'state' }, 6000);
+        var tchars = (ts && ts.ok && ts.state && ts.state.characters) || [];
+        for (var ti = 0; ti < tchars.length; ti++) {
+          var tc = tchars[ti];
+          if (!tc || !tc.id) continue;
+          var tp = worldPlacement[tc.id];
+          if (!tp) continue;
+          tp.zone = 'town';
+          tp.x = Number(tc.x) || tp.x;
+          tp.z = Number(tc.z) || tp.z;
+          // 写回 2D 侧的持久化记录 (他离开小镇再回来, 站位还是这个)
+          if (tc.id === 'companion' || tc.id === 'pet') {
+            try {
+              await requestCommand({
+                kind: 'setTownPosition', characterId: tc.id, x: tp.x, z: tp.z
+              }, 6000);
+            } catch (e2) { /* ignore */ }
+          }
+        }
       } catch (e) { /* ignore */ }
     }
     void changed;
@@ -1086,7 +1130,9 @@
       refreshContext();        // 顺手拉一次房间状态, 提示词里就能说清"屋里有啥"
       // 降负 ① (2026-12-28): 小镇已经开着的时候新起的 2D 循环立刻睡掉
       //   (比如人在小镇里, 猫的巡视 ensureGardenRoom 把隐藏小屋拉了起来 → room:ready 才到)
-      if (townReady()) sleepRoomLoop();
+      //   🔴 2026-12-29: 判据改成「用户正面对着小镇」—— 小镇常驻后台以后,
+      //   「开着」不再代表用户在看它 (用户可能在 2D 屋里, 小镇在后台藏着)。
+      if (userInTown()) sleepRoomLoop();
       // 告诉小屋「屋里的人是谁」—— 聊天面板顶上那一行
       resolveIdentity().then(function (identity) {
         postToFrame({ type: 'room:chat', session: identity.companion.name || '屋里的人' });
@@ -1714,6 +1760,9 @@
   global.addEventListener('mushroom-town:ready', function () {
     // 降负 ① (2026-12-28): 小镇盖上来 → 2D 小屋的循环睡掉, 两个 WebGL 别叠着跑
     sleepRoomLoop();
+    // 2026-12-29: 小镇就绪 → 立刻把「谁在镇上」同步过去 (它刚加载完, 三个角色都在,
+    //   不同步的话第一眼就能看到「两个男娃」)。
+    syncWorldPlacement().catch(function () { /* ignore */ });
     refreshContext().catch(function () { /* ignore */ });
   });
   global.addEventListener('mushroom-town:closed', function () {
@@ -1752,6 +1801,10 @@
         var s = await requestCommand({ kind: 'state' }, 6000);
         if (s && s.ok) state = s.state;
       }
+      // 2026-12-29: 每次刷新上下文都顺手把「谁在哪」同步给小镇 ——
+      //   小镇那边只画在场的, 屋里那边只画屋内的 → 「一个世界一个坐标」。
+      //   (顺带把 AI 在镇上的位置写回权威, 下次同步还是准的。)
+      try { await syncWorldPlacement(); } catch (e) { /* ignore */ }
       var open = !!(frame && ready);
       // 全屋清单 (别的房间有什么 + 全屋的门) —— 主聊天跨房间就靠它
       var houseMap = null;
@@ -2133,7 +2186,10 @@
   function notifyRoom(text) {
     postToFrame({ type: 'room:notice', text: String(text || '') });
     // 2026-12-28: 人在小镇里 → 2D 那条提示条被盖在下面看不见 → 改借小镇的提示条。
-    if (townReady()) {
+    // 🔴 2026-12-29: 判据从「小镇开着」改成「【用户正面对着小镇】」——
+    //   小镇常驻后台以后, 用户在 2D 客厅时也满足「小镇开着」,
+    //   老代码会把提示发到后台小镇去 → 屋里的提示条就空了 (用户什么都看不到)。
+    if (userInTown()) {
       try {
         if (typeof global.mushroomTownNotice === 'function') global.mushroomTownNotice(text);
       } catch (e) { /* ignore */ }
@@ -2142,7 +2198,8 @@
 
   /** 小镇里聊天时的「对方正在输入…」(输入条 placeholder)。 */
   function townChatState(state) {
-    if (!townReady()) return;
+    // 2026-12-29: 只有用户正面对着小镇时才发 (小镇常驻后台后别乱发)。
+    if (!userInTown()) return;
     try {
       if (typeof global.mushroomTownChatState === 'function') global.mushroomTownChatState(state);
     } catch (e) { /* ignore */ }
@@ -2330,12 +2387,18 @@
     // 问句不是命令 —— 「你回卧室了吗?」不该把他赶回卧室
     if (/吗\s*[?？]?\s*$/.test(body)) return null;
 
-    // ① 小镇开着 → 「去占卜屋 / 去烘焙坊 / 去游乐场」= 在镇上走过去
+    // ① 小镇可用 → 「去占卜屋 / 去烘焙坊 / 去游乐场」= 在镇上走过去
     //
     //   【为什么排在房名前面】2026-12-28 用户:「让AI男娃和宠物都知道这些地点」
     //     小镇的地点比 2D 房名具体得多 (「去糖果屋」跟 2D 的哪间房都没关系),
     //     而且 2D 房名在小镇里没有意义 (人不在屋里)。
     //   ⚠️ 要有「去 / 到 / 回」这类动词 —— 「占卜屋今天好漂亮」不是命令。
+    //
+    //   🔴 2026-12-29: 小镇现在常驻后台, 「开着」不再代表「AI 在镇上」。
+    //     所以这里返回的命令带一个【跨区标记】, 由执行层决定:
+    //       · AI 已经在镇上 → 直接在镇上走
+    //       · AI 还在屋里 → 先把他搬到镇上, 再走
+    //     (否则命令投给小镇, 小镇判「他不在镇上」→ 走不动。)
     if (townReady()) {
       var townHit = findTownPlaceWord(body);
       if (townHit && COMPANION_GO_WORDS.test(body)) {
@@ -2347,7 +2410,11 @@
     //
     //   2026-12-28: 人在小镇里 → 没有「房」可去 (2D 的 enter 在这儿没反应),
     //     改成【走到用户身边】(move → character owner), 用户在小镇里看得见。
-    if (townReady()) {
+    //   🔴 2026-12-29: 判据从「小镇开着」改成「【用户正面对着小镇】」——
+    //     小镇常驻后台以后, 用户在 2D 客厅时也满足「小镇开着」,
+    //     老代码会把命令投给小镇 → 屋里的男娃一条都收不到 (用户原话
+    //     「我在客厅喊, 会投到小镇上?」)。
+    if (userInTown()) {
       var townLeave = body.match(/(回花园|回小屋|回屋子|回屋里|出小镇|离开小镇|出镇|回镇外)/);
       if (townLeave) {
         return { kind: 'leaveTown', label: '回花园' };
@@ -2603,6 +2670,25 @@
     } catch (e) { /* ignore */ }
     if (!curRoom) curRoom = sceneRoom;
 
+    // 🔴 2026-12-29: 他此刻在 3D 小镇上, 而用户要他在屋里动 → 先把他【跨空间拉回来】。
+    //
+    //   「一个世界一个坐标」以后, 屋里的换房命令 (travelCompanion / enterDoor) 对在镇上的人
+    //   是【无效】的 —— 2D 那边会拒 (actor_in_town), 否则他就被拽回屋里 → 两个男娃。
+    //   → 所以: 用户在屋里喊他 → 先 travelCharacterAcrossZones 把他搬回屋里, 再走屋里的路。
+    //   (用户在镇上喊他 → 命令本来就投给小镇, 走的是 town's move, 不进这里。)
+    if (curRoom === 'mushroomTown') {
+      var backRoom = sceneRoom || target || 'home';
+      var crossedBack = await travelCharacterAcrossZones('companion', backRoom);
+      if (!crossedBack || !crossedBack.ok) {
+        console.warn('[花园小屋] 他从镇上回不来:', JSON.stringify(crossedBack));
+        return { ok: false, error: (crossedBack && crossedBack.error) || 'cross_to_house_failed',
+          from: curRoom, to: target, steps: [] };
+      }
+      console.log('[花园小屋] 他从蘑菇小镇回到了' + backRoom + ', 继续走');
+      curRoom = backRoom;
+      sceneRoom = backRoom;
+    }
+
     // 全屋地图 (算路径用)
     var houseMap = null;
     try {
@@ -2757,11 +2843,18 @@
         return null;
       }
     }
-    // ---- 小镇: 回花园 (关掉小镇) ----
+    // ---- 小镇: 回花园 ----
+    //
+    //   🔴 2026-12-29: 「回花园」= 把小镇【收起来】, 不是销毁它。
+    //   小镇现在是常驻的 (用户不在时它也活着, AI 还能在镇上巡视),
+    //   销毁等于把整个镇子连同 AI 的位置一起抹掉 —— 跟「一个世界一个坐标」冲突。
+    //   收起来之后: 2D 小屋接着显示 (用户回到屋里), 小镇在后台留着。
     if (cmd && cmd.kind === 'leaveTown') {
       try {
-        if (typeof global.closeMushroomTown === 'function') global.closeMushroomTown();
-        console.log('[花园小屋] 用户让他回花园 → 关掉小镇');
+        if (typeof global.hideMushroomTown === 'function') global.hideMushroomTown(true);
+        // 2D 小屋: 小镇盖着的时候它是睡着的 → 收起来小镇后要把它叫醒
+        try { wakeRoomLoop(); } catch (e2) { /* ignore */ }
+        console.log('[花园小屋] 用户让他回花园 → 小镇收起来了 (场景留着, AI 还能在镇上)');
         refreshContext();
         return { ok: true };
       } catch (e) {
@@ -2770,8 +2863,25 @@
       }
     }
     // ---- 小镇: 走到某个地点门口 (走的是小镇命令通道的 move) ----
+    //
+    //   🔴 2026-12-29: AI 还在屋里时, 得先把他【搬到镇上】再走。
+    //   不搬的话: 命令投给小镇, 小镇判「这个角色不在镇上」→ 走不动 → 用户看到「没反应」。
+    //   搬完屋里就不留他了 (record.room = 'mushroomTown' → 2D 自动不画他)
+    //   —— 这就是「一个世界一个坐标」: 他只有一份位置。
     if (cmd && cmd.kind === 'move' && cmd.placeId) {
       try {
+        // ① 他在不在镇上?
+        var zone = zoneOf('companion');
+        if (zone !== 'town') {
+          var crossed = await travelCharacterAcrossZones('companion', 'mushroomTown');
+          if (!crossed || !crossed.ok) {
+            console.warn('[花园小屋] 他没能走进小镇:', JSON.stringify(crossed));
+            notifyRoom('他没能走进小镇。');
+            return crossed || { ok: false, error: 'cross_to_town_failed' };
+          }
+          console.log('[花园小屋] 他从屋里走到了镇上, 现在去' + (cmd.label || '那儿'));
+        }
+        // ② 在镇上走过去
         var mr = await requestCommand({
           kind: 'move',
           who: 'companion',
@@ -3061,7 +3171,10 @@
     //   用户:「在 3D 小屋里也要像在 2D 小屋里一样给 AI 和宠物看画面」。
     //   以前这里只抓 2D 小屋的 frame —— 人在镇上时抓出来的是底下那间【被盖住】的屋子,
     //   AI 看了会以为自己在屋里 (它提示词里明明写着「你人现在在蘑菇小镇」→ 自相矛盾)。
-    if (townReady() && typeof global.mushroomTownCapture === 'function') {
+    // 🔴 2026-12-29: 判据从「小镇开着」改成「【用户正面对着小镇】」。
+    //   小镇常驻后台以后, 用户在 2D 客厅时也满足「小镇开着」——
+    //   老代码会抓后台小镇那一帧 → 主 API 看到的图跟屋里对不上 (AI 说梦话)。
+    if (userInTown() && typeof global.mushroomTownCapture === 'function') {
       try {
         var townShot = await global.mushroomTownCapture({
           maxSize: opts.maxSize || ROOM_FRAME_MAX_SIZE,
@@ -3084,7 +3197,8 @@
   global.gardenRoomSceneSignature = function () {
     // 2026-12-28: 人在小镇里 → 用小镇的签名 (人站哪儿 + 镜头朝向 + 在看哪间房)。
     //   以前这里只有 2D 小屋的签名, 小镇里人怎么走签名都不变 → 永远不发新图。
-    if (townReady()) {
+    //   🔴 2026-12-29: 判据改成「用户正面对着小镇」(小镇常驻后台后「开着」不够)。
+    if (userInTown()) {
       var ts = cachedTownState;
       if (!ts) return 'town|?';
       // 小镇的 state 里是 characters[] (人站哪儿), 没有 owner/cam —— 用它拼签名,

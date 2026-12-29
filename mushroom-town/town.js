@@ -65,7 +65,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.10';
+const VERSION = '0.2.12';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -95,7 +95,7 @@ const ACTOR_STARTS = [
  *   · 房子【不用写死朝向】—— 门一律朝路 (x 方向), 再按 p.rot 歪一点点, 所以不像列队
  *   · x 不全是同一个数 (6.6 / 7.0 / 7.4 / 7.2 / 8.0), z 也不等距 → 错落
  *   · style: mushroom 红橙蘑菇顶 / cake 巧克力淋面蛋糕房 / tower 奶油尖顶塔 /
- *            cupcake 纸杯蛋糕房 / candy 粉蘑菇糖果屋
+ *            cupcake 纸杯蛋糕房 / candy 粉蘑菇糖果屋 / candytree 糖果树屋(拐杖糖纹树干+糖球树冠+滑梯)
  *   · scale: 房子整体缩放 (小房子才像参考图里那种; 也决定障碍圈 / 门口位置)
  *   · ready=false 的只走到门口给提示, 不跳
  *
@@ -117,6 +117,11 @@ const PLACES = [
     closedText: '冒险馆还没开张 —— 以后这里会开剧本杀 / 视觉小说' },
   { id: 'candy', kind: 'house', style: 'candy', name: '糖果屋',
     x: -8.0, z: -3.8, rot: 0.06, scale: 0.78, target: 'candy', ready: false,
+    closedText: '糖果屋还在布置 —— 以后再来' },
+  // 糖果树屋 (2026-12-29, 用户给的参考图): 小路左边、占卜屋(第一间蘑菇房)前面那块草地后面。
+  //   rot 不是「歪一点点」而是 -0.62: 门朝小路和花园出口(Spawn)那一侧, 从花园出来第一眼就能看到门脸和滑梯。
+  { id: 'candytree', kind: 'house', style: 'candytree', name: '糖果屋',
+    x: -8.6, z: 19.0, rot: -0.62, scale: 0.78, target: 'candytree', ready: false,
     closedText: '糖果屋还在布置 —— 以后再来' },
   { id: 'playground', kind: 'castle', name: '游乐场',
     x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: false,
@@ -972,6 +977,352 @@ function buildCandyHouse(g) {
   pl.rotation.z = 0.05;
 }
 
+/** 两点之间架一根圆木条 (斜撑 / 滑梯支柱用) */
+function bar(parent, a, b, r, material) {
+  const va = new THREE.Vector3(a[0], a[1], a[2]), vb = new THREE.Vector3(b[0], b[1], b[2]);
+  const dir = vb.clone().sub(va), len = dir.length();
+  const m = mesh(new THREE.CylinderGeometry(r, r, len, 8), material,
+    (va.x + vb.x) / 2, (va.y + vb.y) / 2, (va.z + vb.z) / 2);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  parent.add(m);
+  return m;
+}
+
+/** 暖光格子窗 (糖果树屋用): 木框 + 发黄光的窗面 + 井字窗棂 (2×2 根), 贴在圆形墙面上 */
+function glowWindow(parent, angle, y, wallR, w = 1.05, h = 1.15) {
+  const wg = new THREE.Group();
+  const frameM = mat(0x875831, { roughness: 0.75 });
+  const glowM = mat(0xffe066, { roughness: 0.35 });     // 亮面桶 (roughness<0.5): 烘出来带一点高光, 像透出灯光
+  wg.add(mesh(new THREE.BoxGeometry(w + 0.3, h + 0.3, 0.18), frameM, 0, 0, 0));
+  wg.add(mesh(new THREE.BoxGeometry(w, h, 0.14), glowM, 0, 0, 0.06));
+  for (const fx of [-0.17, 0.17]) wg.add(mesh(new THREE.BoxGeometry(0.07, h, 0.07), frameM, fx * w, 0, 0.15));
+  for (const fy of [-0.17, 0.17]) wg.add(mesh(new THREE.BoxGeometry(w, 0.07, 0.07), frameM, 0, fy * h, 0.15));
+  wg.position.set(Math.sin(angle) * wallR, y, Math.cos(angle) * wallR);
+  wg.rotation.y = angle;
+  parent.add(wg);
+  return wg;
+}
+
+/** 滑梯: 沿一条 3D 折线铺一根【分段换色的圆管】—— 每段一种颜色, 看着就是红白糖果条纹 */
+function stripeTube(parent, pts, radius, segs, segsPer, colA, colB, endCap = 'ball') {
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])), false, 'centripetal');
+  const N = segs * segsPer;
+  const frames = curve.computeFrenetFrames(N, false);
+  const P = [], ring = [];
+  for (let i = 0; i <= N; i++) {
+    P.push(curve.getPointAt(i / N));
+    const n = frames.normals[i], b = frames.binormals[i], c = P[i], rr = [];
+    for (let j = 0; j < 8; j++) {
+      const a = (j / 8) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      rr.push([c.x + radius * (ca * n.x + sa * b.x), c.y + radius * (ca * n.y + sa * b.y), c.z + radius * (ca * n.z + sa * b.z), c]);
+    }
+    ring.push(rr);
+  }
+  const mA = mat(colA, { roughness: 0.45 }), mB = mat(colB, { roughness: 0.45 });
+  for (let s = 0; s < segs; s++) {
+    const pos = [], nor = [], idx = [];
+    for (let i = s * segsPer; i <= (s + 1) * segsPer; i++) {
+      const c = P[i];
+      for (const v of ring[i]) {
+        pos.push(v[0], v[1], v[2]);
+        const tx = v[0] - c.x, ty = v[1] - c.y, tz = v[2] - c.z, l = Math.hypot(tx, ty, tz) || 1;
+        nor.push(tx / l, ty / l, tz / l);
+      }
+    }
+    for (let i = 0; i < segsPer; i++) {
+      for (let j = 0; j < 8; j++) {
+        const a = i * 8 + j, b = i * 8 + ((j + 1) % 8), c = (i + 1) * 8 + j, d = (i + 1) * 8 + ((j + 1) % 8);
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setIndex(idx);
+    parent.add(new THREE.Mesh(geo, s % 2 ? mB : mA));
+  }
+  // 起点塞一个圆球当封头 (在阳台里面, 看不到洞); 出口默认也塞圆球, endCap='open' 时由调用方自己放「洞口」
+  parent.add(mesh(new THREE.SphereGeometry(radius, 12, 10), mA, P[0].x, P[0].y, P[0].z));
+  if (endCap !== 'open') parent.add(mesh(new THREE.SphereGeometry(radius, 12, 10), mB, P[N].x, P[N].y, P[N].z));
+}
+
+/** 糖果树屋多出来的障碍圆 [本地 x, 本地 z, 世界半径]: 滑梯 (中段柱子 / 出口) + 邮箱 */
+const CANDYTREE_OBSTACLES = [
+  [2.95, 1.0, 0.62],
+  [3.45, 2.55, 0.85],
+  [-2.75, 3.6, 0.42],
+];
+
+/**
+ * 糖果树屋 (2026-12-29, 照用户给的参考图捏的): 拐杖糖纹的螺旋树干 + 带栏杆的圆阳台 + 两扇暖光格子窗
+ *   + 彩球糖果树冠 (挂着滴状糖) + 粉白条纹雨棚的小阁楼 + 红白条纹旋转滑梯 (从阳台右侧盘下来)
+ *   + 薄荷绿挂铃 + 小邮箱 / 矮栅栏 / 踏脚石 / 马卡龙。
+ * 本地 +z 是门脸方向; 整体在 buildPlace 里按 p.x/z/rot/scale 摆好再烘焙。
+ * 随机量全走本地种子 —— 不动全局 rnd() 的序列 (否则满镇的花草糖果都会跟着换位置)。
+ */
+function buildCandyTreeHouse(g) {
+  let s = 20261229;
+  const r = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
+
+  const wood = mat(0xb07a45, { roughness: 0.8 });
+  const woodDk = mat(0x875831, { roughness: 0.75 });
+  const woodLt = mat(0xd09a5e, { roughness: 0.8 });
+  const cream = mat(0xfff0d8, { roughness: 0.7 });
+  const white = mat(0xfffaf2, { roughness: 0.6 });
+  const pink = mat(0xff8fb1, { roughness: 0.55 });
+  const red = mat(0xe8484a, { roughness: 0.5 });
+  const glow = mat(0xffe066, { roughness: 0.35 });
+  const leafA = mat(0x6fb84a, { roughness: 0.85 });
+  const leafB = mat(0x8ccb58, { roughness: 0.85 });
+  const leafC = mat(0x57a53f, { roughness: 0.85 });
+  const mint = mat(0x9fe3b0, { roughness: 0.25 });
+  const mintDk = mat(0x7cc994, { roughness: 0.3 });
+  const stone = mat(0xdcb98a, { roughness: 0.9 });
+  const candyCols = [0xe8473f, 0xff9a3d, 0xffd23f, 0x9bd94a, 0xff7fa8, 0xb07ad9, 0x6fd3c7];
+
+  // ---- 树根 + 拐杖糖纹树干
+  const TRUNK_H = 4.5, R0 = 1.55, R1 = 1.12;
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.35;
+    const root = mesh(new THREE.SphereGeometry(0.58, 12, 10), mat(0xa9663a, { roughness: 0.75 }),
+      Math.sin(a) * 1.3, 0.16, Math.cos(a) * 1.3);
+    root.scale.set(1.25, 0.62, 0.85);
+    root.rotation.y = a;
+    g.add(root);
+  }
+  g.add(mesh(new THREE.CylinderGeometry(R1, R0, TRUNK_H, 28), mat(0x9c5e36, { roughness: 0.75 }), 0, TRUNK_H / 2, 0));
+  // 3 股奶油色的「软糖绳」拧着往上绕 2 圈 → 跟棕色树干拼成拐杖糖的螺旋条纹
+  //   0.2.12 截图修: 原来 4 股×0.4 粗挤成一圈白桶, 看不到棕色底 → 改成 3 股×0.3, 股间露树干
+  const radAt = (y) => R0 + (R1 - R0) * (y / TRUNK_H);
+  for (let k = 0; k < 3; k++) {
+    const pts = [], phase = (k / 3) * Math.PI * 2 + 0.3;
+    for (let i = 0; i <= 36; i++) {
+      const t = i / 36, y = 0.25 + t * (TRUNK_H - 0.4);
+      const a = phase + t * Math.PI * 2 * 2.0;
+      const rr = radAt(y) - 0.02;
+      pts.push(new THREE.Vector3(Math.sin(a) * rr, y, Math.cos(a) * rr));
+    }
+    g.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.3, 8, false), cream));
+  }
+
+  // ---- 圆拱木门 (门框挡在螺旋树干前面, 门扇上嵌一扇发光圆窗)
+  //   0.2.12 截图修: 门原来在 z=1.55, 螺旋绳鼓出来会从门框里穿出来 (门上一块块奶油色三角);
+  //   往外挪到 1.78 让门框盖住绳子。圆窗原来把「窗面」摆在「圆盘窗框」后面 → 根本看不见, 现在按 框→窗面→窗棂 往外叠
+  addDoor(g, 1.78, { w: 1.72, h: 2.5, frame: 0xe2bf8d, leaf: 0xa86a3c });
+  const WIN_Y = 1.78;
+  const ring = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.12, 20), woodDk, 0, WIN_Y, 2.06); ring.rotation.x = Math.PI / 2; g.add(ring);
+  const pane = mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 18), glow, 0, WIN_Y, 2.14); pane.rotation.x = Math.PI / 2; g.add(pane);
+  g.add(mesh(new THREE.BoxGeometry(0.07, 0.56, 0.05), woodDk, 0, WIN_Y, 2.19));
+  g.add(mesh(new THREE.BoxGeometry(0.56, 0.07, 0.05), woodDk, 0, WIN_Y, 2.19));
+
+  // ---- 门两边的小灯笼 (暖光; 挂在树干绳子外面, 不然会被螺旋绳埋进去)
+  for (const sx of [-1, 1]) {
+    const lx = sx * 1.2, lz = 2.0, ly = 1.92;
+    g.add(mesh(new THREE.CylinderGeometry(0.13, 0.17, 0.36, 6), glow, lx, ly, lz));
+    g.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.07, 6), woodDk, lx, ly - 0.21, lz));
+    g.add(mesh(new THREE.ConeGeometry(0.25, 0.22, 6), woodDk, lx, ly + 0.3, lz));
+    g.add(mesh(new THREE.BoxGeometry(0.07, 0.07, 0.62), woodDk, lx, ly + 0.48, lz - 0.22));
+    g.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 6), woodDk, lx, ly + 0.42, lz));
+  }
+
+  // ---- 门楣上的薄荷绿挂铃 (吊在阳台底下)
+  const bellZ = 2.3, bellY = 3.52;
+  g.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6), woodDk, 0, 4.0, bellZ));
+  const bellBody = mesh(new THREE.SphereGeometry(0.4, 18, 14), mint, 0, bellY, bellZ); bellBody.scale.set(1, 1.12, 1); g.add(bellBody);
+  const bellLip = mesh(new THREE.SphereGeometry(0.48, 18, 10), mintDk, 0, bellY - 0.26, bellZ); bellLip.scale.set(1, 0.26, 1); g.add(bellLip);
+  g.add(mesh(new THREE.SphereGeometry(0.13, 10, 8), mint, 0, bellY + 0.46, bellZ));
+  g.add(mesh(new THREE.SphereGeometry(0.12, 10, 8), mat(0xd9f7e0, { roughness: 0.3 }), 0, bellY - 0.36, bellZ));
+
+  // ---- 圆阳台: 木平台 + 斜撑 + 一圈栏杆 (细立柱 + 扶手 + 8 根带粉色球头的粗柱)
+  const BAL_Y = 4.3, BAL_R = 2.7;
+  g.add(mesh(new THREE.CylinderGeometry(BAL_R, BAL_R, 0.26, 36), wood, 0, BAL_Y, 0));
+  g.add(mesh(new THREE.CylinderGeometry(BAL_R + 0.09, BAL_R + 0.09, 0.1, 36), woodDk, 0, BAL_Y - 0.15, 0));
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.52;
+    bar(g, [Math.sin(a) * 1.28, 2.55, Math.cos(a) * 1.28], [Math.sin(a) * 2.35, BAL_Y - 0.16, Math.cos(a) * 2.35], 0.09, woodDk);
+  }
+  const SLIDE_A = 1.43;                              // 滑梯从阳台出去的方位角 (下面滑梯那段从这儿出发)
+  for (let i = 0; i < 28; i++) {
+    const a = ((i + 0.5) / 28) * Math.PI * 2;
+    // 滑梯出口那几根细栏杆不立 (不然从滑梯管子里穿出来)
+    if (Math.abs(Math.atan2(Math.sin(a - SLIDE_A), Math.cos(a - SLIDE_A))) < 0.3) continue;
+    g.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.8, 6), woodLt, Math.sin(a) * 2.58, BAL_Y + 0.52, Math.cos(a) * 2.58));
+  }
+  const rail = mesh(new THREE.TorusGeometry(2.58, 0.08, 8, 44), wood, 0, BAL_Y + 0.86, 0); rail.rotation.x = Math.PI / 2; g.add(rail);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.2;
+    g.add(mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.98, 8), woodDk, Math.sin(a) * 2.58, BAL_Y + 0.6, Math.cos(a) * 2.58));
+    g.add(mesh(new THREE.SphereGeometry(0.17, 12, 10), pink, Math.sin(a) * 2.58, BAL_Y + 1.18, Math.cos(a) * 2.58));
+  }
+
+  // ---- 阳台上的小屋 (树干接着往上) + 两扇暖光格子窗
+  g.add(mesh(new THREE.CylinderGeometry(1.62, 1.82, 2.3, 28), woodLt, 0, BAL_Y + 1.28, 0));
+  glowWindow(g, -0.58, 5.6, 1.6, 1.05, 1.12);
+  glowWindow(g, 0.58, 5.6, 1.6, 1.05, 1.12);
+
+  // ---- 树冠: 大绿半球 + 一圈鼓出来的叶团 + 彩色糖球 + 粉白小花 + 挂下来的滴状糖
+  const CAN_Y = 6.75, CAN_R = 3.9, CAN_SY = 0.8;
+  const canopy = mesh(new THREE.SphereGeometry(CAN_R, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.62), leafA, 0, CAN_Y, 0);
+  canopy.scale.y = CAN_SY;
+  g.add(canopy);
+  const onDome = (theta, phi, lift = 0) => {
+    const sh = Math.sin(theta) * (CAN_R + lift), ch = Math.cos(theta) * (CAN_R + lift) * CAN_SY;
+    return [Math.sin(phi) * sh, CAN_Y + ch, Math.cos(phi) * sh];
+  };
+  for (let i = 0; i < 14; i++) {
+    const th = 0.22 + (i % 3) * 0.3 + r() * 0.12, ph = (i / 14) * Math.PI * 2 + r() * 0.4;
+    const p = onDome(th, ph, 0.12);
+    const blob = mesh(new THREE.SphereGeometry(0.82 + r() * 0.22, 12, 9), [leafB, leafC, leafA][i % 3], p[0], p[1], p[2]);
+    blob.scale.y = 0.8;
+    g.add(blob);
+  }
+  for (let i = 0; i < 22; i++) {
+    const th = 0.2 + r() * 0.82, ph = (i / 22) * Math.PI * 2 + r() * 0.5;
+    const rad = 0.3 + r() * 0.2;
+    const p = onDome(th, ph, rad * 0.7);
+    g.add(mesh(new THREE.SphereGeometry(rad, 14, 11), mat(candyCols[i % candyCols.length], { roughness: 0.32 }), p[0], p[1], p[2]));
+  }
+  // 0.2.12: 门脸这一面 (phi ∈ [-0.95, 0.95], 本地 +z 朝外) 再补 9 颗糖球 —— 球是均匀撒的, 正面往往只剩两三颗
+  for (let i = 0; i < 9; i++) {
+    const th = 0.42 + r() * 0.72, ph = -0.95 + (i + r()) / 9 * 1.9;
+    const rad = 0.26 + r() * 0.15;
+    const p = onDome(th, ph, rad * 0.7);
+    g.add(mesh(new THREE.SphereGeometry(rad, 14, 11), mat(candyCols[(i * 3 + 2) % candyCols.length], { roughness: 0.32 }), p[0], p[1], p[2]));
+  }
+  for (let i = 0; i < 9; i++) {
+    const th = 0.5 + (i % 3) * 0.22 + r() * 0.08, ph = (i / 9) * Math.PI * 2 + 0.3 + r() * 0.4;
+    const p = onDome(th, ph, 0.2);
+    const fg = new THREE.Group();
+    const pm = mat(i % 2 ? 0xfff4f0 : 0xff9ec2, { roughness: 0.6 });
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      const pt = mesh(new THREE.SphereGeometry(0.17, 8, 6), pm, Math.cos(a) * 0.22, Math.sin(a) * 0.22, 0);
+      pt.scale.set(1, 1, 0.5);
+      fg.add(pt);
+    }
+    fg.add(mesh(new THREE.SphereGeometry(0.12, 8, 6), mat(0xffd84a, { roughness: 0.6 }), 0, 0, 0.06));
+    fg.position.set(p[0], p[1], p[2]);
+    fg.lookAt(p[0] * 2, p[1] + 1.2, p[2] * 2);
+    g.add(fg);
+  }
+  // 滴状糖: 一根细线 + 一颗水滴 (球拉长 + 尖头), 挂在树冠下沿 (theta≈1.4~1.6, 在阳台栏杆外面那一圈)
+  //   0.2.12: 原来挂在 theta≈1.0 (树冠半腰) 被叶团和糖球挡住 → 挪到下沿才看得见
+  for (let i = 0; i < 14; i++) {
+    const ph = (i / 14) * Math.PI * 2 + 0.22 + r() * 0.14;
+    const top = onDome(1.4 + r() * 0.2, ph, 0.02);
+    const drop = 0.8 + r() * 0.5, col = candyCols[(i * 2 + 1) % candyCols.length];
+    g.add(mesh(new THREE.CylinderGeometry(0.018, 0.018, drop, 5), woodDk, top[0], top[1] - drop / 2, top[2]));
+    const dy = top[1] - drop - 0.2;
+    const dm = mat(col, { roughness: 0.25 });
+    const body = mesh(new THREE.SphereGeometry(0.2, 12, 10), dm, top[0], dy, top[2]); body.scale.set(1, 1.3, 1); g.add(body);
+    g.add(mesh(new THREE.ConeGeometry(0.13, 0.26, 10), dm, top[0], dy + 0.33, top[2]));
+  }
+
+  // ---- 树冠前上方的小阁楼: 奶白墙 + 暖光格子窗 + 粉白条纹人字雨棚
+  //   0.2.12 截图修: 原来雨棚是 5 片半圆锥台, 整个埋在树冠里面 (截图里只有窗没有棚) → 改成 8 条
+  //   粉白相间的斜板拼成人字顶, 阁楼整体再往前挪一点 (z 2.95→3.12) 让窗和雨棚从树冠表面探出来
+  const dorm = new THREE.Group();
+  dorm.add(mesh(new THREE.BoxGeometry(1.55, 1.3, 1.5), cream, 0, 0.45, 0));
+  const dormWin = glowWindow(dorm, 0, 0.62, 0, 0.72, 0.66);
+  dormWin.position.set(0, 0.62, 0.77);
+  dormWin.rotation.y = 0;
+  const ROOF_N = 10, ROOF_SPAN = 2.6, RIDGE_Y = 1.62, EAVE_Y = 0.96, ROOF_D = 1.9, ROOF_T = 0.16;
+  for (let i = 0; i < ROOF_N; i++) {
+    const sx = ((i + 0.5) / ROOF_N - 0.5) * ROOF_SPAN;        // 这一条的 x 中心 (-1.3 .. 1.3)
+    const stripe = mesh(new THREE.BoxGeometry(ROOF_SPAN / ROOF_N + 0.02, ROOF_T, ROOF_D),
+      i % 2 ? pink : white, sx, RIDGE_Y - Math.abs(sx) * ((RIDGE_Y - EAVE_Y) / (ROOF_SPAN / 2)), 0.04);
+    stripe.rotation.z = -Math.sign(sx) * Math.atan2(RIDGE_Y - EAVE_Y, ROOF_SPAN / 2);
+    dorm.add(stripe);
+  }
+  dorm.add(mesh(new THREE.SphereGeometry(0.13, 10, 8), pink, 0, RIDGE_Y + 0.1, ROOF_D / 2 + 0.04));
+  dorm.position.set(0.85, 6.72, 3.12);
+  dorm.rotation.y = 0.2;
+  g.add(dorm);
+
+  // ---- 红白条纹旋转滑梯: 从阳台右侧 (本地 +x) 探出去, 绕着树右侧盘下来, 出口朝前右
+  //   0.2.12 截图修: 柱子原来是按角度/半径瞎摆的, 跟管子对不上 (像几根插在旁边的棍子) → 改成从滑梯曲线
+  //   上取点, 每根柱顶正好顶在管子底下; 出口封头前面再嵌一块深色圆片, 看着像个「洞」
+  const SLIDE_R = 0.54;
+  const slidePts = [
+    [2.05, 4.5, 0.3], [3.0, 4.62, 0.95], [3.72, 4.3, 1.55], [3.86, 3.42, 2.1],
+    [3.52, 2.42, 2.42], [3.18, 1.52, 2.26], [3.12, 0.86, 2.02], [3.42, 0.62, 2.42], [3.78, 0.6, 3.12],
+  ];
+  const slideCurve = new THREE.CatmullRomCurve3(slidePts.map((p) => new THREE.Vector3(p[0], p[1], p[2])), false, 'centripetal');
+  for (const t of [0.2, 0.36, 0.5, 0.63]) {        // 4 根木柱子: 柱顶顶在管子底下 (t = 沿管子走了多少)
+    const c = slideCurve.getPointAt(t);
+    bar(g, [c.x, 0, c.z], [c.x, c.y - SLIDE_R * 0.55, c.z], 0.085, woodDk);
+  }
+  stripeTube(g, slidePts, SLIDE_R, 16, 3, 0xe8484a, 0xfffaf2, 'open');
+  // 出口: 不再用白球封头 (截图里像个白蛋), 改成 深色「洞」圆片 + 一圈白边 —— 看着像真的滑梯口
+  const slideEnd = slideCurve.getPointAt(1), slideTan = slideCurve.getTangentAt(1).normalize();
+  const slideQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), slideTan);
+  const mouth = mesh(new THREE.CircleGeometry(SLIDE_R * 0.95, 20), mat(0x4f2a1e, { roughness: 0.9 }),
+    slideEnd.x - slideTan.x * 0.06, slideEnd.y - slideTan.y * 0.06, slideEnd.z - slideTan.z * 0.06);
+  mouth.quaternion.copy(slideQ);
+  g.add(mouth);
+  const slideRim = mesh(new THREE.TorusGeometry(SLIDE_R, 0.075, 8, 24), white, slideEnd.x, slideEnd.y, slideEnd.z);
+  slideRim.quaternion.copy(slideQ);
+  g.add(slideRim);
+
+  // ---- 门口踏脚石 (从门口一路铺到栅栏口)
+  for (let i = 0; i < 4; i++) {
+    const z = 2.15 + i * 0.68, x = (i % 2 ? 0.14 : -0.1);
+    const st = mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.08, 12), stone, x, 0.05, z);
+    st.scale.x = 1.25;
+    g.add(st);
+  }
+
+  // ---- 门前矮木栅栏 (中间留 3.6 宽的豁口对着踏脚石) + 豁口两侧的粗桩
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i < 4; i++) g.add(mesh(new THREE.SphereGeometry(0.1, 10, 8), woodDk, sx * (1.82 + i * 0.42), 0.62, 3.98));
+    for (const ry of [0.34, 0.52]) g.add(mesh(new THREE.BoxGeometry(1.34, 0.08, 0.08), wood, sx * 2.45, ry, 3.98));
+    g.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 8), woodLt, sx * 2.45, 0.68, 3.98));
+    // 两侧往后拐一点
+    for (let i = 1; i <= 2; i++) g.add(mesh(new THREE.SphereGeometry(0.09, 10, 8), woodDk, sx * 3.12, 0.58 - i * 0.03, 3.98 - i * 0.44));
+    g.add(mesh(new THREE.BoxGeometry(0.08, 0.07, 0.94), wood, sx * 3.12, 0.42, 3.54));
+  }
+
+  // ---- 小邮箱 (左前方): 木柱 + 粉红箱身 + 奶油色箱顶 + 小红旗
+  //   0.2.12 截图修: 箱顶圆柱把粉红箱身盖得只剩一条边 (看着是个白箱子) → 箱身抬高、箱顶改成扣在上面的半圆拱
+  const mb = new THREE.Group();
+  mb.add(mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.2, 8), woodDk, 0, 0.6, 0));
+  mb.add(mesh(new THREE.BoxGeometry(0.58, 0.46, 0.76), mat(0xff8fa8, { roughness: 0.5 }), 0, 1.41, 0));
+  const mbTop = mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.8, 14, 1, false, Math.PI / 2, Math.PI), white, 0, 1.64, 0);
+  mbTop.rotation.x = Math.PI / 2;
+  mb.add(mbTop);
+  mb.add(mesh(new THREE.BoxGeometry(0.38, 0.09, 0.04), woodDk, 0, 1.48, 0.39));      // 投信口
+  mb.add(mesh(new THREE.BoxGeometry(0.04, 0.5, 0.04), woodDk, -0.33, 1.78, 0.1));   // 旗杆
+  mb.add(mesh(new THREE.BoxGeometry(0.03, 0.18, 0.26), red, -0.33, 1.93, 0.22));    // 小红旗
+  mb.position.set(-2.75, 0, 3.6);
+  mb.rotation.y = 0.5;
+  g.add(mb);
+
+  // ---- 草地上的马卡龙 (前排左右各一, 跟参考图前景一样)
+  const mac = (x, z, col, sc) => {
+    const mg = new THREE.Group();                  // 上壳 + 奶油夹心 + 下壳, 都是压扁的半球/球
+    const mm = mat(col, { roughness: 0.55 });
+    const top = mesh(new THREE.SphereGeometry(0.34, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mm, 0, 0.2, 0); top.scale.y = 0.5; mg.add(top);
+    mg.add(mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.07, 16), white, 0, 0.19, 0));
+    const bot = mesh(new THREE.SphereGeometry(0.34, 16, 10), mm, 0, 0.14, 0); bot.scale.set(1, 0.22, 1); mg.add(bot);
+    mg.position.set(x, 0.03, z);
+    mg.scale.setScalar(sc);
+    g.add(mg);
+  };
+  mac(-3.6, 4.9, 0xff8fb1, 0.95);
+  mac(-2.75, 5.1, 0xffb3a0, 0.6);
+  mac(3.9, 4.6, 0xffc0d6, 0.8);
+
+  // ---- 招牌: 挂在栅栏左段前面 (立牌, 对着走过来的路)
+  const post = new THREE.Group();
+  post.add(mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.5, 10), woodDk, 0, 0.75, 0));
+  post.add(mesh(new THREE.SphereGeometry(0.15, 10, 8), pink, 0, 1.55, 0));
+  const pl = addPlaque(post, '糖果屋', 'pink', 1.9, 0.98);
+  pl.position.set(0, 1.05, 0.1);
+  post.position.set(-2.5, 0, 4.42);
+  post.rotation.y = 0.12;
+  g.add(post);
+}
+
 /** 游乐场: 粉色蘑菇城堡 (主堡 + 四角尖顶小塔 + 垛口矮墙 + 拱门) */
 function buildCastle(g) {
   const cream = mat(0xfff3e0, { roughness: 0.85 });
@@ -1091,17 +1442,32 @@ function buildPlace(p) {
   } else if (p.style === 'candy') {
     buildCandyHouse(g);
     clickH = 6.6;
+  } else if (p.style === 'candytree') {
+    buildCandyTreeHouse(g);
+    obstacleR = 2.0; clickR = 5.2; clickH = 10.4;      // 树屋又高又大: 热区/障碍圈按它自己的尺寸来
   } else {
     buildCakeHouse(g);
     clickH = 7.6;
   }
   const d = faceDir(p);
+  // 2026-12-29: 门摆好之后的【实际】朝向 (含 p.rot) —— 门垫 / 站位 / 近景机位都按它算。
+  //   以前只用 faceDir (正东/正西), rot 歪得多的房子 (糖果树屋 rot=-0.62) 门垫会摆到侧面去。
+  const yaw = Math.atan2(d.x, d.z) + (p.rot || 0);
+  const f = { x: Math.sin(yaw), z: Math.cos(yaw) };
   g.position.set(p.x, 0, p.z);
-  g.rotation.y = Math.atan2(d.x, d.z) + (p.rot || 0);   // 本地 +z (门) 朝路, 再歪一点点
+  g.rotation.y = yaw;                                   // 本地 +z (门) 朝路, 再歪一点点
   g.scale.setScalar(scale);
   bakeRoot.add(g);
 
   obstacles.push({ x: p.x, z: p.z, r: obstacleR * scale });
+  // 糖果树屋伸到院子里的东西 (滑梯落地段 / 滑梯柱子 / 邮箱) 补障碍圆, 别让人从上面穿过去
+  if (p.style === 'candytree') {
+    g.updateMatrixWorld(true);
+    for (const [lx, lz, r] of CANDYTREE_OBSTACLES) {
+      const w = g.localToWorld(new THREE.Vector3(lx, 0, lz));
+      obstacles.push({ x: w.x, z: w.z, r });
+    }
+  }
   // 城堡两侧新加的米色城墙伸到了圆形障碍圈 (obstacleR 7.0) 外面 → 沿墙补小圆障碍, 别让人穿墙
   //   局部: 墙在 z=R(6.5)、|x| 2.3~21.6 (含尽头墩子); 世界 = p.x ± wx*scale, p.z + 6.5*scale
   if (p.kind === 'castle') {
@@ -1137,15 +1503,19 @@ function buildPlace(p) {
     clickables.push(door);
     doorSpots[p.id] = { x: doorW.x, y: doorW.y, z: doorW.z, yaw: g.rotation.y };
   }
-  const approach = new THREE.Vector3(p.x + d.x * approachDist * scale, 0, p.z + d.z * approachDist * scale);
+  const approach = new THREE.Vector3(p.x + f.x * approachDist * scale, 0, p.z + f.z * approachDist * scale);
   doorPad(approach, scale);
-  // 近景机位 (点这间房 → 镜头推近看门脸): 焦点在门脸前一点, 相机站路边那一侧
+  // 近景机位 (点这间房 → 镜头推近看门脸): 焦点在门脸前一点, 相机站在门脸正前方 (沿门实际朝向 f)
   //   房子宽 ~2.3r*scale, 竖屏水平视野 38° → dist ≈ 8.4*scale 刚好把门脸框满
+  //   糖果树屋更高更宽 (树冠顶 ~7.5 米): 单独给一组更远的机位, 焦点抬高一点, 整棵树连滑梯都框进去
   const look = p.kind === 'castle'
-    ? { x: p.x + d.x * 0.9 * scale, y: 2.2, z: p.z + d.z * 0.9 * scale,
-        yaw: Math.atan2(d.x, d.z), pitch: 0.16, dist: 14 }
-    : { x: p.x + d.x * 0.9 * scale, y: 2.0, z: p.z + d.z * 0.9 * scale,
-        yaw: Math.atan2(d.x, d.z), pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
+    ? { x: p.x + f.x * 0.9 * scale, y: 2.2, z: p.z + f.z * 0.9 * scale,
+        yaw, pitch: 0.16, dist: 14 }
+    : p.style === 'candytree'
+      ? { x: p.x + f.x * 0.9 * scale, y: 3.0, z: p.z + f.z * 0.9 * scale,
+          yaw, pitch: 0.16, dist: 10.6 }
+      : { x: p.x + f.x * 0.9 * scale, y: 2.0, z: p.z + f.z * 0.9 * scale,
+          yaw, pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
   return { approach, look };
 }
 
@@ -1680,6 +2050,19 @@ async function loadCharacters() {
       dir: s.role === 'owner' ? 'up' : 'down', walkT: 0, vel: { x: 0, z: 0 },
       pendingPlace: null,
       onArrive: [],
+      /**
+       * 2026-12-29: 他【现在在不在镇上】。
+       *   以前三个人永远都在镇上 (加载时就建好) → 跟 2D 小屋里那份一叠加,
+       *   就成了「同一个世界两个男娃」(用户原话)。
+       *   现在改成: 在不在由【世界的唯一权威】说了算 (宿主根据 2D 那边的
+       *   record.room 判定 —— 'mushroomTown' 才算在镇上)。
+       *   不在镇上 → sprite 隐藏, 也不响应任何指令 (他在屋里, 由 2D 那边管)。
+       */
+      present: s.role === 'owner' ? false : true,
+      /**
+       * 2026-12-29: 他【来过镇上没有】(来过就认得自己上次站的位置, 位置不重置)
+       */
+      everInTown: false,
     };
     actors.push(actor);
     actorsById[s.role] = actor;
@@ -1879,7 +2262,10 @@ function snapshot() {
   return {
     place: 'mushroomTown',
     version: VERSION,
-    characters: actors.map((a) => ({
+    // 2026-12-29: 只报告【在镇上】的角色 (不在镇上的他在屋里, 由 2D 那边的权威管)。
+    //   以前这里无条件报三个人 → 宿主拿着这份数据会说「男娃在镇上」,
+    //   而屋里那份记录也说他在这儿 → 同一个世界两个男娃 (用户原话)。
+    characters: actors.filter((a) => a.present).map((a) => ({
       id: a.role, display_name: nameOf(a.role), current_room: 'mushroomTown',
       x: +a.pos.x.toFixed(2), z: +a.pos.z.toFixed(2), moving: !!a.moving, dir: a.dir,
     })),
@@ -1920,6 +2306,61 @@ async function handleCommand(cmd) {
   switch (kind) {
     case 'state': return { ok: true, state: snapshot() };
     case 'describe': return { ok: true, state: describeTown() };
+    /**
+     * 2026-12-29: 世界坐标同步 —— 宿主告诉我「谁现在在镇上」。
+     *
+     *   【为什么需要】用户原话:「男娃和宠物在整个世界只能有一个坐标」。
+     *   小镇和 2D 小屋以前各有一份角色状态 → 同一时间真的两个男娃。
+     *   现在整份权威在宿主那边 (room-host.js 的 worldPlacement), 小镇只当渲染端:
+     *   · present:true  → 画他, 位置用宿主给的 (x/z)
+     *   · present:false → 不画他 (他在屋里, 那边在管)
+     *
+     *   形状: { kind:'presence', actors:[{ id, present, x?, z? }] }
+     */
+    case 'presence': {
+      const list = Array.isArray(c.actors) ? c.actors : [];
+      for (const item of list) {
+        const a = item && actorById(item.id);
+        if (!a) continue;
+        const wasPresent = a.present;
+        const nowPresent = !!item.present;
+        a.present = nowPresent;
+        if (nowPresent) {
+          // 🔴 2026-12-29: 位置只在【刚到镇上】那一次设定。
+          //   宿主每次刷新上下文都会同步一次 presence —— 如果每次都把位置写回去,
+          //   正在镇上走路的 AI 会被一次次【拉回上一个坐标】(走路动画也断了)。
+          //   所以: 已经在这儿了就别动他 (他自己会走), 只有从没来过的人才用宿主给的落点。
+          //
+          //   ⚠️ owner 【绝不】用宿主给的坐标定位 ——
+          //     他是用户化身, 用户在 3D 镇里走动时他的位置由用户自己决定。
+          //     而宿主传过来的 owner 坐标是【2D 屋里的像素格】(比如 32,70),
+          //     当米制塞进来 → owner 跑到离镇中心几十米的地方 → 镜头跟着他跑 →
+          //     整个镇子在镜头外 (猫点不到、房子看不见)。
+          //   → owner 只切「在不在场」, 位置永远不动。
+          const isOwnerActor = a.role === 'owner';
+          if (!isOwnerActor && !wasPresent && !a.everInTown) {
+            const x = Number(item.x), z = Number(item.z);
+            if (Number.isFinite(x) && Number.isFinite(z)) {
+              a.pos.set(x, 0, z);
+            }
+            a.everInTown = true;
+            a.target = null;
+            a.moving = false;
+            a.pendingPlace = null;
+            a.onArrive = [];
+          }
+          a.sprite.visible = true;
+        } else {
+          // 不在镇上 → 藏起来, 别让它在镇里乱走
+          a.sprite.visible = false;
+          a.target = null;
+          a.moving = false;
+          a.pendingPlace = null;
+          a.onArrive = [];
+        }
+      }
+      return { ok: true, state: snapshot() };
+    }
     case 'identity':
       if (c.owner && c.owner.name) identityNames.ownerName = c.owner.name;
       if (c.companion && c.companion.name) identityNames.companionName = c.companion.name;
@@ -1936,6 +2377,8 @@ async function handleCommand(cmd) {
     case 'move': {
       const a = actorById(c.who || 'companion');
       if (!a) return fail('no_such_actor');
+      // 2026-12-29: 不在镇上就别指挥他 (他在屋里, 那边才管得动)。
+      if (!a.present) return fail('actor_not_in_town');
       if (a === owner) exitLook();   // AI 把女娃叫走 → 别还怼着房子拍
       const t = c.target || {};
       const tk = String(t.kind || 'tile');
@@ -1962,6 +2405,7 @@ async function handleCommand(cmd) {
       //   ② 附近没有 → 自己溜达一格 (不走太远, 免得跑出画面)
       const pet = actorById('pet');
       if (!pet) return fail('pet_not_here');
+      if (!pet.present) return fail('actor_not_in_town');   // 2026-12-29
       const near = petSpots
         .map((s) => ({ s, d: Math.hypot(s.x - pet.pos.x, s.z - pet.pos.z) }))
         .filter((o) => o.d > 0.6 && o.d < 16)
@@ -1983,6 +2427,7 @@ async function handleCommand(cmd) {
     case 'petCome': {
       const pet = actorById('pet');
       if (!pet || !owner) return fail('pet_not_here');
+      if (!pet.present) return fail('actor_not_in_town');   // 2026-12-29
       const dest = spotNear(owner.pos, 1.4);
       const r = await walkActorAndWait(pet, dest, 25000);
       return r.ok ? { ok: true, moved: true, state: snapshot() } : fail(r.why || 'walk_failed');
@@ -2232,6 +2677,10 @@ function buildPetZone() {
 function updatePetZone() {
   const pet = actorsById.pet;
   if (!petZone || !pet) return;
+  // 🔴 2026-12-29: 猫不在镇上时, 热点也得跟着消失 ——
+  //   否则「猫在屋里」但镇上的老位置还留着个隐形热点 → 点那儿会触发「跟猫说话」,
+  //   而猫根本不在那儿 (一个世界一个坐标: 猫在屋里, 镇上就不该有它的热点)。
+  petZone.visible = !!pet.present;
   petZone.position.set(pet.pos.x, 1.15, pet.pos.z);
 }
 
@@ -2291,6 +2740,16 @@ window.addEventListener('message', (e) => {
   } else if (d.type === 'mushroom:chat' && d.state) {
     // 宿主说「对方正在输入 / 说完了」→ 改输入框的 placeholder (不加别的 UI)
     setChatPlaceholder(d.state === 'typing' ? '对方正在输入…' : CHAT_PLACEHOLDER);
+  } else if (d.type === 'mushroom:hostHidden') {
+    // 2026-12-29: 宿主把小镇【收起来】了 (挪到屏幕外, 不销毁) ——
+    //   用户离开了, 但 AI 还得能在镇上继续生活/巡视, 所以【不能停渲染循环】。
+    //   ⚠️ 这跟「被占卜屋/旅行社盖住」不一样: 那种是【临时】挡住, 回来还要接着画;
+    //      这里是【用户主动收起来的】, 场景要一直活着。
+    //   → 置 hostHidden=true, 让下面的 500ms 巡检别把我 suspend 掉。
+    hostHidden = true;
+  } else if (d.type === 'mushroom:hostShown') {
+    // 用户又回到镇上了 → 恢复「可以因为被盖住而暂停」的正常逻辑
+    hostHidden = false;
   } else if (d.type === 'mushroom:command' && d.id) {
     Promise.resolve(handleCommand(d.cmd || {})).then((r) => {
       postHost({
@@ -2330,6 +2789,17 @@ let frameCount = 0;
  */
 let suspended = false;
 
+/**
+ * 2026-12-29: 宿主是不是把小镇【收起来】了 (用户离开了, 但场景要留着给 AI 用)。
+ *
+ *   ⚠️ 跟 coveredByOtherFrame() 那套「被沙盒盖住就停」是两回事:
+ *     · 被沙盒盖住 → 【临时】挡住, 用户马上回来 → 停掉省电, 回来再 resume
+ *     · 被宿主收起来 → 用户【主动】离开了, AI 还得在镇上继续生活 → 【不能停】
+ *   以前这两件事在小镇刚上线时是同一件事 (收起来 = 销毁),
+ *   现在分开了, 必须有个标志区分。
+ */
+let hostHidden = false;
+
 function coveredByOtherFrame() {
   try {
     const parentWin = window.parent;
@@ -2366,7 +2836,15 @@ function resume() {
 }
 
 // 500ms 一次看一眼「我是不是被盖住了」。停着的时候也照查 (要靠它醒来)。
+// ⚠️ 2026-12-29: 被【宿主收起来】的时候不能停 —— 那个状态下 AI 还要在镇上继续生活。
 setInterval(() => {
+  if (hostHidden) {
+    // 收起来了 → 保持渲染 (AI 还要走)。但如果中途又被别的沙盒盖住呢?
+    //   占卜屋/旅行社只在【用户面前的小镇】开着, 收起来时用户看不到它们,
+    //   所以这里直接保持运行即可。
+    if (suspended) resume();
+    return;
+  }
   if (coveredByOtherFrame()) suspend();
   else resume();
 }, 500);
@@ -2425,6 +2903,8 @@ async function start() {
 window.__town = {
   version: VERSION,
   scene, camera, renderer, actors, places, obstacles, petSpots, flow,
+  /** 2026-12-29: 探针/调试用 —— 猫的点击热点 (跟着猫走, 要能看到它在不在这) */
+  get petZone() { return petZone; },
   walkTo, goPlace, toast, showBubble,
   /** 探针用: 点猫那个动作 (输入框预填 @名字) */
   focusPetChat,
@@ -2459,7 +2939,16 @@ window.__town = {
       /** 女娃脚底下是不是奶油路 (不是草地) —— 用户 2026-12-28: 「一点开就要站在路面上」 */
       ownerOnRoad: owner ? (Math.hypot(owner.pos.x, owner.pos.z) <= PLAZA_R
         || distToPaths(owner.pos.x, owner.pos.z) <= ROAD_W / 2) : false,
-      actors: actors.map((a) => ({ role: a.role, x: a.pos.x, z: a.pos.z, moving: a.moving, dir: a.dir })),
+      actors: actors.map((a) => ({
+        role: a.role, x: a.pos.x, z: a.pos.z, moving: a.moving, dir: a.dir,
+        // 2026-12-29: 在不在镇上 + 画没画 (「一个世界一个坐标」的现场证据)
+        present: a.present, visible: a.sprite.visible,
+      })),
+      /**
+       * 2026-12-29: 宿主把小镇【收起来】了 (用户离开了, 但场景留着给 AI 用)。
+       *   这个状态下【不能】停渲染循环 —— AI 还得在镇上走动。
+       */
+      hostHidden,
       places: places.map((p) => ({ id: p.id, name: p.name, ready: p.ready, kind: p.kind, ax: p.approach.x, az: p.approach.z })),
       /** 房门热点 (2026-12-28, 0.2.9): 只有开了张的店有; x/y/z = 门热点世界中心, nx/nz = 门朝外的方向 */
       doors: Object.entries(doorSpots).map(([id, s]) => ({

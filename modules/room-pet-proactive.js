@@ -404,14 +404,25 @@
     var pet = pickPet(state);
     var sceneRoom = currentSceneId(state);
     var myRoom = (pet && pet.current_room) || sceneRoom || '';
-    // 2026-12-28: 小镇开着 → 猫其实也在镇上 (用户:「让AI男娃和宠物都知道这些地点」)
+    // 2026-12-29: 猫自己在不在镇上, 要看【它自己的 current_room】, 不能看「小镇开着没」。
+    //   (跟男娃那边同一个道理 —— 两边不能各写一套, 见 memory 的老规矩。)
+    var selfInTown = !!(pet && pet.current_room === 'mushroomTown');
+    if (!selfInTown) {
+      try {
+        if (typeof window.gardenRoomZoneOf === 'function') {
+          selfInTown = window.gardenRoomZoneOf('pet') === 'town';
+        }
+      } catch (e) { /* ignore */ }
+    }
     var townText = '';
     try {
-      if (typeof window.gardenRoomTownText === 'function') townText = window.gardenRoomTownText('pet') || '';
+      if (typeof window.gardenRoomTownText === 'function') {
+        townText = window.gardenRoomTownText('pet', selfInTown) || '';
+      }
     } catch (e) { townText = ''; }
 
     // ① 自己
-    if (townText) {
+    if (selfInTown) {
       lines.push('- 你现在人**在蘑菇小镇**（从花园的花拱门出去的那个露天小镇），不在屋子里。');
     } else {
       lines.push('- 你现在在**' + (ROOM_LABEL[myRoom] || myRoom || '屋里') + '**。');
@@ -580,12 +591,20 @@
       }
     } catch (e) { /* 认不出就当没有, 走老逻辑 */ }
 
-    // ⓪.5 小镇开着 + 「过来 / 到这儿来」→ 走到用户身边 (2026-12-28)
+    // ⓪.5 【猫自己在镇上】+ 「过来 / 到这儿来」→ 走到用户身边 (2026-12-28)
     //   2D 那条 petTravel(主人的房间) 在镇上没反应 (小镇回 single_space),
     //   所以镇上直接发 move(character owner) —— 用户看得见它走过来。
+    //   🔴 2026-12-29: 判定条件从「小镇开着」改成「【猫自己在镇上】」——
+    //   小镇现在是常驻后台的, 「开着」不等于「猫在那儿」。
+    //   老条件下: 用户在客厅喊猫, 猫明明在客厅, 命令却被派到镇上 → 猫不动
+    //   (用户原话「我在客厅喊, 会投到小镇上?」)。
     try {
-      if (typeof window.gardenRoomTownStatus === 'function'
-          && window.gardenRoomTownStatus() && PET_COME_WORDS.test(body)) {
+      var petInTown = !!(state && state.characters
+        && state.characters.some(function (c) { return c && c.id === 'pet' && c.current_room === 'mushroomTown'; }));
+      if (!petInTown && typeof window.gardenRoomZoneOf === 'function') {
+        petInTown = window.gardenRoomZoneOf('pet') === 'town';
+      }
+      if (petInTown && PET_COME_WORDS.test(body)) {
         return { kind: 'moveOwner', label: '到你那儿' };
       }
     } catch (e) { /* 认不出就当没有 */ }
