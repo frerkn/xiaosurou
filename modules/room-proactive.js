@@ -194,6 +194,25 @@
     } catch (e) { return null; }
   }
 
+  /**
+   * 【AI 自己】现在在不在镇上 —— 2026-12-29。
+   *
+   * ⚠️ 跟「小镇开着」完全是两件事:
+   *   小镇开着 (用户去逛了) ≠ AI 在镇上 (他可能还在屋里睡觉)。
+   *   以前 room-proactive 一律按「小镇开着」就告诉 AI「你现在人在蘑菇小镇」——
+   *   那是错的, 会让 AI 以为自己已经站在镇上了 (然后做出「去占卜屋门口」这种指令)。
+   *   现在一律按【他自己的 current_room】判: 'mushroomTown' 才算在镇上。
+   */
+  function selfInTown(companion) {
+    if (companion && companion.current_room === 'mushroomTown') return true;
+    try {
+      if (typeof window.gardenRoomZoneOf === 'function') {
+        return window.gardenRoomZoneOf('companion') === 'town';
+      }
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+
   /** 镇上地点 id → 中文名 (播报「走到占卜屋门口」用)。 */
   function townPlaceName(id) {
     try {
@@ -383,9 +402,18 @@
       lines.push('- 花瓶里现在插着：' + vase.current.name + (vase.current.by === 'ai' ? '（你插的）' : '（用户插的）'));
     }
     lines.push('');
+    // 🔴 2026-12-29 用户:「既然AI不选花就插不了，那改一下提示词强制让他选花啊，
+    //    把可以插的花都告诉他」。
+    //    以前示例里写死 flower_rose_gold / flower_gypsophila —— 库存没有这两个品种时
+    //    AI 照抄必然失败。现在示例里的品种从上面那份清单现取，并且明确写成必填。
+    const sampleKeys = vase.flowers.slice(0, 2).map(function (f) { return f.itemKey; });
     lines.push('插花（interaction 用 arrange，插完会弹卡片送给用户）：');
-    lines.push('{"type":"room_action","action":"use","furniture_id":"home-vase-1","interaction":"arrange","flowers":["flower_rose_gold","flower_gypsophila"]}');
-    lines.push('⚠️ flowers 只能写上面列出来的品种；花束是现画的一束, 花瓶里始终只有一束。');
+    lines.push('{"type":"room_action","action":"use","furniture_id":"home-vase-1","interaction":"arrange","flowers":'
+      + JSON.stringify(sampleKeys) + '}');
+    lines.push('⚠️ **flowers 是必填的** —— 不写这一项就插不了，命令会直接失败。');
+    lines.push('⚠️ 只能从上面【现在能拿来插花的花】那份清单里挑 1~3 种，品种 key 要一模一样'
+      + '（每个品种后面括号里那个就是 key）；每种算 1 朵，插完会扣库存。');
+    lines.push('⚠️ 花束是现画的一束, 花瓶里始终只有一束。');
     lines.push('⚠️ 用户在屋里时别频繁插 —— 每次都会弹卡片。');
     return lines.join('\n');
   }
@@ -645,10 +673,10 @@
       || (companion && companion.current_room) || '';
     const lines = [];
     lines.push('# 你现在的状态');
-    // 2026-12-28: 小镇开着 → 人其实在镇上, 不在屋里
-    //   (用户:「让AI男娃和宠物都知道这些地点, 后台巡视也加入这些地点」)
+    // 2026-12-29: 「我在哪」按【我自己的坐标】说, 不按「小镇开着没」。
+    //   (小镇常驻后台以后, 「开着」和「我在镇上」彻底分开了。)
     //   ⚠️ 不报屋子的坐标 —— 2D 沙盒里那个小人还停在原地, 报了会骗自己。
-    if (townStatus()) {
+    if (selfInTown(companion)) {
       lines.push('- 你现在人**在蘑菇小镇**（从花园的花拱门出去的那个露天小镇），不在屋子里。');
     } else {
       lines.push('- 你在**' + (roomLabel(roomId) || '屋里') + '**（' + (roomId || '?') + '）。');
@@ -1058,12 +1086,13 @@ ${(p && p.flowerText) || ''}
 
 ${(p && p.fishText) || ''}
 
-${(p && p.townOpen) ? `【小镇现在开着 —— 你人就在镇上】
+${(p && p.townOpen) ? `【蘑菇小镇 —— 你现在${(p && p.selfInTown) ? '人就在镇上' : '人在屋里, 小镇在你家花园的花拱门外, 你能走过去'}】
 - 上面「蘑菇小镇」那张表里列了镇上的地点, 你可以挑一个走过去
   (move + place_id, 只能从那张表里挑, 别自己编 id)。
 - 走过去【不算换房间】—— 用户看着你也不会切画面, 所以旁边有人也能走。
 - 走到门口看看、在镇上溜一圈、顺路说句话, 都算这一轮的事。
 - ⚠️ 镇上没有「用家具 / 换房间」(use / enter 在镇上没用), 想干活还是回屋里。
+${(p && p.selfInTown) ? '' : '- ⚠️ 你现在还在屋里 —— 你去镇上, 就是走出花拱门; 屋里那个「你」就不在了 (你只有一个人, 不能同时在两个地方)。'}
 ` : ''}
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
 1. **必须挑一件事做, 只能挑一个**: 要么挑一个房间 + 那间房里一件东西的交互,
@@ -1168,9 +1197,12 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null),
       flowerText: formatFlowerCatalog(window.gardenRoomFlowerCatalog ? window.gardenRoomFlowerCatalog() : null),
       fishText: formatFishPondStatus(window.gardenRoomFishPondStatus ? window.gardenRoomFishPondStatus() : null),
-      // 2026-12-28: 小镇开着 → 提示词里允许「去镇上某个地点」作为这一轮的事
+      // 2026-12-29: 小镇【可用】(不是「开着」) → 提示词里允许「去镇上某个地点」作为这一轮的事
+      //   ⚠️ 语义变了: 小镇现在是常驻后台的, 「开着」不再代表 AI 在镇上。
+      //   townOpen = 「小镇可去」(地点表拿得到); selfInTown = 「我自己已经在镇上」。
       //   (地点清单本身在 scene 里, 由 room-host 的 gardenRoomContext 带进来)
-      townOpen: !!townStatus()
+      townOpen: !!townStatus(),
+      selfInTown: selfInTown(companion)
     });
 
     const messages = [
@@ -1612,6 +1644,36 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       }
 
       let roomId = currentRoomId;
+
+      // ---- 2026-12-29: 去镇上 (move + place_id) ----
+      //   AI 在屋里时选了「去占卜屋门口」→ 先把他【搬到镇上】, 再在镇上走过去。
+      //   不搬的话: 命令会投到小镇, 但那边判定「这个角色不在镇上」→ 走不动。
+      //   ⚠️ 搬完屋里就不留他了 (record.room = 'mushroomTown' → 2D 那边自动不画他)
+      //      —— 这就是「一个世界一个坐标」: 他只有一份位置。
+      if (action && action.action === 'move'
+          && action.target && action.target.kind === 'place') {
+        const placeId = String(action.target.place_id || '');
+        if (placeId && typeof window.gardenRoomTravelAcrossZones === 'function') {
+          let zone = '';
+          try {
+            zone = window.gardenRoomZoneOf ? window.gardenRoomZoneOf('companion') : 'house';
+          } catch (e) { zone = 'house'; }
+          if (zone !== 'town') {
+            // 他还在屋里 → 先出镇 (从花拱门走出去)
+            const crossed = await window.gardenRoomTravelAcrossZones('companion', 'mushroomTown');
+            if (!crossed || !crossed.ok) {
+              console.warn('[花园小屋] 他没能走进小镇:', (crossed && crossed.error) || 'unknown');
+              results.push({
+                action, ok: false, roomId: currentRoomId,
+                error: 'cross_to_town_failed:' + ((crossed && crossed.error) || 'unknown'),
+              });
+              continue;
+            }
+            console.log('[花园小屋] 他从屋里走到了蘑菇小镇');
+          }
+        }
+      }
+
       if (action && action.action === 'use' && action.furnitureId) {
         const targetRoom = roomOfFurniture(houseMap, action.furnitureId);
         if (targetRoom && currentRoomId && targetRoom !== currentRoomId) {
