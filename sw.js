@@ -6204,7 +6204,50 @@
 //   · 原位置旁边 (雨棚左外侧、窗框左上角外面) 改放一朵粉瓣黄心小花。
 //   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.15→0.2.16 (town.js 里 VERSION 0.2.15→0.2.16)。
 //   ⚠️ CACHE_VERSION 必须 bump: 不 bump 断网时会回落到预缓存里旧 town.js (绿球还挡着雨棚)。
-const CACHE_VERSION = 'v0.2.398.0';
+//
+// v0.2.399.0 (2026-12-29): 影院观影模型 Gemini Live 3.8 → 4.0。
+//   用户:「昨天发现谷歌的live模型更新到4.0live了，我330项目里的影院是不是还在用3.8live？」
+//   · 改动只有【一行】: modules/live-client.js 的 MODEL_ID 'gemini-3.8-live' → 'gemini-4-live'。
+//     官方模型 ID 就是 gemini-4-live (没有 "4.0" 这个写法), 走同一个 BidiGenerateContent 端点。
+//   · 官方「Migrating from Gemini 3.8 Live」原文: "Change your model string to gemini-4-live.
+//     Omit thinking_level or set MINIMAL to keep the same turnComplete lifecycle and function
+//     calling behavior." → 我们继续【省略】thinking_level = 行为跟 3.8 一模一样 (快档默认)。
+//     thinkingConfig / proactive_video 都【故意不设】(4-live 支持 thinking_level 和
+//     proactive_video, 但影院不需要它主动插话)。
+//   · setup 消息结构一个字没改: responseModalities 仍只有 AUDIO + outputAudioTranscription
+//     (4-live 能输出文字, 但影院只要语音 + 转写字幕), turnCoverage=ALL_VIDEO 照旧。
+//   ?v= bump: index.html 与 cinema-sandbox/index.html 里 live-client.js 0.6.0→0.6.1。
+//   ⚠️ CACHE_VERSION 必须 bump: live-client.js 在下面的 URLS_TO_CACHE 预缓存清单里,
+//     不 bump 断网时会回落到预缓存里的旧 3.8。
+//
+// v0.2.400.0 (2026-12-29): 主聊天新增「Live 实时通道」—— 一个独立开关, 默认关。
+//   用户原话: 「免费层级的用户，一天都挤不上谷歌那些模型…但之前做影院发现 live 模型几乎没人用,
+//             我想着看看能不能加个 live, 弄到主聊天去聊天, 不是换掉原来的, 是新增一个」
+//   「但这个 live 只是一个尝试, 你千万不要碰原来主API那一套, 另外单独整个开关, 打开才走 live,
+//     关掉就走老路」
+//   · 新增 modules/live-chat.js (自包含): 连 Live → 发一轮 → 等它说完 → 收字; 空闲 5 分钟自动断开让位。
+//   · ai-response.js 里【只加了一个 if 分支】, 原有 REST 流程一行没改:
+//     window.LiveChat.isEnabled() 为假 → 一步都不进, 行为跟以前完全一样;
+//     为真但连不上 / 超时 / 一个字没吐 / 跟影院抢连接位 → 收掉空气泡, 自动落到原来的 if (isGemini)/else。
+//   · 设置页新增开关「主聊天走 Live 实时连接」(id=live-chat-enabled), 默认关。
+//   ?v= bump: ai-response.js 0.0.89→0.0.90; 新增 modules/live-chat.js?v=1.0.0。
+//   ⚠️ CACHE_VERSION 必须 bump: 新 script 标签写在 index.html 里, 不 bump 弱网首屏会拿到旧 index.html
+//     (没有那个标签 → window.LiveChat 不存在 → 开关点了没反应)。
+//
+// v0.2.401.0 (2026-12-29): 网易云登录在 Vercel 站上 404 —— 补 Vercel 版代理函数。
+//   用户实测: Vercel 站上手机号登录报 `[netease] captcha/sent HTTP 404: The page could not be found`,
+//   同一个操作在 Netlify 站上正常。截图里的 `hnd1:...` 就是 Vercel 自己的 404 页标识。
+//   根因: 前端把代理地址写死成 /.netlify/functions/netease-proxy, 而 api/ 目录里【没有】
+//         netease-proxy —— Vercel 自然 404。Netlify 之所以好的原因是它认 netlify/functions/。
+//   · 新增 api/netease-proxy-core.js (公共核心, 逻辑一行没改, 只是从 Netlify 壳里搬出来)
+//   · 新增 api/netease-proxy.js (Vercel 薄壳: /api/netease-proxy)
+//   · netlify/functions/netease-proxy.js 改成薄壳, 共用同一份 core (行为跟以前完全一样)
+//   · js/netease-music.js: 代理地址按 hostname 选 —— *.vercel.app 走 /api/netease-proxy,
+//     其余走 /.netlify/functions/netease-proxy。规则跟街景/景点 (cove-sandbox.js) 那套一致。
+//   ?v= bump: netease-music.js 0.0.41→0.0.42、netease-music-app.js 0.0.44→0.0.45。
+//   ⚠️ CACHE_VERSION 必须 bump: js/netease-music.js 在下面的 URLS_TO_CACHE 预缓存清单里,
+//     不 bump 弱网/离线首屏会拿到旧版 (还是打 Netlify 那条 → Vercel 继续 404)。
+const CACHE_VERSION = 'v0.2.401.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6284,6 +6327,10 @@ const URLS_TO_CACHE = [
   //   弱网/离线首屏就会漏掉它，window.fetch 没被包住 → 池静默失效，
   //   用户以为开关生效了其实没生效。必须预缓存。
   './modules/gemini-key-pool.js',
+  // 🔴 2026-12-29: 主聊天 Live 实时通道 (独立开关, 默认关)。
+  //   它挂在 ai-response.js 的一个 if 分支里 —— 没预缓存的话, SW 吐出旧 ai-response.js
+  //   时新分支会找不到 window.LiveChat (老代码里也没这个分支, 所以不会报错, 只是不生效)。
+  './modules/live-chat.js',
   // 🔴 2026-11-26: 两个沙盒 (影院/读书屋) 现在也引 ui-loaders.js ——
   //   只为拿 parseMarkdown, 让 AI 回复的 **加粗** / ||剧透|| 跟主聊天一样渲染。
   //   不预缓存的话断网进影院, 沙盒 script 加载失败 → 整页 JS 挂掉。

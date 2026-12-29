@@ -5601,7 +5601,77 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
       });
       
       try {
-        if (isGemini) {
+        // ══════════════════════════════════════════════════════════════
+        // Live 实时通道 (2026-12-29) —— 【独立开关, 默认关】
+        //   用户:「不要碰原来主API那一套, 另外单独整个开关, 打开才走 live, 关掉就走老路」
+        //   · 关掉时 window.LiveChat.isEnabled() 直接 false, 这里一步都不进 → 行为跟以前一模一样。
+        //   · 开着但任何一步失败 (连不上 / 超时 / 一个字没吐 / 跟影院抢连接位) →
+        //     收掉空气泡 + aiResponseContent 清空 → 自动落到下面原来的 if (isGemini)/else。
+        //   · 走通了 (liveOk) 就【跳过】下面整块老路, 下游 (存消息/解析指令) 完全复用。
+        // ══════════════════════════════════════════════════════════════
+        let liveOk = false;
+        if (window.LiveChat && typeof window.LiveChat.isEnabled === 'function' && window.LiveChat.isEnabled()) {
+          try {
+            placeholderMessage = {
+              role: 'assistant',
+              senderName: chat.name,
+              timestamp: Date.now(),
+              content: '',
+              type: 'text',
+              isStreaming: true,
+              isTemporary: true,
+              status: 'streaming'
+            };
+            aiRequestState.assistantMessage = placeholderMessage;
+            if (window.messageStore) {
+              await window.messageStore.addMessageToChat(chat, placeholderMessage);
+            } else {
+              chat.history.push(placeholderMessage);
+            }
+            appendMessage(placeholderMessage, chat);
+
+            const liveText = await window.LiveChat.streamTurn({
+              apiKey: apiKey,
+              systemPrompt: systemPrompt,
+              messages: messagesPayload,
+              signal: currentApiController.signal,
+              onDelta: function (fullText) {
+                markRequestFirstChunk();
+                placeholderMessage.content = fullText;
+                updateAssistantMessageContent(placeholderMessage.timestamp, fullText);
+              }
+            });
+
+            aiResponseContent = String(liveText || '');
+            liveOk = !!aiResponseContent.trim();
+            console.log('[Live] 这一轮走实时通道, 收到', aiResponseContent.length, '字');
+          } catch (liveErr) {
+            console.warn('[Live] 这条路没走通, 自动回老路:', liveErr && liveErr.message);
+            try {
+              if (placeholderMessage) {
+                if (window.messageStore) {
+                  await window.messageStore.deleteMessages(chat.id, [placeholderMessage.timestamp]);
+                } else {
+                  const _li = chat.history.findIndex(m => m.timestamp === placeholderMessage.timestamp);
+                  if (_li !== -1) chat.history.splice(_li, 1);
+                }
+                const _pb = document.querySelector(`.message-bubble[data-timestamp="${placeholderMessage.timestamp}"]`);
+                const _wrap = _pb ? _pb.closest('.message-wrapper') : null;
+                if (_wrap) _wrap.remove();
+              }
+            } catch (e2) { /* 收气泡失败也别挡老路 */ }
+            placeholderMessage = null;
+            aiResponseContent = '';
+            // 用户按了「停止」→ 交给外层那个 AbortError 分支处理, 绝不能落回老路
+            // (不然按了停止反而又发起一次 REST 请求)。
+            if (liveErr && liveErr.name === 'AbortError') throw liveErr;
+          }
+        }
+
+        if (liveOk) {
+          // Live 已经把这一轮说完了, 下面整块老路跳过
+          markFirstAiChunk(aiRequestState);
+        } else if (isGemini) {
           response = await fetch(geminiConfig.url, withCurrentAiSignal(geminiConfig.data));
           markFirstAiChunk(aiRequestState);
         } else {

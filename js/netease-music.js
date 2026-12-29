@@ -20,7 +20,22 @@
 (function (global) {
   'use strict';
 
-  const PROXY_URL = '/.netlify/functions/netease-proxy';
+  // 🔴 2026-12-29: 代理地址不能再写死 Netlify 那条 ——
+  //   Vercel 站上手机号登录报 `[netease] captcha/sent HTTP 404`, 因为 Vercel 没有
+  //   /.netlify/functions/* 这条路由。现在按 hostname 选, 规则跟街景/景点那套一致
+  //   (cove-sandbox.js 的 proxyEndpointFor)。
+  const PROXY_URL_NETLIFY = '/.netlify/functions/netease-proxy';
+  const PROXY_URL_VERCEL = '/api/netease-proxy';
+
+  function getProxyUrl() {
+    let host = '';
+    try { host = String((global && global.location && global.location.hostname) || '').toLowerCase(); } catch (e) { host = ''; }
+    if (host.endsWith('.vercel.app') || host === 'vercel.app') return PROXY_URL_VERCEL;
+    return PROXY_URL_NETLIFY;
+  }
+
+  // 兼容旧引用 (对外常量仍叫 PROXY_URL, 值取当前平台那条)
+  const PROXY_URL = getProxyUrl();
   const STORAGE_KEY = 'netease_music_cookie';
   const STORAGE_USER_KEY = 'netease_music_user';
 
@@ -125,7 +140,7 @@
 
     let res;
     try {
-      res = await fetch(PROXY_URL, {
+      res = await fetch(getProxyUrl(), {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -889,6 +904,9 @@
     const clearBtn = document.getElementById('netease-cookie-clear-btn');
     const status = document.getElementById('netease-login-status');
     const qualitySelect = document.getElementById('netease-quality-select');
+    // 把当前平台真正用的代理地址显示出来 (排错时一眼能看见是不是打错地方了)
+    const proxyPathEl = document.getElementById('netease-proxy-path');
+    if (proxyPathEl) proxyPathEl.textContent = '代理: ' + getProxyUrl();
 
     // 扫码登录元素
     const tabs = document.querySelectorAll('.netease-login-tab');

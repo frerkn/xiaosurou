@@ -1,0 +1,454 @@
+// ============================================================
+// live-chat.js — 主聊天的「Live 实时通道」(v1.0.0)
+//
+// 🎯 用户原话 (2026-12-29):
+//   「免费层级的用户，一天都挤不上谷歌那些模型…但之前做影院发现 live 模型几乎没人用，
+//     我想着看看能不能加个 live，弄到主聊天去聊天，不是换掉原来的，是新增一个」
+//   「但这个 live 只是一个尝试，你千万不要碰原来主API那一套，另外单独整个开关，
+//     打开才走 live，关掉就走老路」
+//
+// 🔒 硬性约束 (本文件必须一直守住):
+//   ① 旧链路【一行不改】—— 本模块只被 ai-response.js 用一个 if 分支调用;
+//      任何一步失败 (没 Key / 连不上 / 超时 / 空回复) 都必须【抛错】,
+//      让调用方自动落回原来的 REST 流程。绝不自己吞掉错误装成功。
+//   ② 默认【关】。关掉时 isReady() 直接返回 false, 调用方根本不会进来。
+//   ③ 不碰影院那条路。影院用的是它自己的 cinema-live.js + 它自己填的 Key,
+//      本模块一个字都不读、一个字都不写。
+//
+// ⚠️ 已知硬限制 (决定行为, 不是 bug):
+//   · 同一把 Key 同时只能有一条 Live 连接 —— 所以影院连着的时候这边会连不上,
+//     连不上就自动回退老路 (不会报错弹给用户, 只会记一条日志)。
+//   · Live 会话连接上限约 10 分钟 (断前 60 秒 goAway) → 靠 session resumption 续;
+//     续不上就重放最近历史重建会话。
+//   · 空闲 5 分钟自动断开, 把连接位让给影院。
+// ============================================================
+
+(function () {
+  'use strict';
+
+  var CONFIG_KEY = 'live-chat-config:v1';
+  var DEFAULT_MODEL = 'gemini-4-live';   // 2026-12 官方 ID (没有 "4.0" 这种写法)
+  var IDLE_CLOSE_MS = 5 * 60 * 1000;     // 空闲 5 分钟 → 断开让位
+  var READY_TIMEOUT_MS = 20 * 1000;      // 等 setupComplete 上限
+  var TURN_TIMEOUT_MS = 150 * 1000;      // 等一个回合说完上限
+  var MAX_REPLAY_TURNS = 16;             // 新会话重放最近几轮 (太多会撞 12.8 万上下文)
+
+  // ---------- 配置 ----------
+
+  function loadConfig() {
+    try {
+      var raw = localStorage.getItem(CONFIG_KEY);
+      if (raw) {
+        var o = JSON.parse(raw);
+        if (o && typeof o === 'object') {
+          return {
+            enabled: !!o.enabled,
+            model: o.model || DEFAULT_MODEL
+          };
+        }
+      }
+    } catch (e) { /* 坏了就当默认 */ }
+    return { enabled: false, model: DEFAULT_MODEL };
+  }
+
+  var config = loadConfig();
+
+  function saveConfig() {
+    try { localStorage.setItem(CONFIG_KEY, JSON.stringify(config)); } catch (e) { /* noop */ }
+  }
+
+  function isEnabled() {
+    // 依赖检查: 协议层没加载 = 这条路根本不存在, 静默回退
+    return !!config.enabled && typeof window.LiveClient === 'function';
+  }
+
+  function setEnabled(on) {
+    config.enabled = !!on;
+    saveConfig();
+    if (!config.enabled) closeSession('开关关掉了');
+    try { syncUI(); } catch (e) { /* noop */ }
+  }
+
+  // ---------- 日志 (绝不打印 key) ----------
+
+  function log(msg, extra) {
+    var line = '[LiveChat] ' + msg;
+    if (extra !== undefined) {
+      try { line += ' ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)); } catch (e) { /* noop */ }
+    }
+    console.log(line);
+  }
+  function logWarn(msg, extra) {
+    var line = '[LiveChat] ⚠️ ' + msg;
+    if (extra !== undefined) {
+      try { line += ' ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)); } catch (e) { /* noop */ }
+    }
+    console.warn(line);
+  }
+
+  // ---------- Key 从哪来 ----------
+
+  /**
+   * 取一个【谷歌直连】的 Key。
+   * 顺序: 调用方传的 (主 API 是谷歌原生时它才是谷歌 Key) → Key 池里的 (池里本来就是直连 Key)。
+   * ⚠️ 主 API 如果是中转站, 那个 Key 是站的 Key, 拿去连谷歌必失败 → 所以先试调用方的,
+   *    失败再试池里的, 全失败就让调用方回退老路。
+   */
+  function collectKeys(preferred) {
+    var out = [];
+    var seen = {};
+    function add(k) {
+      k = String(k || '').trim();
+      if (!k || seen[k]) return;
+      seen[k] = true;
+      out.push(k);
+    }
+    add(preferred);
+    try {
+      if (window.GeminiKeyPool && typeof window.GeminiKeyPool.getPoolKeys === 'function') {
+        var list = window.GeminiKeyPool.getPoolKeys();
+        if (Array.isArray(list)) list.forEach(add);
+      }
+    } catch (e) { /* 池读不到就算了 */ }
+    return out.slice(0, 3);   // 最多试 3 个, 别把一轮拖死
+  }
+
+  // ---------- 会话 ----------
+
+  var S = {
+    client: null,
+    key: '',
+    promptSig: '',
+    acc: '',
+    lastChunk: '',
+    turnResolve: null,
+    turnReject: null,
+    turnTimer: null,
+    idleTimer: null,
+    createdPrompt: ''
+  };
+
+  function promptSignature(prompt) {
+    var s = String(prompt || '');
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) {
+      h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    }
+    return s.length + ':' + h;
+  }
+
+  /**
+   * 一个 name='AbortError' 的错 —— 跟原生 fetch 被取消时一模一样。
+   * 调用方 (ai-response.js) 靠 name 判断「用户按了停止」, 这时【不能】落回老路,
+   * 否则用户按停止反而又发起一次请求。
+   */
+  function abortError() {
+    var e = new Error('已取消');
+    e.name = 'AbortError';
+    return e;
+  }
+
+  function touchIdle() {
+    if (S.idleTimer) clearTimeout(S.idleTimer);
+    S.idleTimer = setTimeout(function () {
+      log('空闲 5 分钟, 断开让位给影院');
+      closeSession('空闲');
+    }, IDLE_CLOSE_MS);
+  }
+
+  function closeSession(reason) {
+    if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
+    if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = null; }
+    if (S.turnReject) {
+      var rej = S.turnReject;
+      S.turnResolve = null; S.turnReject = null;
+      rej(new Error('Live 会话已断开' + (reason ? ' (' + reason + ')' : '')));
+    }
+    var c = S.client;
+    S.client = null;
+    S.key = '';
+    S.promptSig = '';
+    S.acc = '';
+    S.lastChunk = '';
+    if (c) {
+      try { c.close(reason || '切换'); } catch (e) { /* noop */ }
+    }
+  }
+
+  function wireClient(client) {
+    client.onModelText = function (text, isFinal) {
+      var t = String(text == null ? '' : text);
+      if (!t) return;
+      // Live 的 outputTranscription 有时给增量, 有时给"到目前为止的全文"。
+      // 判据: 新文本以上一次为准的前缀且更长 = 全文 → 替换; 否则 = 增量 → 追加。
+      if (S.lastChunk && t.length >= S.lastChunk.length && t.slice(0, S.lastChunk.length) === S.lastChunk) {
+        S.acc += t.slice(S.lastChunk.length);
+        S.lastChunk = t;
+      } else if (S.acc && t.length < S.acc.length && S.acc.slice(0, t.length) === t) {
+        // 服务端把整段又重抛一次 (turnComplete 时那种) → 忽略
+        return;
+      } else {
+        S.acc += t;
+        S.lastChunk = t;
+      }
+      if (typeof S.onDelta === 'function' && S.acc) S.onDelta(S.acc);
+    };
+
+    client.onTurnComplete = function () {
+      var resolve = S.turnResolve;
+      S.turnResolve = null;
+      S.turnReject = null;
+      if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
+      if (resolve) resolve(S.acc);
+    };
+
+    client.onError = function (err) {
+      var reject = S.turnReject;
+      S.turnResolve = null;
+      S.turnReject = null;
+      if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
+      if (reject) reject(err || new Error('Live 错误'));
+    };
+  }
+
+  function waitForReady(client, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var started = Date.now();
+      var timer = setInterval(function () {
+        if (client.isReady && client.isReady()) {
+          clearInterval(timer);
+          resolve();
+          return;
+        }
+        if (Date.now() - started > timeoutMs) {
+          clearInterval(timer);
+          reject(new Error('等 setupComplete 超时 (' + Math.round(timeoutMs / 1000) + 's)'));
+          return;
+        }
+        if (client.state === 'error' || client.state === 'closed') {
+          clearInterval(timer);
+          reject(new Error('连接已断 (state=' + client.state + ')'));
+        }
+      }, 100);
+    });
+  }
+
+  async function ensureSession(systemPrompt, keys, signal) {
+    // 影院正连着 Live 就别去抢 —— 同一把 Key 同时只能一条连接, 抢了是两边都连不上。
+    // (只读它一个 isReady(), 不碰影院那套代码)
+    var cinemaBusy = false;
+    try {
+      if (window.CinemaLive && typeof window.CinemaLive.isReady === 'function') {
+        cinemaBusy = !!window.CinemaLive.isReady();
+      }
+    } catch (e) { /* 读不到就当没占用 */ }
+    if (cinemaBusy) throw new Error('影院正连着 Live (同一把 Key 只能挂一条连接)');
+
+    var sig = promptSignature(systemPrompt);
+    if (S.client && S.promptSig === sig && S.client.isReady && S.client.isReady()) {
+      return S.client;
+    }
+    // prompt 变了 / 连接死了 → 重建
+    closeSession('重建会话');
+
+    var lastErr = null;
+    for (var i = 0; i < keys.length; i++) {
+      if (signal && signal.aborted) throw abortError();
+      var key = keys[i];
+      var client = new window.LiveClient({
+        apiKey: key,
+        systemPrompt: systemPrompt
+      });
+      wireClient(client);
+      try {
+        await client.connect();
+        await waitForReady(client, READY_TIMEOUT_MS);
+        S.client = client;
+        S.key = key;
+        S.promptSig = sig;
+        S.createdPrompt = systemPrompt;
+        S._fresh = true;               // 新会话 → 这一轮要重放历史
+        log('会话已就绪 (key 尾号 ' + key.slice(-4) + ')');
+        return client;
+      } catch (e) {
+        lastErr = e;
+        logWarn('这条 Key 没连上:', e && e.message);
+        try { client.close('换 Key'); } catch (e2) { /* noop */ }
+        S.client = null;
+        S.key = '';
+      }
+    }
+    throw lastErr || new Error('没有任何一条 Key 能连上 Live');
+  }
+
+  // ---------- 消息 → Live turns ----------
+
+  function textOf(content) {
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+      var parts = [];
+      for (var i = 0; i < content.length; i++) {
+        var p = content[i];
+        if (p && typeof p.text === 'string') parts.push(p.text);
+        // 图片 / 文件部分: Live 文字回合里丢掉 (换 Key 也能收图, 但那条路不在这次尝试范围)
+      }
+      return parts.join('\n');
+    }
+    if (content && typeof content.text === 'string') return content.text;
+    return '';
+  }
+
+  /**
+   * 把 OpenAI 格式的 messages 转成 Live 的 clientContent.turns。
+   * 只取文字; role 映射 user→user, assistant→model, system→跳过(它已经进 systemInstruction)。
+   */
+  function toTurns(messages) {
+    var turns = [];
+    for (var i = 0; i < messages.length; i++) {
+      var m = messages[i] || {};
+      if (m.role === 'system') continue;
+      var t = textOf(m.content);
+      if (!t) continue;
+      turns.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: t }] });
+    }
+    return turns;
+  }
+
+  // ---------- 对外主入口 ----------
+
+  /**
+   * 跑一个回合。成功 → 返回完整回复文字; 失败 → 抛错 (调用方据此回退老路)。
+   *
+   * @param {object} p
+   *   systemPrompt string        人物设定 + 全部提示词 (跟主 API 那份一样)
+   *   messages     Array         跟主 API 发出去的那份 messages 一模一样
+   *   apiKey       string        调用方手上那把 Key (中转站的 Key 也照传, 连不上会自己换池里的)
+   *   signal       AbortSignal   用户的「停止」
+   *   onDelta      function      每收到一段字就调 (已经累计好的全文)
+   * @returns {Promise<string>}
+   */
+  async function streamTurn(p) {
+    p = p || {};
+    var systemPrompt = String(p.systemPrompt || '');
+    var messages = Array.isArray(p.messages) ? p.messages : [];
+    var signal = p.signal || null;
+    S.onDelta = typeof p.onDelta === 'function' ? p.onDelta : null;
+
+    if (!isEnabled()) throw new Error('Live 开关没开');
+    if (!messages.length) throw new Error('没有可发的消息');
+    if (signal && signal.aborted) throw abortError();
+
+    var keys = collectKeys(p.apiKey);
+    if (!keys.length) throw new Error('没有可用的谷歌 Key (主 API 是第三方站时, 请在「谷歌直连 Key 池」里加一个)');
+
+    var client = await ensureSession(systemPrompt, keys, signal);
+
+    // 最后一轮用户说的话 (REST 那份 messages 的最后一条就是它)
+    var last = messages[messages.length - 1] || {};
+    var lastText = textOf(last.content);
+
+    S.acc = '';
+    S.lastChunk = '';
+
+    var turns;
+    if (S._fresh) {
+      // 新会话: 把之前的历史重放进去, 再发这一句 (否则模型不知道你们聊过什么)
+      var replay = toTurns(messages.slice(0, messages.length - 1));
+      if (replay.length > MAX_REPLAY_TURNS) replay = replay.slice(-MAX_REPLAY_TURNS);
+      turns = replay.concat([{ role: 'user', parts: [{ text: lastText || '(继续)' }] }]);
+      S._fresh = false;
+      log('新会话: 重放', replay.length, '轮 + 本轮');
+    } else {
+      turns = [{ role: 'user', parts: [{ text: lastText || '(继续)' }] }];
+    }
+
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function done(fn, val) {
+        if (settled) return;
+        settled = true;
+        if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
+        if (signal && signal.removeEventListener) signal.removeEventListener('abort', onAbort);
+        fn(val);
+      }
+      function onAbort() {
+        done(reject, abortError());
+      }
+
+      S.turnResolve = function (fullText) {
+        if (!fullText || !String(fullText).trim()) {
+          done(reject, new Error('Live 这一轮一个字都没吐 (可能是并发占位 / 被服务端掐了)'));
+          return;
+        }
+        done(resolve, String(fullText));
+      };
+      S.turnReject = function (err) { done(reject, err || new Error('Live 出错')); };
+
+      S.turnTimer = setTimeout(function () {
+        done(reject, new Error('Live 这轮超时 (' + Math.round(TURN_TIMEOUT_MS / 1000) + 's)'));
+      }, TURN_TIMEOUT_MS);
+
+      if (signal && signal.addEventListener) signal.addEventListener('abort', onAbort, { once: true });
+
+      try {
+        var sent = client._send({
+          clientContent: { turns: turns, turnComplete: true }
+        });
+        if (sent === false) throw new Error('发送失败 (连接已断)');
+      } catch (e) {
+        done(reject, new Error('Live 发送失败: ' + (e && e.message)));
+      }
+    }).then(function (text) {
+      touchIdle();
+      return text;
+    }, function (err) {
+      // 连接级别的问题 → 下次重开, 别留着半死不活的会话
+      if (/断开|超时|连接|setup/i.test(String(err && err.message))) closeSession('出错过');
+      throw err;
+    });
+  }
+
+  // ---------- 设置页 UI ----------
+
+  function syncUI() {
+    var cb = document.getElementById('live-chat-enabled');
+    if (cb) cb.checked = !!config.enabled;
+    var desc = document.getElementById('live-chat-state');
+    if (desc) {
+      desc.textContent = config.enabled
+        ? '当前: 主聊天会先试 Live，连不上自动回老路。'
+        : '当前: 关着，主聊天走原来的路。';
+    }
+  }
+
+  function initUI() {
+    var cb = document.getElementById('live-chat-enabled');
+    if (cb) {
+      cb.checked = !!config.enabled;
+      cb.addEventListener('change', function () { setEnabled(cb.checked); });
+    }
+    syncUI();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initUI);
+  } else {
+    initUI();
+  }
+
+  // ---------- 对外 ----------
+
+  window.LiveChat = {
+    isEnabled: isEnabled,
+    setEnabled: setEnabled,
+    getConfig: function () { return { enabled: config.enabled, model: config.model }; },
+    streamTurn: streamTurn,
+    isConnected: function () {
+      return !!(S.client && S.client.isReady && S.client.isReady());
+    },
+    /** 让别人 (比如影院) 要连接位时调 */
+    closeSession: closeSession
+  };
+
+  log('live-chat.js 已加载 (默认关; 模型 ' + config.model + ')');
+})();

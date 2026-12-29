@@ -188,7 +188,7 @@
           </div>
           <div class="nma-setting-item">
             <div class="nma-setting-label">代理地址</div>
-            <div class="nma-setting-value">/.netlify/functions/netease-proxy</div>
+            <div class="nma-setting-value">${(window.NeteaseMusic && window.NeteaseMusic.PROXY_URL) || '/api/netease-proxy'}</div>
           </div>
           <div class="nma-setting-item">
             <button class="nma-setting-btn" id="nma-relogin-btn">重新登录</button>

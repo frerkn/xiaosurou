@@ -1,11 +1,14 @@
 // ============================================================
 // live-client.js
-// Gemini 3.8 Live API 客户端 (纯协议层, 不碰任何 DOM)
+// Gemini 4 Live API 客户端 (纯协议层, 不碰任何 DOM)
 //
 // ⚠️ 协议来源全部来自 Google 官方文档, 没有一句是猜的:
 //   - 一起看谷歌文档/get-started-websocket.md.txt  (raw WebSocket 协议)
 //   - 一起看谷歌文档/live.md.txt                     (BidiGenerateContent* API reference)
-//   - 一起看谷歌文档/gemini-3.8-live.md.txt           (模型能力 + 迁移说明)
+//   - 官方 gemini-4-live 模型页「Migrating from Gemini 3.8 Live」(2026-12 起)
+//       https://ai.google.dev/gemini-api/docs/models/gemini-4-live
+//       「Change your model string to gemini-4-live. Omit thinking_level or set
+//         MINIMAL to keep the same turnComplete lifecycle and function calling behavior.」
 //   - 官方示例 google-gemini/gemini-live-api-examples
 //       gemini-live-ephemeral-tokens-websocket/frontend/geminilive.js (协议范式参考)
 //
@@ -36,17 +39,24 @@
   var WS_BASE = 'wss://generativelanguage.googleapis.com/ws/' +
     'google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 
-  var MODEL_ID = 'gemini-3.8-live';
+  var MODEL_ID = 'gemini-4-live';
 
-  // gemini-3.8-live.md.txt:40 原文:
-  //   "Response modalities: Audio is the supported response modality.
-  //    Enable output audio transcription if your application requires a text transcript."
-  // → 不能用 responseModalities:["TEXT"], 只能 AUDIO, 文字靠 outputAudioTranscription
+  // 2026-12-29: 3.8 → 4.0。官方迁移说明只要求换模型字符串 ——
+  //   "Change your model string to gemini-4-live. Omit thinking_level or set MINIMAL
+  //    to keep the same turnComplete lifecycle and function calling behavior."
+  //   → 我们继续【省略】thinking_level = 保持跟 3.8 一模一样的行为 (快档默认)。
+  //   官方 4-live 的 WebSocket setup 示例仍是 response_modalities:["AUDIO"]
+  //   + output_audio_transcription → 下面这套 setup 一个字都不用改。
+
+  // 官方模型页写的是「输出: 文字 + 音频」。本影院只要语音 + 转写字幕,
+  //   → 仍然只用 AUDIO, 文字靠 outputAudioTranscription 拿 (不改成 ["TEXT"])。
   var RESPONSE_MODALITIES = ['AUDIO'];
 
-  // gemini-3.8-live.md.txt:34: thinking_level 不支持 3.8-live, 必须省略
-  // gemini-3.8-live.md.txt:37: proactive_audio 永久开启, 设 false 报错
-  //   → 本文件【故意不设】thinkingConfig 和 proactivity
+  // thinking_level: 4-live 支持 LOW/MEDIUM/HIGH, 但【故意不设】= 官方说的快档默认,
+  //   turnComplete 生命周期和函数调用行为跟 3.8 完全一致。
+  // proactive_video: 4-live 新增 (画面一变就主动插话)。影院是「人看剧、偶尔问一句」,
+  //   不需要它主动插话 → 同样【故意不设】。
+  //   (3.8 那条「proactive_audio 永久开启, 设 false 报错」在 4-live 上不再适用)
 
   // live.md.txt:400 TurnCoverage:
   //   TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO = "Includes audio activity and all
@@ -234,7 +244,7 @@
    *
    * 与官方示例的差异 (都是有意为之, 已在常量区注明理由):
    *   - 不设 speechConfig.voiceConfig : 第一阶段不播音频
-   *   - 不设 thinkingConfig          : 官方说 3.8-live 不支持
+   *   - 不设 thinkingConfig          : 保持 4-live 的快档默认 (官方迁移说明要求省略)
    *   - turnCoverage 换成 ALL_VIDEO  : 我们视频是主输入
    */
   LiveClient.prototype.sendSetup = function () {
@@ -363,7 +373,7 @@
    * 回合内容 = 本回合内累积的 realtime video 帧 (靠 turnCoverage=ALL_VIDEO 保证)
    *          + 这条文字。
    *
-   * gemini-3.8-live.md.txt:36 也确认 3.8 支持全生命周期 send_client_content。
+   * 官方 Live API 文档确认 4-live 同样支持全生命周期 send_client_content。
    */
   LiveClient.prototype.sendUserText = function (text) {
     var t = String(text == null ? '' : text).trim();
