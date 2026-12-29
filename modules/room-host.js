@@ -670,15 +670,23 @@
       frame.style.left = '0';
       frame.style.top = '0';
       frame.style.opacity = '1';
+      frame.style.visibility = 'visible';
       frame.style.pointerEvents = 'auto';
       frame.style.zIndex = '2147483647';
     } else {
       // 隐藏: 留在视口内 (保 rAF), 透明 + 垫底 + 不挡点击
+      // ⚠️ 2026-12-29 晚: 再加一道 visibility:hidden。
+      //   用户实测「退出小屋了还是很容易点到书房那个书桌, 被跳转去图书馆」——
+      //   opacity:0 + pointer-events:none + z-index:-1 在探针里是挡得住的
+      //   (elementFromPoint 命中不到 iframe), 但真机上仍可能点到, 所以叠一层
+      //   visibility:hidden 当保险。它跟 display:none 不同: 元素仍在渲染树里,
+      //   iframe 内部文档的 rAF 不会被停 (这一点用探针验过: 帧数照涨)。
       frame.style.width = '100%';
       frame.style.height = '100%';
       frame.style.left = '0';
       frame.style.top = '0';
       frame.style.opacity = '0';
+      frame.style.visibility = 'hidden';
       frame.style.pointerEvents = 'none';
       frame.style.zIndex = '-1';
     }
