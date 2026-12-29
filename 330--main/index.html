@@ -650,19 +650,35 @@
     .letter-ai-writing { display: flex; align-items: center; gap: 8px; padding: 16px 20px; background: white; border-radius: 1.25rem; border: 1px solid #f5f5f4; box-shadow: 0 1px 3px rgba(0,0,0,0.04); color: #78716c; font-size: 13px; margin-bottom: 10px; }
 
     /* Letter detail page */
-    #letter-detail-page { background: #FAF9F8; z-index: 30; }
+    /* 2026-12-30: 信件页背景 —— 用户:「整个页面白乎乎的像清水房，加点色彩花纹」。
+       米色渐变 + 细斜织纹（像手工纸）+ 角落花枝（见页面里的 .letter-corner-floral）。 */
+    #letter-detail-page {
+      background:
+        radial-gradient(90% 55% at 8% 0%, rgba(255,240,226,.95), transparent 60%),
+        radial-gradient(80% 50% at 100% 100%, rgba(252,232,232,.85), transparent 62%),
+        repeating-linear-gradient(45deg, rgba(180,140,100,.055) 0 1px, transparent 1px 9px),
+        repeating-linear-gradient(-45deg, rgba(180,140,100,.04) 0 1px, transparent 1px 9px),
+        linear-gradient(168deg, #fdf7ef 0%, #fbf0e6 46%, #f8eae4 100%);
+      z-index: 30;
+    }
+    .letter-corner-floral {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      pointer-events: none; z-index: 0;
+    }
+    #letter-detail-page > header, #letter-detail-page > .letter-detail-scroll,
+    #letter-detail-page > .letter-comment-bar { position: relative; z-index: 1; }
     #letter-detail-page header { display: flex; align-items: center; justify-content: space-between; padding: 24px; flex-shrink: 0; height: 80px; }
     .letter-detail-scroll { flex: 1; overflow-y: auto; padding: 0 24px 120px; }
     .letter-detail-envelope { text-align: center; margin-bottom: 16px; }
-    .letter-detail-envelope-tag { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 9999px; font-size: 12px; color: #78716c; background: #fafaf9; border: 1px solid #f5f5f4; }
+    .letter-detail-envelope-tag { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 9999px; font-size: 12px; color: #a9714b; background: rgba(255,255,255,0.66); border: 1px solid rgba(190,140,100,0.28); }
     .letter-detail-author-row { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
     .letter-detail-avatar { width: 40px; height: 40px; border-radius: 50%; background: #f5f5f4; background-size: cover; background-position: center; flex-shrink: 0; }
     .letter-detail-author-name { font-size: 14px; font-weight: 600; color: #1c1917; }
-    .letter-detail-date { font-size: 12px; color: #a8a29e; margin-top: 2px; }
-    .letter-detail-title { font-size: 20px; font-weight: 700; color: #1c1917; margin-bottom: 16px; line-height: 1.4; }
+    .letter-detail-date { font-size: 12px; color: #a08b7b; margin-top: 2px; }
+    .letter-detail-title { font-size: 20px; font-weight: 700; color: #3f2a1b; margin-bottom: 16px; line-height: 1.4; }
     /* 2026-12-29: 信件正文加信纸背景 —— 用户原话「就是想给他写的信页面加点信纸背景，
        现在白白的不好看」。5 张信纸按信封类型自动配，图在 assets/letter-papers/。 */
-    .letter-detail-content { font-size: 15px; color: #3f3a36; line-height: 2; white-space: pre-wrap; word-break: break-word; margin-bottom: 20px; padding: 36px 28px; background-color: #fffdf8; background-repeat: no-repeat; background-size: cover; background-position: center; border-radius: 1.25rem; border: 1px solid rgba(120,100,80,0.18); box-shadow: 0 4px 18px rgba(90,70,50,0.14); position: relative; overflow: hidden; }
+    .letter-detail-content { font-size: 15px; color: #4a2c18; font-weight: 500; line-height: 2; white-space: pre-wrap; word-break: break-word; margin-bottom: 20px; padding: 36px 28px; background-color: #fffdf8; background-repeat: no-repeat; background-size: cover; background-position: center; border-radius: 1.25rem; border: 1px solid rgba(120,100,80,0.18); box-shadow: 0 4px 18px rgba(90,70,50,0.14); position: relative; overflow: hidden; }
     /* 一层很淡的白纱：信纸中间本来就是空的，这层只为压住字下面的花纹，保证读得清 */
     .letter-detail-content::before { content: ""; position: absolute; inset: 14px; border-radius: 1rem; background: rgba(255,253,247,0.52); pointer-events: none; }
     .letter-paper--love      { background-image: url("../assets/letter-papers/信纸-粉金玫瑰.jpg"); }
@@ -687,7 +703,8 @@
     .letter-comment-time { font-size: 10px; color: #a8a29e; margin-left: 6px; font-weight: 400; }
     .letter-comment-text { font-size: 13px; color: #57534e; line-height: 1.5; margin-top: 3px; white-space: pre-wrap; }
     .letter-comment-empty { text-align: center; color: #a8a29e; font-size: 13px; padding: 24px 0; }
-    .letter-comment-bar { position: absolute; bottom: 0; left: 0; right: 0; background: white; padding: 12px 24px; padding-bottom: max(12px, env(safe-area-inset-bottom)); border-top: 1px solid #f0efed; display: flex; gap: 12px; align-items: flex-end; }
+    /* 2026-12-30: 底部批注栏原来是纯白一条, 跟新背景不搭 → 改成半透明暖白 + 毛玻璃 */
+    .letter-comment-bar { position: absolute; bottom: 0; left: 0; right: 0; background: rgba(253,247,239,0.90); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); padding: 12px 24px; padding-bottom: max(12px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(190,150,110,0.22); display: flex; gap: 12px; align-items: flex-end; }
     .letter-comment-input { flex: 1; background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 1rem; padding: 10px 16px; font-size: 14px; color: #44403c; outline: none; resize: none; max-height: 100px; min-height: 40px; line-height: 1.4; font-family: inherit; }
     .letter-comment-input:focus { border-color: #d6d3d1; }
     .letter-comment-input::placeholder { color: #a8a29e; }
@@ -1596,6 +1613,32 @@
 
   <!-- LETTER DETAIL PAGE -->
   <div id="letter-detail-page" class="page">
+    <!-- 2026-12-30: 页面装饰（用户:「信好了，但整个页面白乎乎的像清水房，加点色彩花纹」）
+         米色底 + 细斜织纹 + 角落花枝。纯 CSS/SVG，不额外加载图片。 -->
+    <svg class="letter-corner-floral" viewBox="0 0 390 844" preserveAspectRatio="none" aria-hidden="true">
+      <g stroke="#b98a5e" stroke-width="1.1" opacity=".5" stroke-linecap="round" fill="none">
+        <path d="M-10 96 C 46 86, 84 60, 118 20"/>
+        <path d="M22 88 C 30 70, 30 52, 22 38"/>
+        <path d="M52 76 C 62 60, 62 44, 56 30"/>
+        <path d="M84 58 C 96 46, 98 32, 94 20"/>
+        <ellipse cx="22" cy="34" rx="7" ry="12" transform="rotate(-18 22 34)"/>
+        <ellipse cx="56" cy="26" rx="6" ry="11" transform="rotate(12 56 26)"/>
+        <ellipse cx="94" cy="16" rx="6" ry="10" transform="rotate(24 94 16)"/>
+        <circle cx="118" cy="20" r="4.5"/>
+        <circle cx="70" cy="70" r="3.2"/>
+        <path d="M400 760 C 344 770, 306 796, 272 836"/>
+        <path d="M368 768 C 360 786, 360 804, 368 818"/>
+        <path d="M338 780 C 328 796, 328 812, 334 826"/>
+        <ellipse cx="368" cy="822" rx="7" ry="12" transform="rotate(18 368 822)"/>
+        <ellipse cx="334" cy="830" rx="6" ry="11" transform="rotate(-12 334 830)"/>
+        <circle cx="272" cy="836" r="4.5"/>
+        <circle cx="320" cy="786" r="3.2"/>
+      </g>
+      <g fill="#c98f8f" opacity=".45">
+        <circle cx="118" cy="20" r="2.6"/><circle cx="272" cy="836" r="2.6"/>
+        <circle cx="70" cy="70" r="2"/><circle cx="320" cy="786" r="2"/>
+      </g>
+    </svg>
     <header>
       <button class="icon-btn" onclick="closeLetterDetail()">
         <svg class="icon-md" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>

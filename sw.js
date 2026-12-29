@@ -6396,7 +6396,14 @@
 //   ⚠️ 5 张图右下角都带「小红书」水印。没裁 (本机没有图像处理工具), 先用着;
 //     要干净版得裁掉底部再替换同名文件。
 //   ⚠️ 330--main/index.html 不带 ?v=, SW 对它是 cache-first → 必须 bump CACHE_VERSION。
-const CACHE_VERSION = 'v0.2.412.0';
+//
+// v0.2.413.0 (2026-12-30): 信件页装饰（用户:「信好了，但整个页面白乎乎的像清水房，加点色彩花纹」）。
+//   方案 B（用户拍板）: 米色渐变 + 细斜织纹 + 左上/右下金色花枝（内联 SVG, 不加载图片）。
+//   · #letter-detail-page 背景换成 4 层渐变/织纹; 花枝 SVG 绝对定位铺满, 内容层 z-index 抬到 1。
+//   · 底部批注栏从纯白改成半透明暖白 + 毛玻璃 (原来那条白边跟新背景不搭)。
+//   · 信纸正文字色 #4a2c18 (用户:「浅色字体看着太模糊，弄成深褐色字体」)。
+//   ⚠️ 330--main/index.html 不带 ?v= → 必须 bump。
+const CACHE_VERSION = 'v0.2.413.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
