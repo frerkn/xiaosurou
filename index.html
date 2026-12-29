@@ -305,7 +305,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- Gemini 4 Live 纯协议层 (无 DOM)。Cinema Room 与已删除的旧观影共用这一份。必须在 init-features.js 之前加载。 -->
   <script src="modules/live-client.js?v=0.6.1" defer></script>
   <!-- [2026-12-29] 主聊天 Live 实时通道 (独立开关, 默认关)。协议层用上面的 live-client.js。 -->
-  <script src="modules/live-chat.js?v=1.0.4" defer></script>
+  <script src="modules/live-chat.js?v=1.0.5" defer></script>
   <script src="modules/notification-battery.js?v=0.0.49" defer></script>
   <script src="modules/background-activity.js?v=0.0.55" defer></script>
   <script src="modules/proactive-wake.js?v=0.2.17" defer></script>      
@@ -1815,6 +1815,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                 </div>
                 <input type="password" id="live-chat-key" placeholder="AIzaSy… 或 AQ.Ab…" autocomplete="off"
                        style="width: 100%; box-sizing: border-box;">
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <button type="button" id="live-chat-test-btn" class="settings-mini-btn">测试连接</button>
+                    <span id="live-chat-test-result" class="settings-desc" style="flex:1;min-width:180px;"></span>
+                </div>
                 <div id="live-chat-key-state" class="settings-desc"></div>
             </div>
             <div class="settings-item">

@@ -30,7 +30,10 @@
   var DEFAULT_MODEL = 'gemini-4-live';   // 2026-12 官方 ID (没有 "4.0" 这种写法)
   var IDLE_CLOSE_MS = 5 * 60 * 1000;     // 空闲 5 分钟 → 断开让位
   var READY_TIMEOUT_MS = 20 * 1000;      // 等 setupComplete 上限
-  var TURN_TIMEOUT_MS = 150 * 1000;      // 等一个回合说完上限
+  // 2026-12-30: 150s 太长 —— Live 真挂掉时用户要干等 2 分半才等到回退。
+  //   现在: 60s 还没说完 → 回退; 30s 还没出第一个字 → 立刻回退（见 FIRST_BYTE_TIMEOUT_MS）。
+  var TURN_TIMEOUT_MS = 60 * 1000;       // 等一个回合说完上限
+  var FIRST_BYTE_TIMEOUT_MS = 30 * 1000; // 等第一个字上限（Live 卡住时别让用户干等）
   var MAX_REPLAY_TURNS = 16;             // 新会话重放最近几轮 (太多会撞 12.8 万上下文)
 
   // ---------- 配置 ----------
@@ -127,6 +130,7 @@
     ctxUpdateBroken: false,
     goAwayAt: 0,
     goAwayLeft: null,
+    lastResult: null,
     // 【断了接着聊】服务端给的存档点。断了重连时带上去, 续上了就不用只重放 16 轮。
     resumeHandle: '',
     resumeForChatId: '',
@@ -454,8 +458,45 @@
     return turns;
   }
 
-  // ---------- 对外主入口 ----------
+  /**
+   * 一键自检：连上 → 发一句"你好" → 等第一个字。
+   * 用来回答「为什么一直超时不回」——把卡在哪一步直接显示给用户看。
+   * @returns {Promise<{ok:boolean, error?:string, ms?:number, connectMs?:number, firstMs?:number, text?:string}>}
+   */
+  async function testConnection() {
+    var keys = collectKeys('');
+    if (!keys.length) {
+      return { ok: false, error: '没有可用的谷歌 Key（先在上面的输入框填一把 AIza 开头的）', ms: 0 };
+    }
+    var prompt = '你是一个连通性测试助手。只回复两个字：通了。';
+    var t0 = Date.now();
+    try {
+      closeSession('测试连接');
+      var client = await ensureSession('__live_test__', prompt, keys, null);
+      var tReady = Date.now();
+      S.acc = '';
+      S.lastChunk = '';
+      S._firstAt = 0;
+      S._tSend = Date.now();
+      var text = await waitForTurn(client, function () {
+        return [{ role: 'user', parts: [{ text: '你好' }] }];
+      }, null);
+      return {
+        ok: true,
+        connectMs: tReady - t0,
+        firstMs: (S._firstAt || Date.now()) - t0,
+        totalMs: Date.now() - t0,
+        text: String(text || '').slice(0, 20)
+      };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || '未知错误', ms: Date.now() - t0 };
+    } finally {
+      // 测试完立刻关掉，别一直占着连接位
+      try { closeSession('测试结束'); } catch (e) { /* noop */ }
+    }
+  }
 
+  // ---------- 对外主入口 ----------
   /**
    * 跑一个回合。成功 → 返回完整回复文字; 失败 → 抛错 (调用方据此回退老路)。
    *
@@ -544,9 +585,11 @@
       }
       // 连接级别的问题 → 下次重开, 别留着半死不活的会话
       if (/断开|超时|连接|setup|goAway/i.test(String(err && err.message))) closeSession('出错过');
+      S.lastResult = { ok: false, error: (err && err.message) || '未知错误', ms: Date.now() - t0 };
       throw err;
     }).then(function (text) {
       touchIdle();
+      S.lastResult = { ok: true, ms: Date.now() - t0, chars: String(text || '').length };
       return text;
     });
   }
@@ -562,6 +605,7 @@
         if (settled) return;
         settled = true;
         if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
+        if (S.firstByteTimer) { clearTimeout(S.firstByteTimer); S.firstByteTimer = null; }
         if (signal && signal.removeEventListener) signal.removeEventListener('abort', onAbort);
         fn(val);
       }
@@ -581,6 +625,14 @@
       S.turnTimer = setTimeout(function () {
         done(reject, new Error('Live 这轮超时 (' + Math.round(TURN_TIMEOUT_MS / 1000) + 's)'));
       }, TURN_TIMEOUT_MS);
+
+      // 2026-12-30: 首字超时 —— Live 卡住时 30 秒就回退，别让用户干等。
+      //   第一个字到了会由 wireClient 清掉这个计时器。
+      S.firstByteTimer = setTimeout(function () {
+        if (!S._firstAt) {
+          done(reject, new Error('Live ' + Math.round(FIRST_BYTE_TIMEOUT_MS / 1000) + ' 秒没出第一个字'));
+        }
+      }, FIRST_BYTE_TIMEOUT_MS);
 
       if (signal && signal.addEventListener) signal.addEventListener('abort', onAbort, { once: true });
 
@@ -622,6 +674,14 @@
       if (!config.enabled) desc.textContent = '当前: 关着，主聊天走原来的路。';
       else if (!hasKey) desc.textContent = '当前: 开着，但没填 Live 专用 Key —— 只能用主 API / 谷歌池里的；你的主 API 是中转站、池也关着的话会一直回老路。';
       else desc.textContent = '当前: 开着，用你填的那把谷歌 Key 连 Live。';
+
+      // 最近一次真实对话的结果（成功/失败都记），方便直接看卡在哪
+      var r = S.lastResult;
+      if (config.enabled && r) {
+        desc.textContent += r.ok
+          ? '　最近一轮: ✅ ' + (r.ms / 1000).toFixed(1) + 's，' + r.chars + ' 字'
+          : '　最近一轮: ❌ ' + Math.round((r.ms || 0) / 1000) + 's —— ' + r.error;
+      }
     }
   }
 
@@ -651,6 +711,24 @@
       keyInput.addEventListener('change', function () { setKey(keyInput.value); });
       keyInput.addEventListener('blur', function () { setKey(keyInput.value); });
     }
+
+    var testBtn = document.getElementById('live-chat-test-btn');
+    if (testBtn) {
+      testBtn.addEventListener('click', async function () {
+        var out = document.getElementById('live-chat-test-result');
+        if (out) out.textContent = '测试中…（最多等 60 秒）';
+        testBtn.disabled = true;
+        var r = await testConnection();
+        testBtn.disabled = false;
+        if (!out) return;
+        if (r.ok) {
+          out.textContent = '✅ 通了 —— 连接 ' + (r.connectMs / 1000).toFixed(1) +
+            's，首字 ' + (r.firstMs / 1000).toFixed(1) + 's，模型回了「' + r.text + '」';
+        } else {
+          out.textContent = '❌ 失败（' + Math.round((r.ms || 0) / 1000) + 's）：' + r.error;
+        }
+      });
+    }
     syncUI();
   }
 
@@ -669,6 +747,7 @@
       return { enabled: config.enabled, model: config.model, hasKey: !!String(config.apiKey || '').trim() };
     },
     streamTurn: streamTurn,
+    testConnection: testConnection,
     isConnected: function () {
       return !!(S.client && S.client.isReady && S.client.isReady());
     },

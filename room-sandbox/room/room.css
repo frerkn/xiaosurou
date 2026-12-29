@@ -883,8 +883,8 @@ button {
 .room-speech {
   position: fixed;
   transform: translate(-50%, 0);
-  width: min(420px, 84vw);
-  max-height: 46vh;
+  width: min(360px, 76vw);
+  max-height: 42vh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -894,10 +894,9 @@ button {
   background: linear-gradient(180deg, #ffffff 0%, #ffffff 42%, #ffe0ee 100%);
   color: #4a4448;
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  /* 跟旧气泡一样"几个字那个大小": 旧的是 26 世界像素 × (屏宽/864)。
-     26/864 = 3.01vw → 手机 11.7px、平板 23px、桌面 26px(封顶)。
-     下限 15px: 手机上比原来略大一点, 但不至于糊。 */
-  font-size: clamp(15px, 3.01vw, 26px);
+  /* 2026-12-30: 用户「这字体又太大了，就之前的 12 就差不多了」→ 回到 12 起步。
+     手机上 12px（跟旧气泡一样大），平板/桌面最多 14px。 */
+  font-size: clamp(12px, 2.4vw, 14px);
   line-height: 1.62;
   white-space: pre-wrap;
   word-break: break-word;

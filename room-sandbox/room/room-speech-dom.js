@@ -40,18 +40,22 @@
 
   /**
    * 世界坐标 → 视口像素。
-   * 相机有 zoom, canvas 还可能被 CSS 缩放, 两个都要算进去。
+   *
+   * 2026-12-30 改法: 以前是 (wx - view.left) * zoom * (rect.width / scale.width),
+   *   zoom 和 scale 只要有一层对不上就会整体偏移（实测偏了将近一倍，气泡跑到人下面去了）。
+   *   现在改成【比例映射】: 相机视野的世界矩形 ↔ 画布矩形, 两个矩形一一对应,
+   *   不依赖 zoom / scale 的具体数值, 谁怎么算都不会偏。
    */
   function project(scene, wx, wy) {
     var cam = scene.cameras.main;
     var view = cam.worldView;
     var canvas = scene.game && scene.game.canvas;
     var rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 1, height: 1 };
-    var scaleX = rect.width / (scene.scale.width || rect.width || 1);
-    var scaleY = rect.height / (scene.scale.height || rect.height || 1);
+    var vw = (view.right - view.left) || 1;
+    var vh = (view.bottom - view.top) || 1;
     return {
-      x: rect.left + (wx - view.left) * cam.zoom * scaleX,
-      y: rect.top + (wy - view.top) * cam.zoom * scaleY
+      x: rect.left + (wx - view.left) / vw * rect.width,
+      y: rect.top + (wy - view.top) / vh * rect.height
     };
   }
 
@@ -67,8 +71,8 @@
     el.textContent = body;                 // textContent: 不解析 HTML, 原样显示
     layer().appendChild(el);
 
-    // 停留时长: 长回复多给时间 (能滑, 但也别让人家刚想翻就没了)
-    var life = Math.min(45000, Math.max(9000, 6000 + body.length * 70));
+    // 停留时长: 长回复多给时间 (2026-12-30 用户:「停留的时间长一丢丢，有时候内容看不完」)
+    var life = Math.min(60000, Math.max(12000, 8000 + body.length * 90));
     var timer = setTimeout(function () { hide(characterId); }, life);
 
     items.set(characterId, { el: el, timer: timer });
