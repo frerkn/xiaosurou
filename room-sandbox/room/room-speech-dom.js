@@ -99,13 +99,23 @@
         : (actor.sprite.y - actor.sprite.displayHeight - 4);
 
       var p = project(scene, actor.sprite.x, headY);
-      var w = it.el.offsetWidth || 320;
-      var h = it.el.offsetHeight || 80;
       var pad = 10;
+      var gap = 12;                        // 气泡底边离头顶的距离
+
+      // 🔴 2026-12-30: 气泡高度要按【头顶上方还剩多少空间】现算。
+      //   用户:「气泡还在挡脸…还是限制高度，字滚动显示算了」。
+      //   以前写死 42vh, 角色站得靠上时 top 会算成负数 → 被夹回 8px → 反而盖住脸。
+      //   现在: 上方空间够就正常显示; 不够就把气泡压扁(内部自己滚), 永远不盖住人。
+      var spaceAbove = p.y - gap - pad;
+      var maxH = Math.min(window.innerHeight * 0.34, Math.max(96, spaceAbove));
+      it.el.style.maxHeight = Math.round(maxH) + 'px';
+
+      var w = it.el.offsetWidth || 300;
+      var h = it.el.offsetHeight || 80;
 
       var left = Math.min(Math.max(p.x, w / 2 + pad), window.innerWidth - w / 2 - pad);
-      var top = p.y - h - 12;              // 气泡底边悬在头顶上方 12px
-      if (top < pad) top = pad;            // 顶上贴边也不裁 (尾巴可能够不着头, 但不丢内容)
+      var top = p.y - h - gap;
+      if (top < pad) top = pad;
 
       it.el.style.left = Math.round(left) + 'px';
       it.el.style.top = Math.round(top) + 'px';
