@@ -65,7 +65,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.12';
+const VERSION = '0.2.13';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -2861,7 +2861,19 @@ function frame() {
   updateCamera(dt);
   updateBubbles();
   updatePetZone();
-  renderer.render(scene, camera);
+  // 🔴 2026-12-29: 被宿主【收起来】的时候 → 只跑逻辑, 不渲染。
+  //
+  //   用户:「改成小镇藏着的时候只跑逻辑不渲染, 这能做的话就做吧」
+  //
+  //   【为什么】3D 渲染是耗电大户 —— 手机上 GPU 一直转 = 一直发热、一直掉电。
+  //   而「他在镇上生活」真正需要的只是逻辑 (走路/巡逻/位置变化)。
+  //   → 收起来的时候跳过 renderer.render: GPU 一帧都不画, CPU 只跑逻辑。
+  //   → 用户走回镇上 (mushroom:hostShown) 后下一帧就恢复渲染, 画面直接是最新状态。
+  //
+  //   ⚠️ 绝对不能停整个循环 (2026-12-28 踩过): 停了 AI 就冻在原地不动了。
+  //      这里只跳【画】, 逻辑一步不少 —— 探针 F1/F2 就是盯这条的。
+  //   ⚠️ 抓图那条路 (captureFrame) 仍然照常渲染 —— 那是用户/AI 明确要一张图。
+  if (!hostHidden) renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
@@ -2947,8 +2959,14 @@ window.__town = {
       /**
        * 2026-12-29: 宿主把小镇【收起来】了 (用户离开了, 但场景留着给 AI 用)。
        *   这个状态下【不能】停渲染循环 —— AI 还得在镇上走动。
+       *   ⚠️ 2026-12-29 更新: 循环照跑, 但【只跑逻辑不渲染】(省手机 GPU 电)
+       *     → 所以「循环在跑」和「在画画面」现在是两件事, 看 renderPaused / renderFrames。
        */
       hostHidden,
+      /** 被收起来时 = 只跑逻辑不渲染 (GPU 一帧都不画); false = 正常渲染 */
+      renderPaused: !!hostHidden,
+      /** 真正【画】了多少帧 (Three.js 的计数) —— 收起来时它【不动】, 而 frames 照走 */
+      renderFrames: renderer.info.render.frame,
       places: places.map((p) => ({ id: p.id, name: p.name, ready: p.ready, kind: p.kind, ax: p.approach.x, az: p.approach.z })),
       /** 房门热点 (2026-12-28, 0.2.9): 只有开了张的店有; x/y/z = 门热点世界中心, nx/nz = 门朝外的方向 */
       doors: Object.entries(doorSpots).map(([id, s]) => ({

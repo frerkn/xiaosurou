@@ -6158,7 +6158,17 @@
 //   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.11→0.2.12 (town.js 里 VERSION 0.2.10→0.2.12)。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/town.js 在下面的 URLS_TO_CACHE 预缓存清单里, 不 bump
 //     断网时会回落到预缓存里的旧 town.js (没有糖果树屋)。
-const CACHE_VERSION = 'v0.2.394.0';
+//
+// v0.2.395.0 (2026-12-29): 小镇藏着的时候【只跑逻辑, 不渲染】—— 省手机 GPU 的电。
+//   用户:「改成小镇藏着的时候只跑逻辑不渲染, 这能做的话就做吧」
+//   · town.js 的 frame() 循环: hostHidden 时【跳过 renderer.render】, 逻辑一步不少
+//     (走路/巡逻/位置变化照跑) → GPU 一帧都不画, AI 还在镇上生活。
+//     ⚠️ 不能停整个循环 —— 停了 AI 就冻在原地 (2026-12-28 踩过)。
+//     ⚠️ 抓图那条路 (captureFrame) 仍然照常渲染 (那是明确要一张图)。
+//   · state() 多两个字段给探针/调试看: renderPaused (现在是不是只跑逻辑) +
+//     renderFrames (Three.js 真正画了多少帧 —— 收起来时它不动, 而 frames 照走)。
+//   ?v= bump: 沙盒 index.html 里 town.js?v=0.2.12→0.2.13 (town.js 里 VERSION 0.2.12→0.2.13)。
+const CACHE_VERSION = 'v0.2.395.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
