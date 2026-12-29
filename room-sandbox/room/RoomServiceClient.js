@@ -902,7 +902,18 @@ export class RoomServiceClient {
         flowers: Array.isArray(extra?.flowers) ? extra.flowers : [],
         by: "ai"
       });
-      if (!result || !result.ok) throw new Error("arrange_failed");
+      // 🔴 2026-12-29 用户实测:「AI 在客厅里还是插不了花, 昨天也修过, 也没修好」。
+      //    以前这里失败只抛一个光秃秃的 "arrange_failed" —— 用户完全不知道是
+      //    「没选花 / 花不够 / 生图通道没加载 / 生图接口报错」哪一种,
+      //    而 arrange 内部的 showToast 只在【花瓶面板】里, AI 那条路根本没人看。
+      //    现在: ① 把具体原因抛出来 ② 场景里也播报一条。
+      if (!result || !result.ok) {
+        const why = (result && (result.reason || (result.error && result.error.message))) || "unknown";
+        if (scene && typeof scene.publishNotice === "function") {
+          try { scene.publishNotice("插花没成：" + why); } catch (e) { /* ignore */ }
+        }
+        throw new Error("arrange_failed: " + why);
+      }
       return this.buildSnapshot();
     }
     const entry = scene.furniture?.get(furnitureId);

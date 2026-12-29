@@ -487,7 +487,16 @@
   function arrange(opts) {
     var o = opts || {};
     var keys = (Array.isArray(o.flowers) && o.flowers.length) ? o.flowers : Object.keys(selected);
-    if (!keys.length) { showToast('先勾选要用的花'); return Promise.resolve({ ok: false, reason: 'empty' }); }
+    // 🔴 2026-12-29 用户实测:「AI 在客厅里还是插不了花, 昨天也修过, 也没修好」。
+    //    根因: 以前这里 `if (!keys.length) return {reason:'empty'}` ——
+    //    AI 那条路【经常不写 flowers】(提示词里教了, 但模型不一定照做),
+    //    而 AI 也不会去面板勾选 → keys 一定是空 → 直接判「没选花」退出,
+    //    一根花都插不成。用户看到的就是「说了要插花, 什么都没发生」。
+    //    修法: AI 那条路【自己从库存里挑】有货的花 (最多 3 种); 一种都没有才报
+    //    「没有能插的花」这种说得清原因的话。用户手动点面板时行为不变。
+    var autoPick = false;
+    if (!keys.length && o.by === 'ai') autoPick = true;
+    if (!keys.length && !autoPick) { showToast('先勾选要用的花'); return Promise.resolve({ ok: false, reason: 'empty' }); }
     if (busy) return Promise.resolve({ ok: false, reason: 'busy' });
 
     var store = hostStore();
@@ -525,6 +534,16 @@
     return Promise.resolve(store.listInventory()).then(function (items) {
       var map = {};
       (items || []).forEach(function (it) { map[it.itemKey] = Number(it.qty) || 0; });
+      // AI 没指定品种 → 从库存里挑有货的花 (最多 3 种, 插出来像一束)
+      if (autoPick && !keys.length) {
+        keys = (items || [])
+          .filter(function (it) { return it && it.cat === 'flower' && (Number(it.qty) || 0) > 0; })
+          .map(function (it) { return it.itemKey; })
+          .slice(0, 3);
+        if (!keys.length) {
+          throw new Error('冰箱里没有能插的花（先去花箱种点，开了收了才有花材）');
+        }
+      }
       var missing = keys.filter(function (k) { return (map[k] || 0) < 1; });
       if (missing.length) {
         throw new Error('这些花不够：' + missing.map(flowerName).join('、'));
