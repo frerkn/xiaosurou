@@ -444,46 +444,17 @@
    * 插花。用户点按钮 / AI 主动插都走这里。
    * @param {{flowers?:string[], by?:'user'|'ai', byName?:string}} opts
    * @returns {Promise<{ok:boolean, rec?:object, error?:any}>}
+   *
+   * ⚠️ 2026-12-29 回退: 这里【不要】再加 `onFurnitureAction`。
+   *   2026-12-28 加过一次, 想让 RoomScene.runFurnitureSideEffect 把 arrange 递进来 ——
+   *   但插花走的是 RoomServiceClient.useCompanionFurniture 里的独立分支
+   *   (直接调 RoomVase.arrange()), 根本不进 performInteraction →
+   *   runFurnitureSideEffect 也就永远不会被调用到那条路上。加了等于死代码,
+   *   一次都没执行过。
+   *   AI 那条路真正要改的地方在这里 (arrange 自己):
+   *     · by:'ai' 且没指定 flowers → 从库存里自动挑 (见下面 autoPick)
+   *     · 失败要把原因抛给调用方 (RoomServiceClient 会播报出来)
    */
-  /**
-   * AI 那条路: 场景层把 arrange 递过来 (RoomScene.runFurnitureSideEffect)。
-   *
-   *   🔴 2026-12-28 用户实测:「在房间里让他去插花也插不了了, 说了几次都没生成
-   *      新的花, 也不知道是他没发插花命令, 还是生图失败」。
-   *      真根因: 这个函数【以前根本不存在】—— 命令没人接, 所以 AI 发一百遍
-   *      也只会摆个「插花」的姿势, 一张新花束都生成不出来。
-   *
-   *   detail.flowers = AI 报的品种清单 (["flower_rose_gold", ...]);
-   *     没带就退回「面板里勾选的那几种」。
-   *
-   *   ⚠️ 失败一定要【留个看得见的话】: 以前失败只弹面板里的 toast, 用户人不在
-   *      花瓶面板前就完全不知道发生了什么 (「也不知道是没发命令还是生图失败」)。
-   *      现在场景里也发一条 publishNotice。
-   */
-  function onFurnitureAction(detail) {
-    if (!detail) return;
-    if (detail.furnitureId !== VASE_ID) return;
-    if (String(detail.interaction || '') !== 'arrange') return;
-    var sceneRef = detail.scene || hostScene();
-    var actor = detail.actor || null;
-    var who = (actor && actor.state && actor.state.displayName) || companionName() || '他';
-    var flowers = (Array.isArray(detail.flowers) && detail.flowers.length) ? detail.flowers : null;
-    arrange({ by: 'ai', flowers: flowers, byName: who }).then(function (r) {
-      if (r && r.ok) return;
-      var msg = '';
-      if (r && r.reason === 'empty') msg = '没有选花';
-      else if (r && r.reason === 'busy') msg = '正在插另一束';
-      else if (r && r.reason === 'no_store') msg = '库存库没连上';
-      else if (r && r.reason === 'no_image') msg = '生图通道没加载（刷新一下页面）';
-      else msg = (r && r.error && r.error.message) ? r.error.message : '生图失败';
-      if (sceneRef && typeof sceneRef.publishNotice === 'function') {
-        sceneRef.publishNotice(who + ' 插花没成：' + msg);
-      }
-      // 顺手写进控制台, 方便对照
-      console.warn('[花瓶] AI 插花失败:', msg);
-    });
-  }
-
   function arrange(opts) {
     var o = opts || {};
     var keys = (Array.isArray(o.flowers) && o.flowers.length) ? o.flowers : Object.keys(selected);
@@ -804,7 +775,6 @@
     isOpen: isOpen,
     reload: load,
     arrange: arrange,
-    onFurnitureAction: onFurnitureAction,
     restore: restore,
     onRoomReady: onRoomReady,
     flowerName: flowerName,

@@ -4508,9 +4508,12 @@ export class RoomScene extends Phaser.Scene {
     this.syncActorDecorations(actor);
     // 2026-12-19 (S2b): 农活类交互 —— 人已经走到菜畦旁边了, 该【真的干活】了。
     //   干活的是 room-vegplot.js (它才有库和算法的访问权), 这里只递个话。
-    // 2026-12-28: 插花要带 flowers (AI 报的品种清单) —— 以前这里【没带】,
-    //   所以就算有人接 arrange 也拿不到要用哪几种花。
-    this.runFurnitureSideEffect(actor, entry, interaction, { recipe, dish, ingredients, flowers });
+    // ⚠️ 2026-12-29 回退: 这里【不要】带 flowers。
+    //   插花 (arrange) 根本不走 performInteraction —— 它在
+    //   RoomServiceClient.useCompanionFurniture 里有一条独立分支, 直接调
+    //   RoomVase.arrange()。所以这个 extra 里的 flowers 永远到不了花瓶,
+    //   只是死代码 (2026-12-28 加过, 白加)。
+    this.runFurnitureSideEffect(actor, entry, interaction, { recipe, dish, ingredients });
     // 2026-12-28: 给这个动作排一个「到点自动起身」的兜底 (见 armActorActionTimeout)。
     this.armActorActionTimeout(actor, interaction);
     if (options.publish !== false) this.publishState();
@@ -4544,24 +4547,12 @@ export class RoomScene extends Phaser.Scene {
       if (extra.recipe) detail.recipe = extra.recipe;
       if (extra.dish) detail.dish = extra.dish;
       if (extra.ingredients) detail.ingredients = extra.ingredients;
-      // 2026-12-28: 插花要带「用哪几种花」(AI 那条路会传 flowers)
-      if (extra.flowers) detail.flowers = extra.flowers;
     }
-    // ⓪ 花瓶 (2026-12-28): 插花 —— 以前【完全没有这个分支】, 所以 AI 发
-    //   {"interaction":"arrange","flowers":[...]} 只会摆个「插花」的姿势,
-    //   一张新花束都生成不出来 (用户实测:「说了几次都没生成新的花」)。
-    if (interaction === "arrange") {
-      const vase = globalThis.RoomVase;
-      if (vase && typeof vase.onFurnitureAction === "function") {
-        try {
-          vase.onFurnitureAction(detail);
-        } catch (error) {
-          console.warn("[RoomScene] 插花失败:", error);
-        }
-      } else {
-        console.warn("[RoomScene] RoomVase 没加载, 插花指令被忽略");
-      }
-    }
+    // ⚠️ 2026-12-29 回退: 这里【不要】加花瓶 (arrange) 分支。
+    //   插花走的是 RoomServiceClient.useCompanionFurniture 里的独立分支
+    //   (直接调 RoomVase.arrange()), 根本不进 performInteraction →
+    //   也就不会走到这个 runFurnitureSideEffect。2026-12-28 加过一次,
+    //   一次都没被调到, 是死代码。
     // ① 菜畦 (S2b): 浇水 / 施肥 / 收获
     const veg = globalThis.RoomVegPlot;
     if (veg && typeof veg.onFurnitureAction === "function") {
