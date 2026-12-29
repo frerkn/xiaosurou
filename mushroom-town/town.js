@@ -2387,7 +2387,9 @@ function showBubble(who, text) {
     b = { el, visible: false, timer: null, actor: a };
     bubbles.set(role, b);
   }
-  b.el.textContent = body.length > 80 ? body.slice(0, 80) + '…' : body;
+  // 2026-12-29: 不再截到 80 字 —— 气泡改成可滚动(见 index.html 的 .bubble),
+  //   用户原话:「不要缩小字体, 不要截断」。只留防呆上限。
+  b.el.textContent = body.length > 2000 ? body.slice(0, 2000) + '…' : body;
   b.el.className = 'bubble show ' + role;
   b.visible = true;
   clearTimeout(b.timer);
@@ -2404,7 +2406,18 @@ function updateBubbles() {
     _bv.set(b.actor.pos.x, CHAR_HEIGHT + 0.25, b.actor.pos.z).project(camera);
     const sx = rect.left + (_bv.x * 0.5 + 0.5) * rect.width;
     const sy = rect.top + (-_bv.y * 0.5 + 0.5) * rect.height;
-    b.el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -100%)`;
+    // 2026-12-29: 气泡变大变高了, 不能再只用 translate(-50%,-100%) ——
+    //   角色站在画面上缘时会被顶出屏幕(用户就看不到 AI 说了什么)。改成算好左/上再夹紧。
+    const w = b.el.offsetWidth || 320;
+    const h = b.el.offsetHeight || 80;
+    let left = sx - w / 2;
+    let top = sy - h - 10;                 // 底边悬在头顶上方 10px
+    const pad = 8;
+    if (left < pad) left = pad;
+    if (left + w > window.innerWidth - pad) left = window.innerWidth - w - pad;
+    if (top < pad) top = pad;
+    b.el.style.left = Math.round(left) + 'px';
+    b.el.style.top = Math.round(top) + 'px';
     b.el.style.visibility = _bv.z < 1 ? 'visible' : 'hidden';
   }
 }

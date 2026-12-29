@@ -29,7 +29,7 @@
 (function (global) {
   'use strict';
 
-  var SANDBOX_URL = 'mushroom-town/index.html?v=0.2.7';
+  var SANDBOX_URL = 'mushroom-town/index.html?v=0.2.8';
 
   var frame = null;
   var ready = false;

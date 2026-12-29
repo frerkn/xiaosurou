@@ -971,6 +971,10 @@ export class RoomScene extends Phaser.Scene {
     for (const characterId of this.speechBubbles.keys()) {
       this.updateSpeechBubble(characterId);
     }
+    // 2026-12-29: DOM 气泡每帧摆位 (角色会走动 / 相机缩放)
+    if (globalThis.RoomSpeechDom && typeof globalThis.RoomSpeechDom.tick === "function") {
+      globalThis.RoomSpeechDom.tick(this);
+    }
     // 2026-12-19 S2a: 菜畦 —— 每 5 秒查一次库, 推进阶段 + 刷新作物贴图/提醒。
     //   (模块自己内部节流, 这里每帧调一次很便宜)
     try {
@@ -3546,6 +3550,22 @@ export class RoomScene extends Phaser.Scene {
 
     this.hideSpeechBubble(characterId);   // 重新说话 = 换内容重计时
 
+    // 🔴 2026-12-29: 优先用【DOM 气泡】。
+    //   用户原话:「我的AI每次回复都比较多…在小屋里一个框显示, 不但字小, 还会截断,
+    //             基本上看不清说了什么, 要退出去主聊天框看」
+    //   Phaser 那个是"世界坐标里的方块": 字按字数降档(26→18) + 被相机缩小 → 又小又糊;
+    //   框宽只有 300(男娃 230); 宿主还会截到 80 字。DOM 版: 字号固定 / 框更大 / 能滚 / 不截。
+    //   ⚠️ 没有 DOM 模块时自动退回下面原来的 Phaser 画法 (旧行为完整保留)。
+    if (globalThis.RoomSpeechDom && typeof globalThis.RoomSpeechDom.show === "function") {
+      const tone = characterId === "companion"
+        ? "blue"
+        : (options.palette === PET_CHAT_BUBBLE ? "yellow" : "pink");
+      if (globalThis.RoomSpeechDom.show(characterId, body, { tone: tone })) {
+        this.speechBubbles.set(characterId, { dom: true, characterId: characterId, timer: null });
+        return true;
+      }
+    }
+
     // 2026-12-12: 允许换一套配色 (渺渺的对话气泡 = 白→淡黄, 几何一个字不改)。
     // 2026-12-25: 男娃自动用蓝白 (用户:「不然和女娃一个色不好区分谁说的」)。
     //   优先级: 调用方显式传 palette > 按角色自动选 > 默认粉白。
@@ -3725,6 +3745,13 @@ export class RoomScene extends Phaser.Scene {
       bubble.timer.remove(false);
       bubble.timer = null;
     }
+    // DOM 气泡: 交给 RoomSpeechDom 收掉 (没有 container/tween 那套)
+    if (bubble.dom) {
+      if (globalThis.RoomSpeechDom && typeof globalThis.RoomSpeechDom.hide === "function") {
+        globalThis.RoomSpeechDom.hide(characterId);
+      }
+      return true;
+    }
     const container = bubble.container;
     if (!animate) {
       container.destroy();
@@ -3823,7 +3850,7 @@ export class RoomScene extends Phaser.Scene {
    */
   updateSpeechBubble(characterId) {
     const bubble = this.speechBubbles?.get(characterId);
-    if (!bubble) return;
+    if (!bubble || bubble.dom) return;   // DOM 气泡由 RoomSpeechDom.tick() 每帧摆位
     const actor = this.actors?.get(characterId);
     if (!actor) return;
 

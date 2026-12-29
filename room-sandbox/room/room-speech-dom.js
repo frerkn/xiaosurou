@@ -1,0 +1,118 @@
+// ============================================================
+// room-speech-dom.js —— 小屋头顶气泡的【DOM 版】
+//
+// 为什么不用 Phaser 画 (2026-12-29):
+//   用户原话:「我的AI每次回复都比较多…在小屋里一个框显示, 不但字小, 还会截断,
+//             基本上看不清说了什么, 要退出去主聊天框看」
+//   三个原因叠在一起:
+//   ① Phaser 的气泡是【世界坐标里的方块】, 字按字数自动降档 (26 → 23 → 21 → 18),
+//      回复一长就缩成 18px, 再被相机缩小 → 又小又糊;
+//   ② 框宽只有 300 (男娃 230), 长回复挤成一长条;
+//   ③ 宿主那边还会把文本截到 80 字。
+//
+//   这个模块改成 DOM 渲染: 字号【固定】、框【更大】、字多了【自己上下滑】、
+//   一个字都不截。代价是气泡不再是"场景里的方块", 但可读性完全不是一个量级。
+//
+// 行为:
+//   · show(characterId, text, {tone}) —— 冒一个气泡 (同一个角色再说 = 换内容重计时)
+//   · hide(characterId)              —— 收掉
+//   · tick(scene)                    —— 每帧把气泡挪到角色头顶 (角色会走动)
+//
+// 三种配色: pink(默认) / blue(男娃) / yellow(渺渺)
+// ============================================================
+
+(function () {
+  'use strict';
+
+  var LAYER_ID = 'room-speech-layer';
+  var items = new Map();   // characterId -> { el, timer }
+
+  function layer() {
+    var el = document.getElementById(LAYER_ID);
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = LAYER_ID;
+    el.className = 'room-speech-layer';
+    el.setAttribute('aria-live', 'polite');
+    (document.body || document.documentElement).appendChild(el);
+    return el;
+  }
+
+  /**
+   * 世界坐标 → 视口像素。
+   * 相机有 zoom, canvas 还可能被 CSS 缩放, 两个都要算进去。
+   */
+  function project(scene, wx, wy) {
+    var cam = scene.cameras.main;
+    var view = cam.worldView;
+    var canvas = scene.game && scene.game.canvas;
+    var rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 1, height: 1 };
+    var scaleX = rect.width / (scene.scale.width || rect.width || 1);
+    var scaleY = rect.height / (scene.scale.height || rect.height || 1);
+    return {
+      x: rect.left + (wx - view.left) * cam.zoom * scaleX,
+      y: rect.top + (wy - view.top) * cam.zoom * scaleY
+    };
+  }
+
+  function show(characterId, text, options) {
+    options = options || {};
+    var body = String(text == null ? '' : text).trim();
+    if (!body) return false;
+
+    hide(characterId);
+
+    var el = document.createElement('div');
+    el.className = 'room-speech room-speech--' + (options.tone || 'pink');
+    el.textContent = body;                 // textContent: 不解析 HTML, 原样显示
+    layer().appendChild(el);
+
+    // 停留时长: 长回复多给时间 (能滑, 但也别让人家刚想翻就没了)
+    var life = Math.min(45000, Math.max(9000, 6000 + body.length * 70));
+    var timer = setTimeout(function () { hide(characterId); }, life);
+
+    items.set(characterId, { el: el, timer: timer });
+    return true;
+  }
+
+  function hide(characterId) {
+    var it = items.get(characterId);
+    if (!it) return false;
+    if (it.timer) clearTimeout(it.timer);
+    if (it.el && it.el.parentNode) it.el.parentNode.removeChild(it.el);
+    items.delete(characterId);
+    return true;
+  }
+
+  function tick(scene) {
+    if (!scene || !scene.cameras || !scene.actors) return;
+    items.forEach(function (it, id) {
+      var actor = scene.actors.get(id);
+      if (!actor || !actor.sprite) return;
+
+      var headY = (typeof scene.bubbleHeadY === 'function')
+        ? scene.bubbleHeadY(actor, null)
+        : (actor.sprite.y - actor.sprite.displayHeight - 4);
+
+      var p = project(scene, actor.sprite.x, headY);
+      var w = it.el.offsetWidth || 320;
+      var h = it.el.offsetHeight || 80;
+      var pad = 10;
+
+      var left = Math.min(Math.max(p.x, w / 2 + pad), window.innerWidth - w / 2 - pad);
+      var top = p.y - h - 12;              // 气泡底边悬在头顶上方 12px
+      if (top < pad) top = pad;            // 顶上贴边也不裁 (尾巴可能够不着头, 但不丢内容)
+
+      it.el.style.left = Math.round(left) + 'px';
+      it.el.style.top = Math.round(top) + 'px';
+    });
+  }
+
+  window.RoomSpeechDom = {
+    show: show,
+    hide: hide,
+    tick: tick,
+    has: function (id) { return items.has(id); },
+    count: function () { return items.size; }
+  };
+})();

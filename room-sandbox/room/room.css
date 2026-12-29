@@ -865,3 +865,74 @@ button {
   color: #3a2415;
   font-weight: 600;
 }
+
+/* ============================================================
+   头顶气泡 (DOM 版, 2026-12-29)
+   用户原话:「我的AI每次回复都比较多…在小屋里一个框显示, 不但字小, 还会截断,
+             基本上看不清说了什么, 要退出去主聊天框看」
+   要求: 框加大 / 字号固定(不要缩小) / 字多了往上滑 / 不截断。
+   ============================================================ */
+.room-speech-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  overflow: hidden;
+}
+
+.room-speech {
+  position: fixed;
+  transform: translate(-50%, 0);
+  width: min(420px, 84vw);
+  max-height: 46vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 12px 16px;
+  border-radius: 16px;
+  border: 2px solid #ff8fbc;
+  background: linear-gradient(180deg, #ffffff 0%, #ffffff 42%, #ffe0ee 100%);
+  color: #4a4448;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  /* 跟旧气泡一样"几个字那个大小": 旧的是 26 世界像素 × (屏宽/864)。
+     26/864 = 3.01vw → 手机 11.7px、平板 23px、桌面 26px(封顶)。
+     下限 15px: 手机上比原来略大一点, 但不至于糊。 */
+  font-size: clamp(15px, 3.01vw, 26px);
+  line-height: 1.62;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: 0 6px 18px rgba(156, 95, 125, 0.22);
+  pointer-events: auto;
+  text-align: left;
+}
+
+.room-speech::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -11px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 10px solid transparent;
+  border-right: 10px solid transparent;
+  border-top: 11px solid #ffe0ee;
+}
+
+.room-speech--blue {
+  border-color: #7fa8ff;
+  background: linear-gradient(180deg, #ffffff 0%, #ffffff 42%, #e3ecff 100%);
+  box-shadow: 0 6px 18px rgba(80, 110, 180, 0.20);
+}
+.room-speech--blue::after { border-top-color: #e3ecff; }
+
+.room-speech--yellow {
+  border-color: #f2c94c;
+  background: linear-gradient(180deg, #ffffff 0%, #ffffff 42%, #fff3c4 100%);
+  box-shadow: 0 6px 18px rgba(176, 141, 58, 0.20);
+}
+.room-speech--yellow::after { border-top-color: #fff3c4; }
+
+.room-speech::-webkit-scrollbar { width: 6px; }
+.room-speech::-webkit-scrollbar-thumb { background: rgba(120, 110, 120, 0.30); border-radius: 3px; }
+.room-speech::-webkit-scrollbar-track { background: transparent; }

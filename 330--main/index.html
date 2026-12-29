@@ -660,7 +660,16 @@
     .letter-detail-author-name { font-size: 14px; font-weight: 600; color: #1c1917; }
     .letter-detail-date { font-size: 12px; color: #a8a29e; margin-top: 2px; }
     .letter-detail-title { font-size: 20px; font-weight: 700; color: #1c1917; margin-bottom: 16px; line-height: 1.4; }
-    .letter-detail-content { font-size: 15px; color: #44403c; line-height: 2; white-space: pre-wrap; word-break: break-word; margin-bottom: 20px; padding: 20px; background: white; border-radius: 1.25rem; border: 1px solid #f5f5f4; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    /* 2026-12-29: 信件正文加信纸背景 —— 用户原话「就是想给他写的信页面加点信纸背景，
+       现在白白的不好看」。5 张信纸按信封类型自动配，图在 assets/letter-papers/。 */
+    .letter-detail-content { font-size: 15px; color: #3f3a36; line-height: 2; white-space: pre-wrap; word-break: break-word; margin-bottom: 20px; padding: 36px 28px; background-color: #fffdf8; background-repeat: no-repeat; background-size: cover; background-position: center; border-radius: 1.25rem; border: 1px solid rgba(120,100,80,0.18); box-shadow: 0 4px 18px rgba(90,70,50,0.14); position: relative; overflow: hidden; }
+    /* 一层很淡的白纱：信纸中间本来就是空的，这层只为压住字下面的花纹，保证读得清 */
+    .letter-detail-content::before { content: ""; position: absolute; inset: 14px; border-radius: 1rem; background: rgba(255,253,247,0.52); pointer-events: none; }
+    .letter-paper--love      { background-image: url("../assets/letter-papers/信纸-粉金玫瑰.jpg"); }
+    .letter-paper--classic   { background-image: url("../assets/letter-papers/信纸-旧乐谱.jpg"); }
+    .letter-paper--seasonal  { background-image: url("../assets/letter-papers/信纸-蓝蝴蝶.jpg"); }
+    .letter-paper--handwrite { background-image: url("../assets/letter-papers/信纸-布与饼干.jpg"); }
+    .letter-paper--cafe      { background-image: url("../assets/letter-papers/信纸-咖啡馆.jpg"); }
     .letter-detail-reply-info { font-size: 12px; color: #a8a29e; margin-bottom: 12px; padding: 8px 12px; background: #fafaf9; border-radius: 0.75rem; border: 1px solid #f5f5f4; }
     .letter-detail-hearts { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
     .letter-detail-heart-btn { display: flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 9999px; font-size: 13px; background: #fafaf9; border: 1px solid #f5f5f4; cursor: pointer; transition: all 0.15s; }
@@ -7579,7 +7588,11 @@ function openLetterDetail(id) {
     '<div><div class="letter-detail-author-name">' + escHtml(name) + '</div>' +
     '<div class="letter-detail-date">' + fmtRelativeDate(l.createdAt) + '</div></div></div>';
   html += '<div class="letter-detail-title">' + escHtml(l.title || '无题') + '</div>';
-  html += '<div class="letter-detail-content">' + escHtml(l.content) + '</div>';
+  // 2026-12-29: 信纸按信封类型配 (love→粉金玫瑰 / classic→旧乐谱 / seasonal→蓝蝴蝶 /
+  //   handwrite→布与饼干 / 其余→咖啡馆)。想换某一种的信纸，改 CSS 里对应的 background-image 即可。
+  var paperKey = (l.envelope === 'love' || l.envelope === 'classic' || l.envelope === 'seasonal' || l.envelope === 'handwrite')
+    ? l.envelope : 'cafe';
+  html += '<div class="letter-detail-content letter-paper--' + paperKey + '">' + escHtml(l.content) + '</div>';
 
   // Hearts
   html += '<div class="letter-detail-hearts">' +

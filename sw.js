@@ -6315,7 +6315,88 @@
 //   ?v= bump: modules/live-chat.js 1.0.0→1.0.1。
 //   ⚠️ CACHE_VERSION 必须 bump: live-chat.js 在下面的 URLS_TO_CACHE 预缓存清单里。
 // v0.2.405.0: 聊天「语音控制 (TTS)」提示词精简 (ai-response.js ?v=0.0.92, 需让 index.html 重新进预缓存)。
-const CACHE_VERSION = 'v0.2.405.0';
+//
+// v0.2.406.0 (2026-12-29): Live 实时聊天 —— 补「看图」。
+//   用户:「live连视频都能看，你怎么不给我做看图功能？」—— 第一版确实只做了文字, 把图丢了。
+//   · 主聊天在【小屋那一轮】会抓当前画面 (gardenRoomCaptureFrame), 原来只给主 API 用;
+//     现在也递给 Live: realtimeInput.image (JPEG, 官方规格 <= 1 FPS)。
+//   · 发送顺序: 画面 → 新设定 (contextUpdate) → 本轮发言, 官方保证按序处理。
+//   · ⚠️ 只在【真的有图】的那一轮发 (不是每轮) —— 每轮都发会把会话上下文撑爆。
+//   · 图不是 data:image/...;base64 就跳过并当纯文字聊, 不会因为这个炸掉一轮。
+//   ?v= bump: modules/live-chat.js 1.0.1→1.0.2。
+//   ⚠️ CACHE_VERSION 必须 bump: live-chat.js 在下面的 URLS_TO_CACHE 预缓存清单里。
+//
+// v0.2.407.0 (2026-12-29): 网易云登录「发验证码」超时 —— 不是没修好, 是超时太短。
+//   用户实测 Vercel 站报 `[netease] captcha/sent timeout after 10000ms`。
+//   实测线上: POST /api/netease-proxy + captcha/sent → HTTP 200, 耗时 10.43s
+//   (api-enhanced → 网易云那一发稳定要 ~10 秒), 而前端默认超时正好 10000ms
+//   → 每次都卡在回包前被 abort。
+//   · js/netease-music.js 新增 SLOW_ACTION_TIMEOUT_MS:
+//     captcha/sent / captcha/verify / login/cellphone → 45000ms。
+//   ⚠️ 不动全局默认 10s —— 其它接口靠 10s 快速失败, 调大会让搜索/播放跟着卡。
+//   ?v= bump: js/netease-music.js 0.0.42→0.0.43。
+//   ⚠️ CACHE_VERSION 必须 bump: js/netease-music.js 在下面的 URLS_TO_CACHE 预缓存清单里。
+//
+// v0.2.408.0 (2026-12-29): Live「回两三句就断」—— 加自动兜底 + goAway 处理。
+//   用户实测:「这个 live 回个两三句话就连接超时，能回的时候倒是很快」。
+//   高度怀疑是 contextUpdate 把连接弄断了 —— 因为【第 1 轮不推、第 2 轮开始推】,
+//   正好是"回两句就坏"的节奏。现在:
+//   · 推完 contextUpdate 紧接着这一轮就失败 → 判定"这个服务端不吃 contextUpdate",
+//     本页后续不再推它 (重连时 setup 里就带着最新设定, 不需要推),
+//     并【立刻重连重试这一轮】—— 用户不该看到失败。
+//   · 修一个隐患: 以前是"先发 contextUpdate 再登记等回复", 万一连接被秒掐,
+//     那个错误没人接 → 这一轮干等到 150 秒超时。现在先登记再发。
+//   · 接上 goAway: 服务端说"我要断了"时记下来并打日志 (以前完全没接)。
+//   ?v= bump: modules/live-chat.js 1.0.2→1.0.3。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//
+// v0.2.409.0 (2026-12-29): Live「断了接着聊」—— 接上 sessionResumption。//   用户:「肯定要断了接着聊啊？」
+//   以前: 连接断了(约 10 分钟一次) → 重建会话 → 只重放最近 16 轮, 更早的聊天记录就没了。
+//   现在: 服务端给的存档点 (sessionResumptionUpdate.newHandle) 存下来, 重连时带进 setup:
+//     · 续上了 → 整段聊天记录都在, 不用重放 (只发新的一句);
+//     · 续不上 → 立刻退回"重放最近 16 轮", 用户看不到失败;
+//     · 换聊天 → 旧存档点作废。
+//   ⚠️ 修一个坑: 存档点可能在 setupComplete 前后就到, 那时 S.chatId 还没写 →
+//      认不出 handle 是哪个聊天的。现在 closeSession 之后立刻先写 S.chatId 再连。
+//   ?v= bump: modules/live-chat.js 1.0.3→1.0.4。
+//   ⚠️ CACHE_VERSION 必须 bump。
+//
+// v0.2.410.0 (2026-12-29): 小屋头顶气泡改成 DOM 版 —— 字号固定 / 框更大 / 能上下滑 / 不截断。
+//   用户原话:「我的AI每次回复都比较多，在外面一条一条的气泡倒是不觉得，但在小屋里，
+//             一个框显示，不但字小，还会截断，基本上看不清说了什么，要退出去主聊天框看。
+//             我想的是把框加大，字体还的保持几个字那个大小，字多了显示不完就往上滑动看，
+//             不要缩小字体，不要截断」
+//   三个原因叠在一起:
+//   ① RoomScene.bubbleFontSize 按字数降档: 26→23→21→18, 回复一长就缩成 18px,
+//      再被相机缩小 → 又小又糊;
+//   ② 框宽只有 300 (男娃 230), 长回复挤成一长条;
+//   ③ 宿主 room-host.js 把文本截到 80 / 90 字。
+//   · 新增 room-sandbox/room/room-speech-dom.js: DOM 气泡层 (固定 15px / 宽 420 或 84vw /
+//     最高 46vh + 自己滚 / 一个字都不截)。没有它时 RoomScene 自动退回原来的 Phaser 画法。
+//   · RoomScene.showSpeechBubble 优先走 DOM; update() 里每帧摆位; hide 里收掉。
+//   · room-host.js: 80/90 字截断取消 (留 2000 字防呆上限)。
+//   · 蘑菇小镇是【另一套】气泡(mushroom-town/index.html 的 .bubble): 13px 字 / 62vw 宽 /
+//     80 字硬截断 / 不能滚 —— 同一轮一起改了: 字号用同一个 clamp、宽 420 或 84vw、
+//     46vh 自己滚、去掉 80 字截断; 摆位也从 translate(-50%,-100%) 改成算好左/上再夹紧
+//     (角色站在画面上缘时不会被顶出屏幕)。
+//   ?v= bump: room.css pose12→pose14 (气泡字号改成跟旧版同一个规则: 26×屏宽/864, 下限 15px)、
+//             RoomScene pose128→pose129、room-host 0.4.43→0.4.44、
+//             mushroom-town-host 0.2.10→0.2.11、town.js 0.2.16→0.2.17、小镇壳 v0.2.7→0.2.8、
+//             新增 room-speech-dom.js?v=1.0.0。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 改了 (room-host 的 ?v=)。
+//
+// v0.2.412.0 (2026-12-29): 情侣空间「信件」加信纸背景。
+//   用户原话:「就是想给他写的信页面加点信纸背景，现在白白的不好看」+ 给了 5 张图。
+//   · 5 张信纸放进 assets/letter-papers/ (信纸-咖啡馆 / 蓝蝴蝶 / 粉金玫瑰 / 旧乐谱 / 布与饼干)。
+//   · 330--main/index.html: .letter-detail-content 从 white 改成信纸背景,
+//     按信封类型自动配: love→粉金玫瑰 / classic→旧乐谱 / seasonal→蓝蝴蝶 /
+//     handwrite→布与饼干 / 其余(普通)→咖啡馆。想换某一张, 改对应那条 background-image 即可。
+//   · 加了一层 52% 的白纱 (::before), 只压字下面那一块 —— 信纸中间本来是空的,
+//     这层保证长回复也能读清, 又不把信纸糊掉。
+//   ⚠️ 5 张图右下角都带「小红书」水印。没裁 (本机没有图像处理工具), 先用着;
+//     要干净版得裁掉底部再替换同名文件。
+//   ⚠️ 330--main/index.html 不带 ?v=, SW 对它是 cache-first → 必须 bump CACHE_VERSION。
+const CACHE_VERSION = 'v0.2.412.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6433,6 +6514,9 @@ const URLS_TO_CACHE = [
   // 两张背景图 + 两张书架卡片缩略图, 共 254KB。
   // 背景图是整页铺的, 不预缓存的话每次进读书屋都先闪一下白底。
   './assets/reading-room/reading-hall-bg.webp',
+  // ⚠️ 2026-12-29 的信纸【故意不进预缓存】: 5 张一共 3.4MB, iOS PWA 安装期缓存配额有限
+  //   (HRIR 那 180KB 就是因此被挡在门外的)。信纸只在【打开某封信】时才用,
+  //   走浏览器 HTTP 缓存就够; 真要离线也能看, 再单独搬进来。
   './assets/reading-room/reading-page-bg.webp',
   './assets/reading-room/reading-hall-bg-thumb.webp',
   './assets/reading-room/reading-page-bg-thumb.webp',

@@ -126,7 +126,19 @@
   // ====== 核心: 调 netlify proxy =====
   // 默认 10s 超时，搜索/详情用更短（5s），避免部署环境 fetch hang 卡死
   const DEFAULT_FETCH_TIMEOUT_MS = 10000;
+  // 🔴 2026-12-29: 发/验验证码【必须给更长的超时】。
+  //   用户实测 Vercel 站上登录报 `[netease] captcha/sent timeout after 10000ms`。
+  //   实测上游（api-enhanced → 网易云）这一发【稳定要 10 秒左右】:
+  //     线上 /api/netease-proxy + captcha/sent → HTTP 200, 耗时 10.43s
+  //   10 秒的正则一掐，每次都在回包前被 abort → 看起来像"修不好"。
+  //   ⚠️ 别去调全局默认值 —— 其它接口靠 10s 快速失败，调大会让搜索/播放也跟着卡。
+  const SLOW_ACTION_TIMEOUT_MS = {
+    'captcha/sent': 45000,
+    'captcha/verify': 45000,
+    'login/cellphone': 45000,
+  };
   async function callNetease(action, params, timeoutMs) {
+    const effectiveTimeout = timeoutMs || SLOW_ACTION_TIMEOUT_MS[action] || DEFAULT_FETCH_TIMEOUT_MS;
     const cookie = getCookie();
     const body = { action, ...(params || {}) };
     const headers = { 'Content-Type': 'application/json' };
@@ -136,7 +148,7 @@
 
     // 【2026-07-04 防卡死】加 AbortController，部署环境 fetch hang 时强制 abort
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs || DEFAULT_FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => ctrl.abort(), effectiveTimeout);
 
     let res;
     try {
@@ -149,7 +161,7 @@
     } catch (fetchErr) {
       clearTimeout(timer);
       if (fetchErr.name === 'AbortError') {
-        throw new Error(`[netease] ${action} timeout after ${timeoutMs || DEFAULT_FETCH_TIMEOUT_MS}ms`);
+        throw new Error(`[netease] ${action} timeout after ${effectiveTimeout}ms`);
       }
       throw new Error(`[netease] ${action} fetch failed: ${fetchErr.message}`);
     }

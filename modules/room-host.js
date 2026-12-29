@@ -2065,7 +2065,9 @@
       if (said) return;                                  // 它自己说了 → 别重复冒两次
       var line = String(parsed.text || '').trim();
       if (!line) return;
-      if (line.length > 90) line = line.slice(0, 90) + '…';   // 气泡装不下太长
+      // 2026-12-29: 不再截到 90 字 —— 气泡换成 DOM 版(可滚动)之后, 这个上限只会
+      //   让用户看不全 AI 说了什么。只留一个防呆上限, 防超长文本把消息撑爆。
+      if (line.length > 2000) line = line.slice(0, 2000) + '…';
       requestCommand({ kind: 'say', who: 'companion', text: line }, 8000)
         .catch(function () { /* ignore */ });
     } catch (e) { /* ignore */ }
@@ -3337,8 +3339,9 @@
     // 全文回传一份, 让小屋里那条输入框把「对方正在输入…」的提示收掉
     postToFrame({ type: 'room:chat', role: 'ai', text: body });
     townChatState('');
-    // 头顶气泡: 屋里唯一能看到的内容, 上限放宽到 80 字 (气泡会自动缩字号)
-    var brief = body.length > 80 ? body.slice(0, 80) + '…' : body;
+    // 头顶气泡: 不再截到 80 字 —— 气泡已改成 DOM 版(字号固定 / 能上下滑 / 不截断),
+    //   用户原话:「不要缩小字体, 不要截断」。只留防呆上限。
+    var brief = body.length > 2000 ? body.slice(0, 2000) + '…' : body;
     return requestCommand({ kind: 'say', who: 'companion', text: brief }, 8000);
   }
 

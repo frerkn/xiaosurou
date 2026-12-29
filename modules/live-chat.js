@@ -123,6 +123,13 @@
     chatId: '',
     promptSig: '',
     needCtxUpdate: false,
+    // 推过 contextUpdate 之后这一轮就失败 → 这个页面里不再推它 (重连的 setup 里已经带最新设定)
+    ctxUpdateBroken: false,
+    goAwayAt: 0,
+    goAwayLeft: null,
+    // 【断了接着聊】服务端给的存档点。断了重连时带上去, 续上了就不用只重放 16 轮。
+    resumeHandle: '',
+    resumeForChatId: '',
     acc: '',
     lastChunk: '',
     turnResolve: null,
@@ -182,6 +189,24 @@
   }
 
   function wireClient(client) {
+    // 服务端说"我要断了" (goAway, 断前约 60 秒) —— 以前这里没接, 于是连接被服务端
+    // 掐掉时我们毫无准备, 下一轮直接失败。现在记下来, 让下一轮重建会话。
+    client.onGoAway = function (timeLeft) {
+      S.goAwayAt = Date.now();
+      S.goAwayLeft = timeLeft;
+      logWarn('收到 goAway (服务端即将断开, 剩 ' + (timeLeft == null ? '?' : timeLeft) + ') —— 下一轮会重建');
+    };
+
+    // 服务端给的"存档点" —— 存下来, 断了重连时带上去就能接着聊
+    client.onSessionResumption = function (info) {
+      if (info && info.handle) {
+        S.resumeHandle = info.handle;
+        S.resumeForChatId = S.chatId || '';
+        log('拿到存档点 (handle 长度 ' + String(info.handle).length +
+          ', resumable=' + (info.resumable !== false) + ')');
+      }
+    };
+
     client.onModelText = function (text, isFinal) {
       var t = String(text == null ? '' : text);
       if (!t) return;
@@ -272,6 +297,35 @@
     }
   }
 
+  /**
+   * 中途把一张图推给模型 (不重连)。
+   *
+   * 协议: realtimeInput.image, 官方规格是「图片/视频 = JPEG, <= 1 FPS」。
+   * 用法: 主聊天那边在【小屋那一轮】会抓一张当前画面 (gardenRoomCaptureFrame),
+   *       原来这条只给 REST 用; 现在 Live 也能收到了。
+   *
+   * ⚠️ 只在调用方【真的给了图】的那一轮发 —— 每轮都发会把会话上下文撑爆。
+   */
+  function sendImage(client, dataUrl) {
+    try {
+      var m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/.exec(String(dataUrl || '').trim());
+      if (!m) {
+        logWarn('图片不是 data:image/...;base64 形式, 跳过');
+        return false;
+      }
+      var ok = client._send({
+        realtimeInput: {
+          image: { mimeType: m[1], data: m[2] }
+        }
+      });
+      if (ok) log('已推送画面 (realtimeInput.image, ' + Math.round(m[2].length * 0.75 / 1024) + 'KB)');
+      return !!ok;
+    } catch (e) {
+      logWarn('推图失败:', e && e.message);
+      return false;
+    }
+  }
+
   async function ensureSession(chatId, systemPrompt, keys, signal) {
     // 影院正连着 Live 就别去抢 —— 同一把 Key 同时只能一条连接, 抢了是两边都连不上。
     // (只读它一个 isReady(), 不碰影院那套代码)
@@ -296,36 +350,64 @@
       return S.client;
     }
 
-    // 换了聊天 / 连接死了 → 重建
+    // 换了聊天 / 连接死了 → 重建。
+    // 【断了接着聊】服务端给的存档点 (sessionResumption) 还作数的话, 先带上去试一次:
+    //   续上了 = 整段聊天记录都还在, 不用只重放最近 16 轮。
+    //   续不上 = 立刻退回"重放历史"的老路, 用户不会看到失败。
+    var wantHandle = (S.resumeHandle && S.resumeForChatId === (chatId || '')) ? S.resumeHandle : '';
+    // 换了聊天 → 旧存档点作废 (那是上一个聊天的上下文)
+    if (S.resumeForChatId && S.resumeForChatId !== (chatId || '')) {
+      S.resumeHandle = '';
+      S.resumeForChatId = '';
+    }
+    var modes = wantHandle ? ['resume', 'fresh'] : ['fresh'];
     closeSession('重建会话');
+    // ⚠️ 先把 chatId 写进去再连: 服务端可能在 setupComplete 前后就发来存档点,
+    //    那时候 onSessionResumption 要靠 S.chatId 才知道这个 handle 是哪个聊天的。
+    S.chatId = chatId || '';
 
     var lastErr = null;
-    for (var i = 0; i < keys.length; i++) {
-      if (signal && signal.aborted) throw abortError();
-      var key = keys[i];
-      var client = new window.LiveClient({
-        apiKey: key,
-        systemPrompt: systemPrompt
-      });
-      wireClient(client);
-      try {
-        await client.connect();
-        await waitForReady(client, READY_TIMEOUT_MS);
-        S.client = client;
-        S.key = key;
-        S.chatId = chatId || '';
-        S.promptSig = sig;
-        S.needCtxUpdate = false;      // 刚连上, setup 里送的就是最新的, 不用再推
-        S.createdPrompt = systemPrompt;
-        S._fresh = true;               // 新会话 → 这一轮要重放历史
-        log('会话已就绪 (key 尾号 ' + key.slice(-4) + ')');
-        return client;
-      } catch (e) {
-        lastErr = e;
-        logWarn('这条 Key 没连上:', e && e.message);
-        try { client.close('换 Key'); } catch (e2) { /* noop */ }
-        S.client = null;
-        S.key = '';
+    for (var mi = 0; mi < modes.length; mi++) {
+      var mode = modes[mi];
+      for (var i = 0; i < keys.length; i++) {
+        if (signal && signal.aborted) throw abortError();
+        var key = keys[i];
+        var client = new window.LiveClient({
+          apiKey: key,
+          systemPrompt: systemPrompt
+        });
+        wireClient(client);
+        if (mode === 'resume') client.setResumeHandle(wantHandle);
+        try {
+          await client.connect();
+          await waitForReady(client, READY_TIMEOUT_MS);
+          S.client = client;
+          S.key = key;
+          S.chatId = chatId || '';
+          S.promptSig = sig;
+          S.createdPrompt = systemPrompt;
+          S._fresh = (mode !== 'resume');   // 续上了就不用重放历史
+          // 续接回来时, 服务端手里还是【旧】设定 → 需要推一次新的
+          S.needCtxUpdate = (mode === 'resume');
+          if (mode === 'resume') {
+            log('✅ 存档点续接成功 —— 聊天记录全在, 不用重放');
+          } else {
+            log('会话已就绪 (key 尾号 ' + key.slice(-4) + ')');
+          }
+          return client;
+        } catch (e) {
+          lastErr = e;
+          if (mode === 'resume') {
+            logWarn('存档点续不上 (' + (e && e.message) + ') → 改重放最近 ' + MAX_REPLAY_TURNS + ' 轮');
+            wantHandle = '';
+            S.resumeHandle = '';
+            break;   // 别再拿同一个废 handle 试别的 Key, 直接进 fresh
+          }
+          logWarn('这条 Key 没连上:', e && e.message);
+          try { client.close('换 Key'); } catch (e2) { /* noop */ }
+          S.client = null;
+          S.key = '';
+        }
       }
     }
     // 全部 Key 都试过了: 给一句人话, 别只丢个 "WebSocket 连接错误"
@@ -382,6 +464,7 @@
    *   systemPrompt string        人物设定 + 全部提示词 (跟主 API 那份一样)
    *   messages     Array         跟主 API 发出去的那份 messages 一模一样
    *   apiKey       string        调用方手上那把 Key (中转站的 Key 连不上会自己换下一把)
+   *   image        string        可选, data:image/jpeg;base64,.... (小屋那一轮的当前画面)
    *   signal       AbortSignal   用户的「停止」
    *   onDelta      function      每收到一段字就调 (已经累计好的全文)
    * @returns {Promise<string>}
@@ -392,6 +475,7 @@
     var systemPrompt = String(p.systemPrompt || '');
     var messages = Array.isArray(p.messages) ? p.messages : [];
     var signal = p.signal || null;
+    var imageDataUrl = String(p.image || '');   // data:image/jpeg;base64,.... (小屋那一轮才有)
     S.onDelta = typeof p.onDelta === 'function' ? p.onDelta : null;
 
     if (!isEnabled()) throw new Error('Live 开关没开');
@@ -405,32 +489,73 @@
 
     var client = await ensureSession(chatId, systemPrompt, keys, signal);
 
-    // 提示词变了 → 用 contextUpdate 推给模型 (不重连)。
-    // 这一步必须排在 clientContent 前面: 官方保证 contextUpdate 与后续输入按顺序处理。
-    if (S.needCtxUpdate) {
-      sendContextUpdate(client, systemPrompt);
-      S.needCtxUpdate = false;
-    }
-
-    // 最后一轮用户说的话 (REST 那份 messages 的最后一条就是它)
+    // 顺序很重要 (官方保证按序处理): 画面 → 新设定 → 本轮发言
     var last = messages[messages.length - 1] || {};
     var lastText = textOf(last.content);
 
-    S.acc = '';
-    S.lastChunk = '';
+    var attempt = 0;
+    var usedCtx = false;
 
-    var turns;
-    if (S._fresh) {
-      // 新会话: 把之前的历史重放进去, 再发这一句 (否则模型不知道你们聊过什么)
-      var replay = toTurns(messages.slice(0, messages.length - 1));
-      if (replay.length > MAX_REPLAY_TURNS) replay = replay.slice(-MAX_REPLAY_TURNS);
-      turns = replay.concat([{ role: 'user', parts: [{ text: lastText || '(继续)' }] }]);
-      S._fresh = false;
-      log('新会话: 重放', replay.length, '轮 + 本轮');
-    } else {
-      turns = [{ role: 'user', parts: [{ text: lastText || '(继续)' }] }];
+    function buildTurns() {
+      if (S._fresh) {
+        // 新会话: 把之前的历史重放进去, 再发这一句 (否则模型不知道你们聊过什么)
+        var replay = toTurns(messages.slice(0, messages.length - 1));
+        if (replay.length > MAX_REPLAY_TURNS) replay = replay.slice(-MAX_REPLAY_TURNS);
+        S._fresh = false;
+        log('新会话: 重放', replay.length, '轮 + 本轮');
+        return replay.concat([{ role: 'user', parts: [{ text: lastText || '(继续)' }] }]);
+      }
+      return [{ role: 'user', parts: [{ text: lastText || '(继续)' }] }];
     }
 
+    function sendTurn() {
+      S.acc = '';
+      S.lastChunk = '';
+      S._firstAt = 0;
+      S._tSend = Date.now();
+
+      // ⚠️ 顺序很关键: 先把"等回复"的回调登记好, 再去发图/推设定/发本轮。
+      //    否则 contextUpdate 如果让服务端立刻掐连接, 那个错误会抢在登记之前到,
+      //    没人接 → 这一轮就干等到 150 秒超时。
+      return waitForTurn(client, function () {
+        if (imageDataUrl) sendImage(client, imageDataUrl);
+        usedCtx = false;
+        if (S.needCtxUpdate && !S.ctxUpdateBroken) {
+          sendContextUpdate(client, systemPrompt);
+          S.needCtxUpdate = false;
+          usedCtx = true;
+        }
+        return buildTurns();
+      }, signal);
+    }
+
+    return sendTurn().catch(function (err) {
+      // 🔴 推完 contextUpdate 紧接着这一轮就挂 —— 高度怀疑是 contextUpdate 把连接弄断了。
+      //    处理: 这个页面里不再推它(重连时 setup 里就带着最新设定, 不需要推), 重连重试这一轮。
+      if (usedCtx && attempt === 0) {
+        attempt = 1;
+        S.ctxUpdateBroken = true;
+        logWarn('推了 contextUpdate 之后这轮失败 (' + (err && err.message) + ') → 停用它, 重连重试');
+        try { closeSession('contextUpdate 失败'); } catch (e) { /* noop */ }
+        return ensureSession(chatId, systemPrompt, keys, signal).then(function (c2) {
+          client = c2;
+          return sendTurn();
+        });
+      }
+      // 连接级别的问题 → 下次重开, 别留着半死不活的会话
+      if (/断开|超时|连接|setup|goAway/i.test(String(err && err.message))) closeSession('出错过');
+      throw err;
+    }).then(function (text) {
+      touchIdle();
+      return text;
+    });
+  }
+
+  /**
+   * 登记"等回复", 然后才发本轮内容。
+   * @param {Function} prepare 返回本轮 turns; 可以在里面发图/推设定 (此时回调已登记好)
+   */
+  function waitForTurn(client, prepare, signal) {
     return new Promise(function (resolve, reject) {
       var settled = false;
       function done(fn, val) {
@@ -460,6 +585,7 @@
       if (signal && signal.addEventListener) signal.addEventListener('abort', onAbort, { once: true });
 
       try {
+        var turns = prepare();
         var sent = client._send({
           clientContent: { turns: turns, turnComplete: true }
         });
@@ -467,13 +593,6 @@
       } catch (e) {
         done(reject, new Error('Live 发送失败: ' + (e && e.message)));
       }
-    }).then(function (text) {
-      touchIdle();
-      return text;
-    }, function (err) {
-      // 连接级别的问题 → 下次重开, 别留着半死不活的会话
-      if (/断开|超时|连接|setup/i.test(String(err && err.message))) closeSession('出错过');
-      throw err;
     });
   }
 

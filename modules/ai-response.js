@@ -5571,11 +5571,24 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
             }
             appendMessage(placeholderMessage, chat);
 
+            // Live 也能看图: 小屋那一轮抓的画面 (上面 push 进 messagesPayload 的那个 image_url)
+            // 改成用 realtimeInput.image 推给 Live —— 否则 Live 只能靠文字猜你穿什么。
+            let liveImage = null;
+            try {
+              for (let i = messagesPayload.length - 1; i >= 0; i--) {
+                const c = messagesPayload[i] && messagesPayload[i].content;
+                if (!Array.isArray(c)) continue;
+                const img = c.find(p => p && p.type === 'image_url' && p.image_url && p.image_url.url);
+                if (img) { liveImage = img.image_url.url; break; }
+              }
+            } catch (e) { /* 取不到图就纯文字聊 */ }
+
             const liveText = await window.LiveChat.streamTurn({
               chatId: chat.id,
               apiKey: apiKey,
               systemPrompt: systemPrompt,
               messages: messagesPayload,
+              image: liveImage,
               signal: currentApiController.signal,
               onDelta: function (fullText) {
                 markRequestFirstChunk();

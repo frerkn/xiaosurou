@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#eadfce">
   <title>Room MCP Kit</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="room/room.css?v=pose12">
+  <link rel="stylesheet" href="room/room.css?v=pose14">
 </head>
 <body>
   <div class="room-app" data-room-milestone="public-preview">
@@ -31,6 +31,8 @@
 
         <div class="room-game-frame">
           <div id="room-game" class="room-game" role="img" aria-label="Room 像素场景"></div>
+          <!-- 头顶气泡层 (DOM 版, 2026-12-29): 字固定大小 + 可滚动 + 不截断 -->
+          <div id="room-speech-layer" class="room-speech-layer" aria-live="polite"></div>
           <div id="room-loading" class="room-loading" aria-live="polite">正在进入房间…</div>
           <div id="room-actions" class="room-actions" aria-live="polite" hidden></div>
           <!-- 「我的人物」入口 (2026-12-09): 画面右上角的齿轮。
@@ -157,6 +159,10 @@
        AI 的话从 AI 头顶冒)。消息走 parent.postMessage 给 330 宿主,
        宿主写进主聊天历史再叫 AI 回来。 -->
   <script src="room/room-chat.js?v=0.2.0"></script>
+  <!-- 2026-12-29: 头顶气泡的 DOM 版 —— 字号固定不缩小、框更大、字多了能上下滑、不截断。
+       以前 Phaser 画的那个是"世界坐标里的方块", 长回复会被缩到 18px 再被相机缩一遍,
+       又小又糊, 用户原话「基本上看不清说了什么, 要退出去主聊天框看」。 -->
+  <script src="room/room-speech-dom.js?v=1.0.0"></script>
   <!-- 2026-12-24: 院子夜间模式 —— 18:00 ~ 次日 06:00 自动把院子换成夜景
        (地面 tint + 用户画的夜景墙, 月亮星星都在那张图里), 并点亮两盏路灯的暖光晕。
        2026-12-25: 同一套时间里, 房子里的【卧室窗户】和【客厅落地门】也叠夜色遮罩变黑
