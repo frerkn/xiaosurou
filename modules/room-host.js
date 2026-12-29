@@ -1088,6 +1088,35 @@
     capture: 1 };
 
   function requestCommand(cmd, timeoutMs) {
+    // 🔴 2026-12-29 (第三轮): 【总闸】用户在镇上, 而被命令的人还在屋里 →
+    //   任何路径发来的 move 都【先把他搬进镇】, 再投给小镇。
+    //
+    //   用户原话:「你要把宠物一起修哦, 我刚才在镇上隔空喊AI男娃, 男娃进来了, 宠物进不来」
+    //   +「关键不止要隔空, 还要他们自己能自主进去」
+    //
+    //   【为什么放在这里】以前每条路各判一次跨区 (规则层 / 猫的巡视 / AI 自己写的
+    //   room_action) —— 漏一条就是「他一动不动」, 而且【静默失败】, 用户只会觉得
+    //   「他没理我」。放在这个唯一入口上, 三条路一起通, 以后加新路也不用再补。
+    //
+    //   ⚠️ 不会递归: bringToTown → travelCharacterAcrossZones 发的是 travelAcrossZones,
+    //      不是 move。
+    if (cmd && cmd.kind === 'move' && !cmd._crossedToTown) {
+      var whoId = cmd.who === 'pet' ? 'pet' : 'companion';
+      if (userInTown() && townReady() && zoneOf(whoId) !== 'town') {
+        return (async function () {
+          var brought = await bringToTown(whoId);
+          if (!brought || !brought.ok) {
+            return { ok: false, error: (brought && brought.error) || 'cross_to_town_failed' };
+          }
+          // ⚠️ 打标记再递归: 万一搬完状态没立刻更新 (zoneOf 还是 'house'),
+          //   不加这个标记就会【自己套自己】—— 无限递归。
+          var again = {};
+          for (var k in cmd) { if (Object.prototype.hasOwnProperty.call(cmd, k)) again[k] = cmd[k]; }
+          again._crossedToTown = true;
+          return requestCommand(again, timeoutMs);
+        })();
+      }
+    }
     // 🔴 2026-12-29 修正: 转发的前提是【用户当前正面对着小镇】, 不是【小镇开着】。
     //
     //   老代码只判 MushroomTownHost.isReady() (小镇活着且桥通了) —— 而注释里
@@ -1279,6 +1308,47 @@
       && typeof global.mushroomTownRequest === 'function');
   }
 
+  /**
+   * 小镇地点的【静态兜底表】(2026-12-29)。
+   *
+   * 【为什么需要】用户 2026-12-29 原话:
+   *   「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?
+   *     告诉他们让他们腿儿着去吧, 他们说提示词里没有坐标, 不知道怎么能进蘑菇小镇」
+   *
+   *   真根因: 小镇 iframe 是【懒加载】的 —— 用户没点过花拱门 → iframe 还不存在
+   *   → townReady() = false → cachedTownState = null → 「小镇那一段提示词」整个不出现
+   *   → AI 脑子里【根本没有这个地方】, 只能回「提示词里没有坐标」。
+   *   而且 recognizeCompanionCommand 也用 townReady() 当门 → 用户说「去小镇玩」也不认。
+   *
+   * 【怎么用】小镇活着的时候【一律用小镇自己报的那份】(带 ready / 坐标, 权威);
+   *   这份只在小镇还没加载时兜底 —— 让它「知道有这个地方、知道有哪些地点、知道怎么去」。
+   *
+   * ⚠️ 这份表【必须跟 mushroom-town/town.js 的 PLACES 对得上】(id + 中文名)。
+   *   改了 town.js 的 PLACES 忘了这里 → 提示词里会少一个地点。
+   *   探针 _reports/probe_town_bring.mjs 拿两边的 id 对账, 漂了会红。
+   */
+  var TOWN_PLACES_STATIC = [
+    { id: 'tarot', name: '占卜屋' },
+    { id: 'bakery', name: '烘焙坊' },
+    { id: 'travel', name: '旅行社' },
+    { id: 'adventure', name: '冒险馆' },
+    { id: 'candy', name: '糖果屋' },
+    { id: 'candytree', name: '糖果树屋' },
+    { id: 'playground', name: '游乐场' }
+  ];
+
+  /**
+   * 小镇地点表 —— 【小镇报的优先, 静态表兜底】。
+   *
+   * 提示词 / 认地名 / 播报地名 三处都走这里, 这样「小镇还没加载」和「小镇开着」
+   * 两种情况对 AI 来说是同一套说法, 不会出现「开着就认得、没开就不认得」。
+   */
+  function townPlaces() {
+    var live = (cachedTownState && cachedTownState.places) || [];
+    if (live.length) return live;
+    return TOWN_PLACES_STATIC;
+  }
+
   /** 从小镇拉一次 state。拉不到就清空 (小镇关了就别留旧数据)。 */
   async function refreshTownState() {
     if (!townReady()) {
@@ -1335,7 +1405,10 @@
    * @returns {string} 小镇关着 / 拉不到 → 空串 (那这一段就整个不出现)
    */
   function formatTownStatus(townState, who, selfInTown) {
-    var places = (townState && townState.places) || [];
+    // 2026-12-29: 小镇【还没加载过】时也要有这一段 (用静态兜底表) ——
+    //   否则 AI 完全不知道小镇存在 (用户原话「他们说提示词里没有坐标」)。
+    var places = ((townState && townState.places) || []).length
+      ? townState.places : TOWN_PLACES_STATIC;
     if (!places.length) return '';
     var inTown = selfInTown === undefined ? true : !!selfInTown;
     var lines = [];
@@ -1348,14 +1421,21 @@
       //   否则它以为自己已经在镇上了 (以前那句「你人现在在蘑菇小镇」就是这么来的)。
       lines.push('- 你**人现在在屋子里** (下面写的那间屋就是你所在的房间)。');
       lines.push('- 蘑菇小镇在你家花园的花拱门外 —— 你**能走过去**, 那边有这些地方:');
+      // 🔴 2026-12-29: 这一句是关键 —— 以前只说「你能走过去」, 没说【怎么过去】,
+      //   AI 就以为要坐标 / 要用户带, 于是回「提示词里没有坐标, 不知道怎么进小镇」。
+      lines.push('- **不用坐标、也不用谁带你**: 在屋里挑一个下面的地点走出去, 你就会从花拱门自动走进小镇');
+      lines.push('  (走到门口、在镇上溜一圈、顺路说句话, 都算这一轮的事)。');
     }
     lines.push('- 镇上是露天的, 只能走到房子**门口**, 进不了屋子里面。');
     lines.push('- 镇上的地点:');
     for (var i = 0; i < places.length; i++) {
       var p = places[i];
       if (!p || !p.id) continue;
-      lines.push('  · ' + (p.name || p.id) + '（' + p.id + '）'
-        + (p.ready ? ' —— 开着, 到门口就能进' : ' —— 还没开张, 只能到门口看看'));
+      // 静态兜底表没有 ready → 别写「还没开张」骗人。
+      var readyBit = (typeof p.ready === 'boolean')
+        ? (p.ready ? ' —— 开着, 到门口就能进' : ' —— 还没开张, 只能到门口看看')
+        : '';
+      lines.push('  · ' + (p.name || p.id) + '（' + p.id + '）' + readyBit);
     }
     var chars = (townState && townState.characters) || [];
     for (var c = 0; c < chars.length; c++) {
@@ -1366,9 +1446,18 @@
     }
     if (who === 'pet') {
       lines.push('- 想换地方就自己走过去; 家里人让你去哪个地点, 你就走到那个地点的门口。');
+      if (!inTown) {
+        lines.push('- 主人在镇上喊你「过来」, 你会自己从花拱门走进小镇 —— 不用等谁带你。');
+      }
     } else {
       lines.push('- 走过去用这个指令 (place_id 只能用上面列出来的这几个, 别自己编):');
       lines.push('  {"type":"room_action","action":"move","target":{"kind":"place","place_id":"tarot"}}');
+      if (!inTown) {
+        // 🔴 2026-12-29: 用户「告诉他们让他们腿儿着去吧, 他们说提示词里没有坐标」——
+        //   缺的就是这一句: 在屋里发这条指令 = 自动从花拱门走进去。
+        lines.push('- ⚠️ 你现在在屋里也一样发这条: 会**自动从花拱门走进小镇**, 不用坐标、不用谁带你。');
+        lines.push('  只想进镇、还没想好去哪个地点的话, 挑最近的那一个 (占卜屋 / 糖果树屋) 就行。');
+      }
       lines.push('- ⚠️ 小镇里没有「用家具 / 换房间」这两回事 (use / enter 在镇上没用)。');
     }
     return lines.join('\n');
@@ -1376,7 +1465,9 @@
 
   /** 镇上地点 id → 中文名 (播报「走到占卜屋门口」要用)。 */
   function townPlaceName(id) {
-    var list = (cachedTownState && cachedTownState.places) || [];
+    // 2026-12-29: 走 townPlaces() —— 小镇还没加载过时用静态兜底表,
+    //   不然「走到糖果屋门口」会播报成光秃秃的 id。
+    var list = townPlaces();
     for (var i = 0; i < list.length; i++) {
       if (list[i] && list[i].id === id) return list[i].name || id;
     }
@@ -2247,9 +2338,36 @@
     { id: 'bakery', name: '烘焙坊', words: ['烘焙坊', '面包房', '面包店', '烘焙'] },
     { id: 'travel', name: '旅行社', words: ['旅行社', '旅行'] },
     { id: 'adventure', name: '冒险馆', words: ['冒险馆', '冒险'] },
+    // 2026-12-29: 糖果树屋 (candytree) 是另一个窗新加的, 这张词表原来漏了它
+    //   → 用户说「去糖果树屋」认不出来 (只能认 candy 的「糖果屋」)。
+    //   ⚠️ town.js 里 candy 和 candytree 的 name 都叫「糖果屋」(重名),
+    //     所以这里给树屋单独的叫法「糖果树屋 / 树屋」, 别跟糖果屋抢词。
+    { id: 'candytree', name: '糖果树屋', words: ['糖果树屋', '树屋', '糖果树'] },
     { id: 'candy', name: '糖果屋', words: ['糖果屋', '糖果'] },
     { id: 'playground', name: '游乐场', words: ['游乐场', '乐园', '城堡'] }
   ];
+
+  /**
+   * 「去小镇 / 进镇 / 走花拱门出去」—— 【不带具体地点】的进镇说法 (2026-12-29)。
+   *
+   * 【为什么需要】用户原话:「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?」
+   *   以前只认「去占卜屋 / 去糖果屋」这种【带地点名】的说法 ——
+   *   用户说「去小镇玩」「进镇逛逛」→ 一个地点都没有 → 规则层返回 null → 谁也不动。
+   *
+   * ⚠️ 只认【动词 + 小镇/镇上/花拱门】贴着的说法, 别把「小镇今天好漂亮」当命令。
+   */
+  var COMPANION_TOWN_ENTER_WORDS = /(小镇|镇上|蘑菇镇|花拱门|拱门)/;
+  var COMPANION_TOWN_ENTER_VERB = /(去|到|进|走进|走过去|过去|逛逛|溜达|溜一圈|玩)/;
+
+  /**
+   * 「你们 / 一起 / 都」—— 这句话是不是在叫【不止一个人】(2026-12-29)。
+   *
+   * 用户原话:「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?」
+   *   以前用户说「你们一起过来」→ 只有男娃收到命令, 猫那条路只在用户 @猫 时才走
+   *   → 用户在镇上左等右等, 猫还在屋里。
+   *   → 现在男娃这条命令带 alsoPet, 执行层顺手把猫也搬过来。
+   */
+  var COMPANION_TOGETHER_WORDS = /(你们|一块儿|一块|一起|都来|都过来|大家都|俩都|两个都|带上)/;
 
   /**
    * 在句子里找小镇地点 —— 按【出现位置】取最靠前的一个。
@@ -2407,10 +2525,24 @@
     //       · AI 已经在镇上 → 直接在镇上走
     //       · AI 还在屋里 → 先把他搬到镇上, 再走
     //     (否则命令投给小镇, 小镇判「他不在镇上」→ 走不动。)
-    if (townReady()) {
+    //
+    //   🔴 2026-12-29 (第二轮): 门从 townReady() 改成 townPlaces() ——
+    //     小镇是懒加载的, 用户没点过花拱门时 townReady()=false →
+    //     用户说「去糖果屋」也认不出来 (他原话「发现不知道怎么去」)。
+    //     现在用 townPlaces() (小镇报的优先, 静态表兜底), 没加载过也认。
+    if (townPlaces().length) {
       var townHit = findTownPlaceWord(body);
       if (townHit && COMPANION_GO_WORDS.test(body)) {
         return { kind: 'move', placeId: townHit.id, label: '去' + townHit.name };
+      }
+      // 1.5 「去小镇 / 进镇逛逛」—— 不带具体地点, 只是要进镇
+      //   (地点名优先: 「去小镇的糖果屋」走上面那条, 会真的走到糖果屋门口)
+      if (COMPANION_TOWN_ENTER_WORDS.test(body) && COMPANION_TOWN_ENTER_VERB.test(body)) {
+        return {
+          kind: 'enterTown',
+          label: '去小镇',
+          alsoPet: COMPANION_TOGETHER_WORDS.test(body),
+        };
       }
     }
 
@@ -2430,7 +2562,12 @@
       var townCome = (COMPANION_COME_WORDS.test(body) || COMPANION_EXIT_WORDS.test(body))
         && !findCompanionRoomWords(body).length;
       if (townCome) {
-        return { kind: 'moveToOwner', label: '到你那儿' };
+        return {
+          kind: 'moveToOwner',
+          label: '到你那儿',
+          // 2026-12-29: 「你们一起过来」→ 猫也一起搬过来 (见 COMPANION_TOGETHER_WORDS)
+          alsoPet: COMPANION_TOGETHER_WORDS.test(body),
+        };
       }
     }
     if (COMPANION_COME_WORDS.test(body)) {
@@ -2825,16 +2962,81 @@
   }
 
   /**
+   * 把某个角色弄到小镇上 —— 【还在屋里就先跨区搬过去】(2026-12-29)。
+   *
+   * 【为什么要有】用户原话:「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?」
+   *   「过来 / 一起过来 / 去小镇」这些话, 人都还在屋里 —— 直接发小镇命令,
+   *   小镇判「这个角色不在镇上」→ fail('actor_not_in_town') → 一动不动,
+   *   而且是【静默失败】(用户看到的只是「他没理我」)。
+   *
+   *   ⚠️ 搬完屋里就不留他了 (record.room = 'mushroomTown' → 2D 自动不画他)
+   *      —— 这就是「一个世界一个坐标」: 他只有一份位置。
+   *
+   * @param {string} characterId 'companion' | 'pet'
+   * @returns {Promise<{ok:boolean, crossed?:boolean, error?:string}>}
+   */
+  async function bringToTown(characterId) {
+    var zone = 'house';
+    try { zone = zoneOf(characterId); } catch (e) { zone = 'house'; }
+    if (zone === 'town') return { ok: true, crossed: false };
+
+    // 🔴 2026-12-29: 搬之前先确保小镇【已经加载好】——
+    //   用户从没点过花拱门时 iframe 还不存在, 这时候搬过去:
+    //   2D 那边 record.room='mushroomTown' 会把屋里的人抹掉, 小镇那边又接不住
+    //   → 人凭空消失。所以先后台预加载 (不摆到用户面前), 等它 ready。
+    if (!townReady()) {
+      try {
+        if (typeof global.preloadMushroomTown === 'function') global.preloadMushroomTown();
+      } catch (e) { /* ignore */ }
+      var waited = 0;
+      while (!townReady() && waited < 12000) {
+        await new Promise(function (r) { setTimeout(r, 250); });
+        waited += 250;
+      }
+      if (!townReady()) {
+        return { ok: false, crossed: false, error: 'town_not_ready' };
+      }
+    }
+
+    var crossed = null;
+    try {
+      crossed = await travelCharacterAcrossZones(characterId, 'mushroomTown');
+    } catch (e) {
+      return { ok: false, crossed: false, error: String((e && e.message) || e) };
+    }
+    if (!crossed || !crossed.ok) {
+      return { ok: false, crossed: false, error: (crossed && crossed.error) || 'cross_to_town_failed' };
+    }
+    return { ok: true, crossed: true };
+  }
+
+  /**
    * 执行一条用户直接下的命令 (规则认出来的)。
    *   · { kind:'enter', roomId, label }              —— 2D 小屋换房 (老规矩)
    *   · { kind:'move', placeId, label }              —— 小镇里走到某个地点 (2026-12-28)
-   *   · { kind:'moveToOwner', label }                —— 小镇里走到用户身边 (2026-12-28)
+   *   · { kind:'moveToOwner', label, alsoPet }        —— 小镇里走到用户身边 (2026-12-28)
+   *   · { kind:'enterTown', label, alsoPet }          —— 进小镇 (不带具体地点, 2026-12-29)
    *   · { kind:'leaveTown', label }                  —— 回花园 (关掉小镇)
    */
   async function runCompanionCommand(cmd) {
     // ---- 小镇: 走到用户身边 ----
     if (cmd && cmd.kind === 'moveToOwner') {
       try {
+        // 🔴 2026-12-29 (第二轮): 用户在镇上喊「过来」, 人还在屋里 →
+        //   先跨区搬进镇, 再让他走到用户身边。
+        //   不搬的话: 命令投给小镇, 小镇判「他不在镇上」→ 人一动不动 (还是静默的)。
+        if (!userInTown()) {
+          // 用户其实在屋里 → 走 2D 那条「过来」(他可能在别的房间)
+          return await runCompanionCommand({ kind: 'enter', toOwner: true, label: cmd.label || '到你那儿' });
+        }
+        var cameOk = await bringToTown('companion');
+        if (!cameOk.ok) {
+          console.warn('[花园小屋] 他没能走进小镇:', JSON.stringify(cameOk));
+          notifyRoom('他没能走进小镇 —— 现在在' + (ROOM_LABELS[worldPlacement.companion.room] || '屋里') + '。');
+          return cameOk;
+        }
+        if (cameOk.crossed) console.log('[花园小屋] 他从屋里走进小镇了 (用户喊他过来)');
+
         var or = await requestCommand({
           kind: 'move',
           who: 'companion',
@@ -2843,6 +3045,19 @@
         if (!(or && or.ok)) {
           console.warn('[花园小屋] 没能走到用户身边:', JSON.stringify(or));
           notifyRoom('他没能走到你身边。');
+        }
+        // 2026-12-29: 「你们一起过来」→ 猫也一起 (它那条路只在用户 @猫 时才走)
+        if (cmd.alsoPet) {
+          var petCame = await bringToTown('pet');
+          if (petCame.ok && petCame.crossed) {
+            console.log('[花园小屋] 猫也跟着走进小镇了');
+            await requestCommand({
+              kind: 'move', who: 'pet',
+              target: { kind: 'character', character_id: 'owner' }
+            }, 25000).catch(function () { /* ignore */ });
+          } else if (!petCame.ok) {
+            console.warn('[花园小屋] 猫没能走进小镇:', JSON.stringify(petCame));
+          }
         }
         refreshContext();
         return or;
@@ -2870,6 +3085,36 @@
         return null;
       }
     }
+    // ---- 小镇: 进镇 (不带具体地点, 2026-12-29) ----
+    //
+    //   用户原话:「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?」
+    //   以前只认「去占卜屋」这种带地点名的说法 → 「去小镇玩」谁也不动。
+    //   现在: 搬进镇就行 (不用挑地点), 顺带可以带上猫。
+    if (cmd && cmd.kind === 'enterTown') {
+      try {
+        var entered = await bringToTown('companion');
+        if (!entered.ok) {
+          console.warn('[花园小屋] 他没能走进小镇:', JSON.stringify(entered));
+          notifyRoom('他没能走进小镇。');
+          return entered;
+        }
+        console.log('[花园小屋] 他走进小镇了', entered.crossed ? '(从屋里)' : '(本来就在镇上)');
+        if (cmd.alsoPet) {
+          var petIn = await bringToTown('pet');
+          if (petIn.ok) {
+            console.log('[花园小屋] 猫也一起进镇了', petIn.crossed ? '(从屋里)' : '(本来就在镇上)');
+          } else {
+            console.warn('[花园小屋] 猫没能进镇:', JSON.stringify(petIn));
+          }
+        }
+        refreshContext();
+        return { ok: true, crossed: entered.crossed };
+      } catch (e) {
+        console.warn('[花园小屋] 进小镇出错:', (e && e.message) || e);
+        notifyRoom('进小镇这条路这会儿走不通。');
+        return null;
+      }
+    }
     // ---- 小镇: 走到某个地点门口 (走的是小镇命令通道的 move) ----
     //
     //   🔴 2026-12-29: AI 还在屋里时, 得先把他【搬到镇上】再走。
@@ -2878,15 +3123,14 @@
     //   —— 这就是「一个世界一个坐标」: 他只有一份位置。
     if (cmd && cmd.kind === 'move' && cmd.placeId) {
       try {
-        // ① 他在不在镇上?
-        var zone = zoneOf('companion');
-        if (zone !== 'town') {
-          var crossed = await travelCharacterAcrossZones('companion', 'mushroomTown');
-          if (!crossed || !crossed.ok) {
-            console.warn('[花园小屋] 他没能走进小镇:', JSON.stringify(crossed));
-            notifyRoom('他没能走进小镇。');
-            return crossed || { ok: false, error: 'cross_to_town_failed' };
-          }
+        // ① 他在不在镇上? (统一走 bringToTown —— 跟「过来」/「进镇」同一条路)
+        var crossed = await bringToTown('companion');
+        if (!crossed.ok) {
+          console.warn('[花园小屋] 他没能走进小镇:', JSON.stringify(crossed));
+          notifyRoom('他没能走进小镇。');
+          return crossed;
+        }
+        if (crossed.crossed) {
           console.log('[花园小屋] 他从屋里走到了镇上, 现在去' + (cmd.label || '那儿'));
         }
         // ② 在镇上走过去
@@ -3116,6 +3360,18 @@
     if (!frame) return { ok: false, error: 'room_not_open' };
     var sent = postToFrame({ type: 'room:command', id: Date.now(), cmd: cmd || {} });
     return sent ? { ok: true } : { ok: false, error: 'post_failed' };
+  };
+
+  /**
+   * 执行一条【规则认出来的】命令 (moveToOwner / enterTown / move+placeId / enter)。
+   *
+   * ⚠️ 跟上面的 gardenRoomCommand 【不是一回事】:
+   *   gardenRoomCommand = 把原始 cmd 塞进 2D 沙盒 (火而忘, 不认跨区);
+   *   这个 = 走 runCompanionCommand (会先跨区搬人 / 带猫 / 播报失败)。
+   *   2026-12-29 加导出: 探针要能验「过来 / 去小镇」真的把人搬进镇了。
+   */
+  global.gardenRoomRunCompanionCommand = function (cmd) {
+    return runCompanionCommand(cmd);
   };
 
   /** 同上, 但等小屋里真的执行完 (拿到结果)。 */
@@ -3504,6 +3760,11 @@
    */
   global.gardenRoomTownStatus = function () { return cachedTownState; };
   /**
+   * 小镇地点表 (2026-12-29) —— 小镇报的优先, 静态表兜底。
+   *   猫的 townPlaceList() 用同一份 (两边不能各写一套, 否则「男娃认得、猫不认得」)。
+   */
+  global.gardenRoomTownPlaces = function () { return townPlaces(); };
+  /**
    * 小镇那一段提示词 (who: 'companion' | 'pet') —— 猫那份用 'pet'。
    * 2026-12-29: 第三个参数传「AI 自己现在在不在镇上」——
    *   小镇开着 ≠ AI 在镇上 (小镇常驻后台以后这两件事彻底分开了)。
@@ -3537,6 +3798,11 @@
   global.gardenRoomZoneOf = zoneOf;
   global.gardenRoomSyncWorldPlacement = syncWorldPlacement;
   global.gardenRoomTravelAcrossZones = travelCharacterAcrossZones;
+  /**
+   * 2026-12-29: 把某个角色【弄到小镇上】—— 还在屋里就先跨区搬, 并且会先确保小镇已加载。
+   *   AI 自主巡视 / 用户喊人 都走这一个门 (别各自再写一套跨区)。
+   */
+  global.gardenRoomBringToTown = bringToTown;
   /** 用户此刻是不是正面对着小镇 (人在这镇上) —— 「小镇开着」不等于这个。 */
   global.gardenRoomUserInTown = userInTown;
   /** 提示词拼装本体 (探针用 —— 真机上 describe 来自 2D 沙盒, 探针里得自己喂一份)。 */

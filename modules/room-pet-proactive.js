@@ -372,11 +372,19 @@
   }
 
   /**
-   * 蘑菇小镇的地点清单 (读 room-host 缓存的那一份)。
-   * 镇子关着 → 空数组 (所有小镇相关的分支就整个不走)。
+   * 蘑菇小镇的地点清单 (读 room-host 那一份)。
+   *
+   * 2026-12-29: 改读 `gardenRoomTownPlaces()` —— 它【小镇报的优先、静态表兜底】。
+   *   以前读 gardenRoomTownStatus() (小镇缓存的 state), 小镇没被打开过时它是 null
+   *   → 猫完全不认得镇上的地点 (用户原话「发现不知道怎么去」)。
+   *   跟男娃共用同一份表, 两边不能各写一套。
    */
   function townPlaceList() {
     try {
+      if (typeof window.gardenRoomTownPlaces === 'function') {
+        var list = window.gardenRoomTownPlaces();
+        return Array.isArray(list) ? list.filter(function (p) { return p && p.id; }) : [];
+      }
       if (typeof window.gardenRoomTownStatus !== 'function') return [];
       var st = window.gardenRoomTownStatus();
       return (st && Array.isArray(st.places)) ? st.places.filter(function (p) {
@@ -591,20 +599,35 @@
       }
     } catch (e) { /* 认不出就当没有, 走老逻辑 */ }
 
-    // ⓪.5 【猫自己在镇上】+ 「过来 / 到这儿来」→ 走到用户身边 (2026-12-28)
+    // ⓪.5 「过来 / 到这儿来」→ 走到用户身边 (2026-12-28)
     //   2D 那条 petTravel(主人的房间) 在镇上没反应 (小镇回 single_space),
     //   所以镇上直接发 move(character owner) —— 用户看得见它走过来。
+    //
     //   🔴 2026-12-29: 判定条件从「小镇开着」改成「【猫自己在镇上】」——
     //   小镇现在是常驻后台的, 「开着」不等于「猫在那儿」。
     //   老条件下: 用户在客厅喊猫, 猫明明在客厅, 命令却被派到镇上 → 猫不动
     //   (用户原话「我在客厅喊, 会投到小镇上?」)。
+    //
+    //   🔴 2026-12-29 (第二轮): 还要认【用户在镇上、猫在屋里】这种情况 ——
+    //   用户原话「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?
+    //     我自己一个人点蘑菇小镇, 他们也不在」
+    //   老条件下这里落到下面 ① → 发出 petTravel(state.scene.id = 花园)
+    //   → 猫被送到 2D 花园, 可用户正看着小镇 → 等于没来。
+    //   → 现在只要【用户正面对着小镇】, 「过来」就走 moveOwner,
+    //     由 runPetCommand 先跨区把猫搬进镇 (跟男娃同一条路)。
     try {
       var petInTown = !!(state && state.characters
         && state.characters.some(function (c) { return c && c.id === 'pet' && c.current_room === 'mushroomTown'; }));
       if (!petInTown && typeof window.gardenRoomZoneOf === 'function') {
         petInTown = window.gardenRoomZoneOf('pet') === 'town';
       }
-      if (petInTown && PET_COME_WORDS.test(body)) {
+      var userFacingTown = false;
+      try {
+        if (typeof window.gardenRoomUserInTown === 'function') {
+          userFacingTown = !!window.gardenRoomUserInTown();
+        }
+      } catch (e2) { userFacingTown = false; }
+      if ((petInTown || userFacingTown) && PET_COME_WORDS.test(body)) {
         return { kind: 'moveOwner', label: '到你那儿' };
       }
     } catch (e) { /* 认不出就当没有 */ }
@@ -787,7 +810,23 @@
     if (!cmd) return null;
     try {
       // ---- 小镇: 走到用户身边 (2026-12-28) ----
+      //
+      //   🔴 2026-12-29 (第二轮): 猫还在屋里时【先跨区搬进镇】再走。
+      //   不搬的话: 命令投给小镇, 小镇判「这个角色不在镇上」→ 猫一动不动 (还是静默的)。
+      //   用户原话:「我自己一个人点蘑菇小镇, 他们也不在」
       if (cmd.kind === 'moveOwner') {
+        var petZone = '';
+        try {
+          if (typeof window.gardenRoomZoneOf === 'function') petZone = window.gardenRoomZoneOf('pet');
+        } catch (e0) { petZone = ''; }
+        if (petZone && petZone !== 'town' && typeof window.gardenRoomTravelAcrossZones === 'function') {
+          var petCrossed = await window.gardenRoomTravelAcrossZones('pet', 'mushroomTown');
+          console.log('[花园小屋·猫] 它从屋里走进小镇:', JSON.stringify(petCrossed));
+          if (!petCrossed || !petCrossed.ok) {
+            console.warn('[花园小屋·猫] 它没能走进小镇:', JSON.stringify(petCrossed));
+            return petCrossed || { ok: false, error: 'cross_to_town_failed' };
+          }
+        }
         var mo = await window.gardenRoomRequest({
           kind: 'move',
           who: 'pet',
@@ -799,6 +838,18 @@
       // ---- 小镇: 走到某个地点门口 (2026-12-28) ----
       //   move 在白名单里 → room-host 会转给小镇; who:'pet' 让它走猫那只小人。
       if (cmd.kind === 'movePlace' && cmd.placeId) {
+        // 同样: 还在屋里就先搬进镇 (跟男娃那条 move+placeId 一个道理)
+        var mpZone = '';
+        try {
+          if (typeof window.gardenRoomZoneOf === 'function') mpZone = window.gardenRoomZoneOf('pet');
+        } catch (e3) { mpZone = ''; }
+        if (mpZone && mpZone !== 'town' && typeof window.gardenRoomTravelAcrossZones === 'function') {
+          var mpCrossed = await window.gardenRoomTravelAcrossZones('pet', 'mushroomTown');
+          if (!mpCrossed || !mpCrossed.ok) {
+            console.warn('[花园小屋·猫] 它没能走进小镇:', JSON.stringify(mpCrossed));
+            return mpCrossed || { ok: false, error: 'cross_to_town_failed' };
+          }
+        }
         var mp = await window.gardenRoomRequest({
           kind: 'move',
           who: 'pet',
@@ -981,13 +1032,37 @@
     out.fromRoom = petRoom;
     out.roomId = petRoom;
 
-    // ⓪ 小镇开着 → 猫人就在镇上, 「换房」这条路在镇上没意义 (petTravel 会回 single_space)。
-    //   2026-12-28 用户:「后台巡视也加入这些地点」—— 巡视改成带它去镇上某个地点走一趟,
-    //   走不成 (例如它这会儿在屋里) 就落到下面老逻辑。
+    // ⓪ 小镇 —— 自己走进镇上某个地点 (2026-12-28 加, 2026-12-29 修好)
+    //
+    //   用户 2026-12-29:「关键不止要隔空, 还要他们自己能自主进去」
+    //
+    //   🔴 两个坑:
+    //   ① 以前这里直接发 move —— 猫还在屋里时小镇判 actor_not_in_town → 永远进不去
+    //      (它自己溜达不进去, 只有用户喊才进得来)。现在先 bringToTown 再走。
+    //   ② 以前只在「小镇开着」时才走这个分支; 现在 townPlaceList() 有静态兜底表
+    //      → 每轮都会命中 → 猫会【每轮都往镇上跑】然后一直住在镇上。
+    //      → 加个概率: 已经在镇上就多半留在镇上(换个地点), 在屋里就偶尔自己溜进去。
+    var petInTownNow = false;
+    try {
+      if (typeof window.gardenRoomZoneOf === 'function') {
+        petInTownNow = window.gardenRoomZoneOf('pet') === 'town';
+      }
+    } catch (e0) { petInTownNow = false; }
     var townPlaces = townPlaceList();
-    if (townPlaces.length) {
+    var goTown = townPlaces.length
+      && (petInTownNow ? Math.random() < 0.6 : Math.random() < 0.3);
+    if (goTown) {
       var pick = townPlaces[Math.floor(Math.random() * townPlaces.length)];
       try {
+        // 先确保它人在镇上 (在屋里就自己从花拱门走进去; 小镇没加载会先后台加载)
+        if (!petInTownNow && typeof window.gardenRoomBringToTown === 'function') {
+          var petIn = await window.gardenRoomBringToTown('pet');
+          if (!petIn || !petIn.ok) {
+            console.warn('[花园小屋·猫] 它自己没能走进小镇:', JSON.stringify(petIn));
+            throw new Error('cross_failed');
+          }
+          console.log('[花园小屋·猫] 它自己走进了蘑菇小镇 (自主巡视)');
+        }
         var tm = await window.gardenRoomRequest({
           kind: 'move',
           who: 'pet',
@@ -1002,6 +1077,35 @@
           return out;
         }
       } catch (e) { /* 走不成 → 下面就地溜达 */ }
+    }
+
+    // ⓪.5 【在镇上 → 自己走回屋里】(2026-12-29)
+    //
+    //   【为什么必须】`RoomServiceClient.travelPet` 对「人在镇上的猫」是【拒绝】的
+    //   (actor_in_town, 防止屋里出现第二只猫) —— 所以猫一旦进镇,
+    //   走「换房」这条路【永远回不来】。用户 2026-12-29 要的是「他们自己能自主进去」,
+    //   反过来说也得能自己出来, 不然它就永远住在镇上、屋里再也没猫了。
+    //
+    //   ⚠️ 这里必须走 travelAcrossZones (跨区), 不是 petTravel (换房)。
+    if (petInTownNow && typeof window.gardenRoomTravelAcrossZones === 'function') {
+      var backRooms = [];
+      if (houseMap && houseMap.length) {
+        for (var bi = 0; bi < houseMap.length; bi += 1) {
+          if (houseMap[bi] && houseMap[bi].roomId) backRooms.push(houseMap[bi].roomId);
+        }
+      }
+      if (!backRooms.length) backRooms = ROOMS.slice();
+      var backRoom = backRooms.length ? backRooms[Math.floor(Math.random() * backRooms.length)] : 'home';
+      try {
+        var backR = await window.gardenRoomTravelAcrossZones('pet', backRoom);
+        if (backR && backR.ok) {
+          out.ok = true;
+          out.action = 'back-home';
+          out.roomId = backRoom;
+          console.log('[花园小屋·猫] 它自己从镇上走回屋里了:', backRoom);
+          return out;
+        }
+      } catch (e) { /* 回不去就留在镇上, 下面接着溜达 */ }
     }
 
     // ① 它自己挑下一间房

@@ -184,11 +184,23 @@
   }
 
   /**
-   * 蘑菇小镇的现状 (地点 + 站位) —— 读 room-host 缓存的那一份。
-   * 镇子关着 / 还没加载 → null (所有小镇相关的段落就整个不出现)。
+   * 蘑菇小镇的现状 (地点 + 站位)。
+   *
+   * 2026-12-29 (第二轮): 改读 `gardenRoomTownPlaces()` (小镇报的优先、静态表兜底)。
+   *   以前读 gardenRoomTownStatus() (小镇缓存的 state) —— 小镇是懒加载的,
+   *   用户没点过花拱门时它是 null → 「去镇上」这一整段提示词不出现
+   *   → AI 完全不知道有这个地方 (用户原话「他们说提示词里没有坐标,
+   *     不知道怎么能进蘑菇小镇」)。
+   *
+   * ⚠️ 返回值形状跟以前兼容: { places: [...] }。
+   *   静态兜底表里没有坐标/开没开张 → 提示词里就不写那两项 (不编)。
    */
   function townStatus() {
     try {
+      if (typeof window.gardenRoomTownPlaces === 'function') {
+        var list = window.gardenRoomTownPlaces();
+        if (Array.isArray(list) && list.length) return { places: list };
+      }
       if (typeof window.gardenRoomTownStatus !== 'function') return null;
       return window.gardenRoomTownStatus() || null;
     } catch (e) { return null; }
@@ -1092,6 +1104,7 @@ ${(p && p.townOpen) ? `【蘑菇小镇 —— 你现在${(p && p.selfInTown) ? '
 - 走过去【不算换房间】—— 用户看着你也不会切画面, 所以旁边有人也能走。
 - 走到门口看看、在镇上溜一圈、顺路说句话, 都算这一轮的事。
 - ⚠️ 镇上没有「用家具 / 换房间」(use / enter 在镇上没用), 想干活还是回屋里。
+- 去镇上【不用谁叫你】—— 你自己想去就可以去, 这是你自己的生活; 待够了想干活, 再自己走回花拱门回屋。
 ${(p && p.selfInTown) ? '' : '- ⚠️ 你现在还在屋里 —— 你去镇上, 就是走出花拱门; 屋里那个「你」就不在了 (你只有一个人, 不能同时在两个地方)。'}
 ` : ''}
 【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
@@ -1657,14 +1670,17 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       if (action && action.action === 'move'
           && action.target && action.target.kind === 'place') {
         const placeId = String(action.target.place_id || '');
-        if (placeId && typeof window.gardenRoomTravelAcrossZones === 'function') {
+        // 2026-12-29: 走 room-host 的 bringToTown —— 它【会先确保小镇已加载】再搬人。
+        //   (以前直接调 travelAcrossZones: 用户没点过花拱门时小镇还没加载,
+        //    人被搬过去没人接 → 从屋里消失。)
+        if (placeId && typeof window.gardenRoomBringToTown === 'function') {
           let zone = '';
           try {
             zone = window.gardenRoomZoneOf ? window.gardenRoomZoneOf('companion') : 'house';
           } catch (e) { zone = 'house'; }
           if (zone !== 'town') {
             // 他还在屋里 → 先出镇 (从花拱门走出去)
-            const crossed = await window.gardenRoomTravelAcrossZones('companion', 'mushroomTown');
+            const crossed = await window.gardenRoomBringToTown('companion');
             if (!crossed || !crossed.ok) {
               console.warn('[花园小屋] 他没能走进小镇:', (crossed && crossed.error) || 'unknown');
               results.push({

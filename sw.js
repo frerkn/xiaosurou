@@ -6247,7 +6247,57 @@
 //   ?v= bump: netease-music.js 0.0.41→0.0.42、netease-music-app.js 0.0.44→0.0.45。
 //   ⚠️ CACHE_VERSION 必须 bump: js/netease-music.js 在下面的 URLS_TO_CACHE 预缓存清单里,
 //     不 bump 弱网/离线首屏会拿到旧版 (还是打 Netlify 那条 → Vercel 继续 404)。
-const CACHE_VERSION = 'v0.2.401.0';
+//
+// v0.2.402.0 (2026-12-29): 「带 AI 和宠物去蘑菇小镇」—— 四处断点一起补。
+//   用户原话:「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?
+//     告诉他们让他们腿儿着去吧, 他们说提示词里没有坐标, 不知道怎么能进蘑菇小镇,
+//     我自己一个人点蘑菇小镇, 他们也不在」
+//   探针 _reports/probe_town_bring.mjs 实测复现 (5/12 → 12/12):
+//   ① 小镇是【懒加载】的 —— 用户没点过花拱门 → iframe 不存在 → townReady()=false
+//      → cachedTownState=null → 「小镇那一段提示词」整个不出现 → AI 脑子里没这个地方
+//      (这就是「提示词里没有坐标」)。而且 recognizeCompanionCommand 也用 townReady() 当门
+//      → 用户说「去糖果屋」也认不出来。
+//      → 新增 TOWN_PLACES_STATIC 静态兜底表 + townPlaces() (小镇报的优先, 静态表兜底);
+//        提示词 / 认地名 / 播报地名 三处都走它。改 town.js 的 PLACES 要同步这张表
+//        (探针会拿两边 id 对账)。
+//      → 提示词里补上「怎么过去」: 在屋里挑一个地点走出去 = 自动从花拱门走进去, 不用坐标。
+//   ② 用户在镇上喊「过来」, 人还在屋里 → 命令投给小镇 → 小镇判 actor_not_in_town →
+//      一动不动 (而且静默)。→ runCompanionCommand 的 moveToOwner 先 bringToTown 再走。
+//   ③ 「去小镇玩」这种【不带具体地点】的说法不认 → 新增 kind:'enterTown' +
+//      COMPANION_TOWN_ENTER_WORDS; 顺带补上 candytree(糖果树屋) 的地点词
+//      (另一个窗新加的, 词表原来漏了它)。
+//   ④ 「你们一起过来」只有男娃收到命令 (猫那条路只在 @猫 时才走) →
+//      COMPANION_TOGETHER_WORDS → 命令带 alsoPet → 顺手把猫也搬进镇。
+//   ⑤ 用户追补:「你要把宠物一起修哦, 我刚才在镇上隔空喊AI男娃, 男娃进来了, 宠物进不来」
+//      +「关键不止要隔空, 还要他们自己能自主进去」
+//      · 猫那边 runPetCommand 的 moveOwner / movePlace 之前【不跨区】→ 猫在屋里时
+//        小镇判 actor_not_in_town → 永远进不来。现在先跨区再走。
+//      · 猫的【自主巡视】patrolMove 以前直接发 move (没有跨区) → 它自己溜达不进去。
+//        现在先 bringToTown。⚠️ 顺手加了概率 (在镇上 60% 留镇上换地点 / 在屋里 30% 自己溜进去):
+//        不然 townPlaceList() 现在有静态兜底表 → 每轮都命中 → 猫会每轮都往镇上跑、一直住镇上。
+//      · 【能进还得能出】RoomServiceClient.travelPet 对「人在镇上的猫」是拒的 (actor_in_town,
+//        防屋里出现第二只猫) → 猫一旦进镇, 走换房这条路【永远回不来】。
+//        现在巡视里加了「在镇上待够了 → travelAcrossZones 自己走回屋里」,
+//        不然它就永远住在镇上、屋里再也没猫。
+//      · AI 的提示词加一句「去镇上不用谁叫你」—— 自主巡视能自己决定去。
+//      · 【总闸】requestCommand 入口: 用户在镇上 + 被命令的人还在屋里 + kind==='move'
+//        → 先 bringToTown 再投给小镇。这样聊天里 AI 自己写的 move、猫的 move、
+//        规则层认出来的 move, 三条路一起通 (以前每条各判一次, 漏一条就是静默不动)。
+//   ⑥ 新增 preloadMushroomTown() —— 后台加载小镇但不摆到用户面前。
+//   配套:
+//   · modules/mushroom-town-host.js 新增 preloadMushroomTown() —— 后台把小镇加载起来
+//     但不摆到用户面前。⚠️ 不先加载就跨区搬人 = 2D 那边把屋里的人抹掉、小镇那边接不住
+//     → 人凭空消失。bringToTown 搬之前先 preload + 等 ready。
+//   · 猫那边 parsePetCommand ⓪.5 放宽成「猫在镇上 或 用户正面对着小镇」→
+//     「过来」走 moveOwner (以前用户看着小镇、猫在屋里 → 落到 petTravel(花园) → 等于没来)。
+//   ?v= bump: room-host.js 0.4.42→0.4.43、mushroom-town-host.js 0.2.9→0.2.10、
+//             room-proactive.js 0.3.14→0.3.15、room-pet-proactive.js 0.2.13→0.2.14。
+//   ⚠️ CACHE_VERSION 必须 bump: 这四个模块都在 URLS_TO_CACHE 预缓存清单里,
+//     不 bump 弱网/离线首屏会拿到旧版 (还是「不知道怎么去小镇」)。
+// v0.2.403.0: 仅单聊模式开关 + 单聊内置提示词去重精简。
+//   index.html / settings-presets.js / ai-response.js / init-and-state.js /
+//   init-event-bindingsA.js / misc-features.js 都有改动, 必须 bump 让旧缓存失效。
+const CACHE_VERSION = 'v0.2.403.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

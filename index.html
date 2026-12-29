@@ -179,8 +179,8 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        必须排在 ai-response.js 前面 —— ai-response.js 在运行时调 window.StyleSelfCheck -->
   <script src="modules/style-selfcheck.js?v=0.0.12" defer></script>
   <script src="modules/style-few-shot.js?v=0.0.3" defer></script>
-  <script src="modules/ai-response.js?v=0.0.90" defer></script>
-  <script src="modules/ai-group.js?v=0.0.55" defer></script>
+  <script src="modules/ai-response.js?v=0.0.91" defer></script>
+  <script src="modules/ai-group.js?v=0.0.56" defer></script>
   <!-- 第五层：功能模块 -->
   <script src="modules/music-player.js?v=0.0.46" defer></script>
   <script src="modules/ai-music.js?v=0.0.83" defer></script>
@@ -222,7 +222,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/garden-backup.js?v=0.1.0" defer></script>
 
   <script src="modules/backup-import-export.js?v=0.0.43" defer></script>
-  <script src="modules/settings-presets.js?v=0.0.102" defer></script>
+  <script src="modules/settings-presets.js?v=0.0.103" defer></script>
   <script src="modules/chat-settings-presets.js?v=0.0.37" defer></script>
   <!-- 🔴 2026-11-27 新增: 角色设置页「AI 后台活动」面板 UI -->
   <script src="modules/bg-activity-panel.js?v=0.1.0" defer></script>
@@ -248,13 +248,13 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 花园小屋 (2026-12-07): 房间本体在 room-sandbox/ 沙盒里跑, 这儿只做宿主桥接
        (全屏 iframe 打开 / 沙盒里点返回 = 退出回首页)。
        2026-12-07 第二轮: 退出改成"隐藏不销毁", AI 才能在用户不在时继续自己生活。 -->
-  <script src="modules/room-host.js?v=0.4.42" defer></script>
+  <script src="modules/room-host.js?v=0.4.43" defer></script>
   <!-- 蘑菇小镇 (2026-12-27): 花园花拱门点出去的 3D 小镇, 本体在 mushroom-town/ 沙盒里。
        这儿只做宿主桥接: 开 / 关沙盒 + 小镇里点门时开【已有的】占卜屋 / 旅行社
        + 2026-12-28 起把 AI 的 move / say / stop / petWander / petCome 转发进小镇。
        2026-12-29: 小镇改成【隐藏不销毁】(收起来 = 挪到屏幕外, 场景留着给 AI 用);
        加 isUserFacing() 区分「用户正面对着小镇」和「小镇开着」。 -->
-  <script src="modules/mushroom-town-host.js?v=0.2.9" defer></script>
+  <script src="modules/mushroom-town-host.js?v=0.2.10" defer></script>
   <!-- AI 的话 → 花园小屋指令 (2026-12-07):
        AI 不能直接调 JS 函数, 它只能输出文本 —— 所以它把指令写成一段 JSON 标记,
        这里 (room-action-directive.js) 认出这段标记 → 转成命令 → 发给小屋执行,
@@ -266,10 +266,10 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
        (2026-12-10: 10 分钟 → 5 分钟; 主聊天在聊的时候整轮不巡视, 停聊 5 分钟才恢复;
         PWA 激活立刻先跑一次 —— 跟宠物屋一个套路。)
        跟现有的应用内主动消息巡视 (in-app-proactive-patrol.js) 一个套路。 -->
-  <script src="modules/room-proactive.js?v=0.3.14" defer></script>
+  <script src="modules/room-proactive.js?v=0.3.15" defer></script>
   <!-- 2026-12-12: 猫 (渺渺) 的巡视从主聊天框搬进小屋体系 —— 跟「AI 自主生活」一个开关
        2026-12-29: 「我在镇上」改按猫自己的 current_room 判 (不再按「小镇开着」)。 -->
-  <script src="modules/room-pet-proactive.js?v=0.2.13" defer></script>
+  <script src="modules/room-pet-proactive.js?v=0.2.14" defer></script>
   <!-- 我的人物 (2026-12-07): 花园小屋的人物素材上传页。
        别的玩家可以在这一页上传自己的人物图 —— 不用打包、不用起文件名,
        选完自动缩放到房间规定的画布并压缩。
@@ -316,7 +316,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/card-import.js?v=0.0.36" defer></script>
   <script src="modules/character-export.js?v=0.0.36" defer></script>
   <script src="modules/data-management.js?v=0.0.39" defer></script>
-  <script src="modules/misc-features.js?v=0.0.48" defer></script>
+  <script src="modules/misc-features.js?v=0.0.49" defer></script>
   <script src="modules/system-settings-home.js?v=0.0.37" defer></script>
   <!-- 第八层：初始化（必须在所有模块之后） -->
   <!-- 数据定义（无依赖） -->
@@ -343,7 +343,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- PIN/城市（依赖 DOM） -->
   <script src="modules/init-pin-city.js?v=0.0.37" defer></script>
   <!-- 事件绑定和功能（依赖 state, db） -->
-  <script src="modules/init-event-bindingsA.js?v=0.0.63" defer></script>
+  <script src="modules/init-event-bindingsA.js?v=0.0.64" defer></script>
   <script src="modules/init-event-bindingsB.js?v=0.0.51" defer></script>
   <script src="modules/init-features.js?v=0.0.50" defer></script>
   <!-- Cinema Room (v0.1.0, 2026-10-04 第一阶段): 家庭影院模块。
@@ -526,7 +526,7 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/pet-speech.js?v=0.1.5" defer></script>
   <link rel="stylesheet" href="css/pet-nest.css?v=0.0.24">
   <!-- 主入口（最后加载，调用 init） -->
-  <script src="modules/init-and-state.js?v=0.0.87" defer></script>
+  <script src="modules/init-and-state.js?v=0.0.88" defer></script>
   <!-- 第九层：DOMContentLoaded 外部的独立模块 -->
   <script src="modules/video-optimization.js?v=0.0.36" defer></script>
   <script src="modules/voice-recording.js?v=0.0.36" defer></script>
@@ -2621,6 +2621,17 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                         <input type="file" id="import-chat-prompt-file" accept=".json" style="display:none;">
                     </div>
                 </div>
+            </div>
+            
+            <div class="settings-item">
+                <div>
+                    <div style="font-weight: 500;">仅单聊模式</div>
+                    <div style="font-size: 12px; color: var(--text-secondary);">关闭群聊、旁观和线下模式：隐藏创建群聊入口和线下模式开关，不再加载对应提示词。已有群聊和设置原样保留，关掉开关即恢复。</div>
+                </div>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="single-only-mode-switch">
+                    <span class="slider"></span>
+                </label>
             </div>
             
             <div class="settings-item">

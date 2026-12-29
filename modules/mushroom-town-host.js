@@ -179,6 +179,46 @@
     userFacing = true;
   }
 
+  /**
+   * 后台预加载小镇 —— 【不把画面摆到用户面前】(2026-12-29)。
+   *
+   * 【为什么需要】用户 2026-12-29:「我想带AI和宠物去蘑菇小镇上玩的时候, 发现不知道怎么去?」
+   *   小镇 iframe 是懒加载的 —— 用户没点过花拱门时它【还不存在】。
+   *   这时候把 AI / 猫跨区搬进镇: 2D 那边 record.room='mushroomTown' 会把屋里那个人抹掉,
+   *   小镇那边又没加载、接不住他 → 人凭空消失。
+   *   → 先在这里把小镇加载起来 (藏在后台), 再搬人。
+   *
+   * ⚠️ 跟 openMushroomTown 的区别: 那个是「摆到用户面前」, 这个是「在后台等着」。
+   *   用户此刻在屋里看 2D 小屋, 不能被 3D 盖住。
+   *
+   * @returns {boolean} 已经在了 / 刚建好 → true
+   */
+  function preloadMushroomTown() {
+    var stale = document.getElementById('mushroom-town-frame');
+    if (stale && stale !== frame) { try { stale.remove(); } catch (e) { /* noop */ } }
+    if (frame && frame.isConnected) {
+      // 已经在了: 正对着用户就别动它; 否则确保它是「藏在后台」的样子
+      if (!userFacing) {
+        frame.style.opacity = '0';
+        frame.style.pointerEvents = 'none';
+        frame.style.zIndex = '-1';
+      }
+      return true;
+    }
+    frame = document.createElement('iframe');
+    frame.id = 'mushroom-town-frame';
+    frame.src = SANDBOX_URL;
+    frame.title = '蘑菇小镇';
+    frame.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
+    frame.style.cssText =
+      'position:fixed;left:0;top:0;width:100%;height:100%;border:0;z-index:2147483647;' +
+      'background:#bfe9ff;';
+    document.body.appendChild(frame);
+    // 建好立刻收成「藏在后台」—— 用户还在屋里, 不能被 3D 盖住
+    hideMushroomTown(true);
+    return true;
+  }
+
   /** 发一条命令给小镇, 等它回包 (形状跟 room-host 的 requestCommand 一样) */
   function townRequest(cmd, timeoutMs) {
     if (!frame || !ready) return Promise.resolve({ ok: false, error: 'town_not_open' });
@@ -237,6 +277,11 @@
     var d = e.data || {};
     if (d.type === 'mushroom:ready') {
       ready = true;
+      // 2026-12-29: 后台预加载 (preloadMushroomTown) 时, 那条 hostHidden 发在它启动之前
+      //   → 它没收到 → 会白渲染。这里补发一次, 让它知道「自己被收着, 只跑逻辑别画」。
+      if (!userFacing) {
+        try { postToFrame({ type: 'mushroom:hostHidden' }); } catch (e) { /* noop */ }
+      }
       announce('mushroom-town:ready');
     } else if (d.type === 'mushroom:closed') {
       // 2026-12-29: 小镇里的「回花园」按钮 → 【收起来】, 不是销毁。
@@ -278,6 +323,11 @@
   /** 2026-12-29: 收起来但不销毁 (场景留着, AI 还能在镇上生活)。 */
   global.hideMushroomTown = hideMushroomTown;
   global.showMushroomTown = showMushroomTown;
+  /**
+   * 2026-12-29: 后台预加载 (不摆到用户面前) —— AI / 猫要走进小镇、但用户还没点过花拱门时用。
+   *   先加载好再接人, 不然人在 2D 那边被抹掉、小镇那边又没加载 → 凭空消失。
+   */
+  global.preloadMushroomTown = preloadMushroomTown;
   global.mushroomTownRequest = townRequest;
   global.mushroomTownCommand = townCommand;
   global.mushroomTownNotice = townNotice;
@@ -290,6 +340,7 @@
     show: showMushroomTown,
     isOpen: function () { return !!frame; },
     isReady: function () { return ready; },
+    preload: preloadMushroomTown,
     /**
      * 2026-12-29: 用户此刻是不是【正面对着小镇】(人在这镇上)。
      *   「小镇开着」(isOpen) ≠ 「用户在镇上」—— 小镇现在常驻后台, 两者必须分开。
