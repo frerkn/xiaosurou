@@ -65,7 +65,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.13';
+const VERSION = '0.2.16';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -95,7 +95,7 @@ const ACTOR_STARTS = [
  *   · 房子【不用写死朝向】—— 门一律朝路 (x 方向), 再按 p.rot 歪一点点, 所以不像列队
  *   · x 不全是同一个数 (6.6 / 7.0 / 7.4 / 7.2 / 8.0), z 也不等距 → 错落
  *   · style: mushroom 红橙蘑菇顶 / cake 巧克力淋面蛋糕房 / tower 奶油尖顶塔 /
- *            cupcake 纸杯蛋糕房 / candy 粉蘑菇糖果屋 / candytree 糖果树屋(拐杖糖纹树干+糖球树冠+滑梯)
+ *            cupcake 纸杯蛋糕房 / candy 粉蘑菇糖果屋 / candytree 糖果树屋(双色螺旋拐杖糖树干+满树冠棉花糖/糖球+滑梯)
  *   · scale: 房子整体缩放 (小房子才像参考图里那种; 也决定障碍圈 / 门口位置)
  *   · ready=false 的只走到门口给提示, 不跳
  *
@@ -120,8 +120,10 @@ const PLACES = [
     closedText: '糖果屋还在布置 —— 以后再来' },
   // 糖果树屋 (2026-12-29, 用户给的参考图): 小路左边、占卜屋(第一间蘑菇房)前面那块草地后面。
   //   rot 不是「歪一点点」而是 -0.62: 门朝小路和花园出口(Spawn)那一侧, 从花园出来第一眼就能看到门脸和滑梯。
+  //   0.2.14 用户「离旁边的蘑菇小屋再拉开一点距离」: (-8.6, 19.0) → (-8.8, 21.4) —— 离占卜屋 (-6.6, 12.6) 中心
+  //   6.7 → 9.1 米 (两顶树冠 / 蘑菇顶之间空出约 3.5 米草地); 离 Spawn (0, 25) 约 6.1 米, 走两步就能看清。
   { id: 'candytree', kind: 'house', style: 'candytree', name: '糖果屋',
-    x: -8.6, z: 19.0, rot: -0.62, scale: 0.78, target: 'candytree', ready: false,
+    x: -8.8, z: 21.4, rot: -0.62, scale: 0.78, target: 'candytree', ready: false,
     closedText: '糖果屋还在布置 —— 以后再来' },
   { id: 'playground', kind: 'castle', name: '游乐场',
     x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: false,
@@ -981,7 +983,7 @@ function buildCandyHouse(g) {
 function bar(parent, a, b, r, material) {
   const va = new THREE.Vector3(a[0], a[1], a[2]), vb = new THREE.Vector3(b[0], b[1], b[2]);
   const dir = vb.clone().sub(va), len = dir.length();
-  const m = mesh(new THREE.CylinderGeometry(r, r, len, 8), material,
+  const m = mesh(new THREE.CylinderGeometry(r, r, len, 6), material,              // 0.2.14 顺手降分段: 8→6 边 (只给糖果树屋用)
     (va.x + vb.x) / 2, (va.y + vb.y) / 2, (va.z + vb.z) / 2);
   m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
   parent.add(m);
@@ -1042,8 +1044,8 @@ function stripeTube(parent, pts, radius, segs, segsPer, colA, colB, endCap = 'ba
     parent.add(new THREE.Mesh(geo, s % 2 ? mB : mA));
   }
   // 起点塞一个圆球当封头 (在阳台里面, 看不到洞); 出口默认也塞圆球, endCap='open' 时由调用方自己放「洞口」
-  parent.add(mesh(new THREE.SphereGeometry(radius, 12, 10), mA, P[0].x, P[0].y, P[0].z));
-  if (endCap !== 'open') parent.add(mesh(new THREE.SphereGeometry(radius, 12, 10), mB, P[N].x, P[N].y, P[N].z));
+  parent.add(mesh(new THREE.SphereGeometry(radius, 10, 7), mA, P[0].x, P[0].y, P[0].z));
+  if (endCap !== 'open') parent.add(mesh(new THREE.SphereGeometry(radius, 10, 7), mB, P[N].x, P[N].y, P[N].z));
 }
 
 /** 糖果树屋多出来的障碍圆 [本地 x, 本地 z, 世界半径]: 滑梯 (中段柱子 / 出口) + 邮箱 */
@@ -1054,9 +1056,17 @@ const CANDYTREE_OBSTACLES = [
 ];
 
 /**
- * 糖果树屋 (2026-12-29, 照用户给的参考图捏的): 拐杖糖纹的螺旋树干 + 带栏杆的圆阳台 + 两扇暖光格子窗
- *   + 彩球糖果树冠 (挂着滴状糖) + 粉白条纹雨棚的小阁楼 + 红白条纹旋转滑梯 (从阳台右侧盘下来)
- *   + 薄荷绿挂铃 + 小邮箱 / 矮栅栏 / 踏脚石 / 马卡龙。
+ * 糖果树屋 (2026-12-29, 照用户给的参考图捏的): 双色螺旋拐杖糖树干 (深棕树干 + 奶油色软糖绳) + 带栏杆的圆阳台
+ *   + 两扇暖光格子窗 + 满树冠的棉花糖 / 彩球糖 / 小花 (挂着滴状糖) + 粉白条纹雨棚的小阁楼
+ *   + 红白条纹旋转滑梯 (从阳台右侧盘下来) + 薄荷绿挂铃 + 小邮箱 / 矮栅栏 / 踏脚石 / 马卡龙。
+ * 减负 (0.2.14, 用户: 「为了在手机上跑, 蘑菇小镇做了减负开销的, 你按那个其他的写」—— 随后澄清是指小镇现有的三件套:
+ *   ① 小镇开着时暂停 / 静默 2D 小屋渲染, ② 阴影只烘一次, ③ 手机像素比上限 2→1.5):
+ *   ① 在 modules/room-host.js, ②③ 在 town.js 的 renderer 初始化, 都跟这间树屋无关、没动; 树屋本身全走 mesh()/mat()
+ *   静态烘焙, 只并进原来 3 个顶点色网格 (不多 draw call、不多每帧开销), 阴影也搭「只烘一次」那趟车。
+ *   另顺手把本函数的球 / 圆柱 / 管分段压低 (不是三件套的一部分): 44 颗「棉花糖」大糖球 (40 螺旋 + 4 正面补位,
+ *   10×8 段球 ≈140 面/颗) / 22 个叶团 / 20 朵小花; 另在树冠下沿 (站树底下看得见的那一圈) 补 18 颗糖球 (8×6) + 8 朵小花
+ *   + 12 个叶团 - 另把「棉花糖」做成蓬松团 (1 主球 + 5 鼓包, 三角色共用 3 份几何), 下沿三层 54 颗 + 叶团 12 + 小花 16
+ *   + 檐下 8 串软棉花糖 —— 颜色全走 mat() 缓存, 烘焙后仍只并进 3 个网格。
  * 本地 +z 是门脸方向; 整体在 buildPlace 里按 p.x/z/rot/scale 摆好再烘焙。
  * 随机量全走本地种子 —— 不动全局 rnd() 的序列 (否则满镇的花草糖果都会跟着换位置)。
  */
@@ -1084,25 +1094,27 @@ function buildCandyTreeHouse(g) {
   const TRUNK_H = 4.5, R0 = 1.55, R1 = 1.12;
   for (let i = 0; i < 7; i++) {
     const a = (i / 7) * Math.PI * 2 + 0.35;
-    const root = mesh(new THREE.SphereGeometry(0.58, 12, 10), mat(0xa9663a, { roughness: 0.75 }),
+    const root = mesh(new THREE.SphereGeometry(0.58, 8, 6), mat(0xa9663a, { roughness: 0.75 }),
       Math.sin(a) * 1.3, 0.16, Math.cos(a) * 1.3);
     root.scale.set(1.25, 0.62, 0.85);
     root.rotation.y = a;
     g.add(root);
   }
-  g.add(mesh(new THREE.CylinderGeometry(R1, R0, TRUNK_H, 28), mat(0x9c5e36, { roughness: 0.75 }), 0, TRUNK_H / 2, 0));
-  // 3 股奶油色的「软糖绳」拧着往上绕 2 圈 → 跟棕色树干拼成拐杖糖的螺旋条纹
-  //   0.2.12 截图修: 原来 4 股×0.4 粗挤成一圈白桶, 看不到棕色底 → 改成 3 股×0.3, 股间露树干
+  g.add(mesh(new THREE.CylinderGeometry(R1, R0, TRUNK_H, 18), mat(0x9c5e36, { roughness: 0.75 }), 0, TRUNK_H / 2, 0));
+  // 3 股奶油色的「软糖绳」拧着往上绕 1.35 圈 → 跟深棕树干拼成【双色】拐杖糖螺旋条纹
+  //   0.2.12: 4 股×0.4 挤成一圈白桶 → 3 股×0.3, 股间露树干
+  //   0.2.14 用户「树干也是两个颜色的」: 再减到 3 股×0.22、绕 1.35 圈 → 奶油约 44% / 深棕约 56%, 两色分明;
+  //   绳最外半径 ~1.55 (不再顶穿门框); 顺手降分段: 36→24 个采样点 / 管 64→40 段 / 径向 8→6 边
   const radAt = (y) => R0 + (R1 - R0) * (y / TRUNK_H);
   for (let k = 0; k < 3; k++) {
     const pts = [], phase = (k / 3) * Math.PI * 2 + 0.3;
-    for (let i = 0; i <= 36; i++) {
-      const t = i / 36, y = 0.25 + t * (TRUNK_H - 0.4);
-      const a = phase + t * Math.PI * 2 * 2.0;
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24, y = 0.25 + t * (TRUNK_H - 0.4);
+      const a = phase + t * Math.PI * 2 * 1.35;
       const rr = radAt(y) - 0.02;
       pts.push(new THREE.Vector3(Math.sin(a) * rr, y, Math.cos(a) * rr));
     }
-    g.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.3, 8, false), cream));
+    g.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.22, 6, false), cream));
   }
 
   // ---- 圆拱木门 (门框挡在螺旋树干前面, 门扇上嵌一扇发光圆窗)
@@ -1110,8 +1122,8 @@ function buildCandyTreeHouse(g) {
   //   往外挪到 1.78 让门框盖住绳子。圆窗原来把「窗面」摆在「圆盘窗框」后面 → 根本看不见, 现在按 框→窗面→窗棂 往外叠
   addDoor(g, 1.78, { w: 1.72, h: 2.5, frame: 0xe2bf8d, leaf: 0xa86a3c });
   const WIN_Y = 1.78;
-  const ring = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.12, 20), woodDk, 0, WIN_Y, 2.06); ring.rotation.x = Math.PI / 2; g.add(ring);
-  const pane = mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 18), glow, 0, WIN_Y, 2.14); pane.rotation.x = Math.PI / 2; g.add(pane);
+  const ring = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.12, 14), woodDk, 0, WIN_Y, 2.06); ring.rotation.x = Math.PI / 2; g.add(ring);
+  const pane = mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 12), glow, 0, WIN_Y, 2.14); pane.rotation.x = Math.PI / 2; g.add(pane);
   g.add(mesh(new THREE.BoxGeometry(0.07, 0.56, 0.05), woodDk, 0, WIN_Y, 2.19));
   g.add(mesh(new THREE.BoxGeometry(0.56, 0.07, 0.05), woodDk, 0, WIN_Y, 2.19));
 
@@ -1128,15 +1140,15 @@ function buildCandyTreeHouse(g) {
   // ---- 门楣上的薄荷绿挂铃 (吊在阳台底下)
   const bellZ = 2.3, bellY = 3.52;
   g.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 6), woodDk, 0, 4.0, bellZ));
-  const bellBody = mesh(new THREE.SphereGeometry(0.4, 18, 14), mint, 0, bellY, bellZ); bellBody.scale.set(1, 1.12, 1); g.add(bellBody);
-  const bellLip = mesh(new THREE.SphereGeometry(0.48, 18, 10), mintDk, 0, bellY - 0.26, bellZ); bellLip.scale.set(1, 0.26, 1); g.add(bellLip);
-  g.add(mesh(new THREE.SphereGeometry(0.13, 10, 8), mint, 0, bellY + 0.46, bellZ));
-  g.add(mesh(new THREE.SphereGeometry(0.12, 10, 8), mat(0xd9f7e0, { roughness: 0.3 }), 0, bellY - 0.36, bellZ));
+  const bellBody = mesh(new THREE.SphereGeometry(0.4, 14, 10), mint, 0, bellY, bellZ); bellBody.scale.set(1, 1.12, 1); g.add(bellBody);
+  const bellLip = mesh(new THREE.SphereGeometry(0.48, 14, 8), mintDk, 0, bellY - 0.26, bellZ); bellLip.scale.set(1, 0.26, 1); g.add(bellLip);
+  g.add(mesh(new THREE.SphereGeometry(0.13, 8, 6), mint, 0, bellY + 0.46, bellZ));
+  g.add(mesh(new THREE.SphereGeometry(0.12, 8, 6), mat(0xd9f7e0, { roughness: 0.3 }), 0, bellY - 0.36, bellZ));
 
   // ---- 圆阳台: 木平台 + 斜撑 + 一圈栏杆 (细立柱 + 扶手 + 8 根带粉色球头的粗柱)
   const BAL_Y = 4.3, BAL_R = 2.7;
-  g.add(mesh(new THREE.CylinderGeometry(BAL_R, BAL_R, 0.26, 36), wood, 0, BAL_Y, 0));
-  g.add(mesh(new THREE.CylinderGeometry(BAL_R + 0.09, BAL_R + 0.09, 0.1, 36), woodDk, 0, BAL_Y - 0.15, 0));
+  g.add(mesh(new THREE.CylinderGeometry(BAL_R, BAL_R, 0.26, 24), wood, 0, BAL_Y, 0));
+  g.add(mesh(new THREE.CylinderGeometry(BAL_R + 0.09, BAL_R + 0.09, 0.1, 24), woodDk, 0, BAL_Y - 0.15, 0));
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.52;
     bar(g, [Math.sin(a) * 1.28, 2.55, Math.cos(a) * 1.28], [Math.sin(a) * 2.35, BAL_Y - 0.16, Math.cos(a) * 2.35], 0.09, woodDk);
@@ -1146,61 +1158,133 @@ function buildCandyTreeHouse(g) {
     const a = ((i + 0.5) / 28) * Math.PI * 2;
     // 滑梯出口那几根细栏杆不立 (不然从滑梯管子里穿出来)
     if (Math.abs(Math.atan2(Math.sin(a - SLIDE_A), Math.cos(a - SLIDE_A))) < 0.3) continue;
-    g.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.8, 6), woodLt, Math.sin(a) * 2.58, BAL_Y + 0.52, Math.cos(a) * 2.58));
+    g.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.8, 5, 1, true), woodLt, Math.sin(a) * 2.58, BAL_Y + 0.52, Math.cos(a) * 2.58));
   }
-  const rail = mesh(new THREE.TorusGeometry(2.58, 0.08, 8, 44), wood, 0, BAL_Y + 0.86, 0); rail.rotation.x = Math.PI / 2; g.add(rail);
+  const rail = mesh(new THREE.TorusGeometry(2.58, 0.08, 6, 32), wood, 0, BAL_Y + 0.86, 0); rail.rotation.x = Math.PI / 2; g.add(rail);
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + 0.2;
-    g.add(mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.98, 8), woodDk, Math.sin(a) * 2.58, BAL_Y + 0.6, Math.cos(a) * 2.58));
-    g.add(mesh(new THREE.SphereGeometry(0.17, 12, 10), pink, Math.sin(a) * 2.58, BAL_Y + 1.18, Math.cos(a) * 2.58));
+    g.add(mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.98, 6), woodDk, Math.sin(a) * 2.58, BAL_Y + 0.6, Math.cos(a) * 2.58));
+    g.add(mesh(new THREE.SphereGeometry(0.17, 8, 6), pink, Math.sin(a) * 2.58, BAL_Y + 1.18, Math.cos(a) * 2.58));
   }
 
   // ---- 阳台上的小屋 (树干接着往上) + 两扇暖光格子窗
-  g.add(mesh(new THREE.CylinderGeometry(1.62, 1.82, 2.3, 28), woodLt, 0, BAL_Y + 1.28, 0));
+  g.add(mesh(new THREE.CylinderGeometry(1.62, 1.82, 2.3, 18), woodLt, 0, BAL_Y + 1.28, 0));
   glowWindow(g, -0.58, 5.6, 1.6, 1.05, 1.12);
   glowWindow(g, 0.58, 5.6, 1.6, 1.05, 1.12);
 
-  // ---- 树冠: 大绿半球 + 一圈鼓出来的叶团 + 彩色糖球 + 粉白小花 + 挂下来的滴状糖
+  // ---- 树冠: 大绿半球 + 一圈鼓出来的叶团 + 很多裹糖霜的「棉花糖」大糖球 + 成簇小花 + 挂下来的滴状糖
+  //   0.2.14 看到参考图后重做: 树冠不是光溜溜的绿球 —— 红/橙/黄/绿/粉/紫/蓝的大糖球和小花铺满整片叶子 (参考图里
+  //   每个糖球都圆滚滚、裹着糖霜, 比叶子还抢眼)。之前按文字猜的「小枕头棉花糖」删掉。
   const CAN_Y = 6.75, CAN_R = 3.9, CAN_SY = 0.8;
-  const canopy = mesh(new THREE.SphereGeometry(CAN_R, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.62), leafA, 0, CAN_Y, 0);
+  const canopy = mesh(new THREE.SphereGeometry(CAN_R, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.62), leafA, 0, CAN_Y, 0);
   canopy.scale.y = CAN_SY;
   g.add(canopy);
   const onDome = (theta, phi, lift = 0) => {
     const sh = Math.sin(theta) * (CAN_R + lift), ch = Math.cos(theta) * (CAN_R + lift) * CAN_SY;
     return [Math.sin(phi) * sh, CAN_Y + ch, Math.cos(phi) * sh];
   };
-  for (let i = 0; i < 14; i++) {
-    const th = 0.22 + (i % 3) * 0.3 + r() * 0.12, ph = (i / 14) * Math.PI * 2 + r() * 0.4;
-    const p = onDome(th, ph, 0.12);
-    const blob = mesh(new THREE.SphereGeometry(0.82 + r() * 0.22, 12, 9), [leafB, leafC, leafA][i % 3], p[0], p[1], p[2]);
-    blob.scale.y = 0.8;
+  // 「蓬松」棉花糖团: 用户「棉花糖太光滑了, 能不能做得蓬松点」→ 一颗棉花糖不再是一个光滑圆球, 而是 1 个主球 (8×6 段)
+  //   + 5 个鼓出来的小包 (5×4 段) 合成的一团, 轮廓凹凸、像一团棉花 (一团 ≈230 面, 3 种排列轮着用, 共用几何实例)。
+  //   只用 THREE 自带几何 + 自己的种子, 不碰 r() 也不改全局 rnd(); 颜色仍走 mat() 缓存、烘焙后仍只并进 3 个网格。
+  const puffGeos = [7, 23, 41].map((sd) => {
+    let ps = sd;
+    const pr = () => (ps = (ps * 1664525 + 1013904223) % 4294967296) / 4294967296;
+    const parts = [[new THREE.SphereGeometry(1, 8, 6), 0, 0, 0, 1]];
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 + pr() * 0.7, b = 0.5 + pr() * 0.85;      // 绕一圈鼓包, 顶上也有一个
+      const d = 0.62 + pr() * 0.16, br = 0.46 + pr() * 0.16;
+      parts.push([new THREE.SphereGeometry(1, 5, 4), Math.sin(b) * Math.cos(a) * d, Math.cos(b) * d, Math.sin(b) * Math.sin(a) * d, br]);
+    }
+    let vc = 0, ic = 0;
+    for (const [pg] of parts) { vc += pg.attributes.position.count; ic += pg.index.count; }
+    const pos = new Float32Array(vc * 3), nor = new Float32Array(vc * 3), idx = new Uint16Array(ic);
+    let vo = 0, io = 0;
+    for (const [pg, px, py, pz, sc] of parts) {
+      const pa = pg.attributes.position, na = pg.attributes.normal, src = pg.index.array;
+      for (let i = 0; i < pa.count; i++) {
+        pos[(vo + i) * 3] = pa.getX(i) * sc + px; pos[(vo + i) * 3 + 1] = pa.getY(i) * sc + py; pos[(vo + i) * 3 + 2] = pa.getZ(i) * sc + pz;
+        nor[(vo + i) * 3] = na.getX(i); nor[(vo + i) * 3 + 1] = na.getY(i); nor[(vo + i) * 3 + 2] = na.getZ(i);
+      }
+      for (let i = 0; i < src.length; i++) idx[io + i] = src[i] + vo;
+      vo += pa.count; io += src.length;
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    out.setIndex(new THREE.BufferAttribute(idx, 1));
+    return out;
+  });
+  // 叶团 22 个 (0.68~0.92 大, 8×6 段): 沿黄金角铺满树冠做凹凸轮廓, 糖球 / 小花再从叶团之间鼓出来
+  //   (0.2.12 的 14 个大叶团 0.82~1.04 把树冠糊成一个光滑绿球, 糖球全被埋在里 / 包在边上)
+  for (let i = 0; i < 22; i++) {
+    const th = 0.2 + (i / 22) * 1.18 + (r() - 0.5) * 0.08, ph = i * 2.399963 + 0.8 + (r() - 0.5) * 0.3;
+    const p = onDome(th, ph, 0.1);
+    const blob = mesh(new THREE.SphereGeometry(0.68 + r() * 0.24, 8, 6), [leafB, leafC, leafA][i % 3], p[0], p[1], p[2]);
+    blob.scale.set(1, 0.8, 1);
+    // 0.2.16 用户: 「有一个绿球把二楼窗户那个雨棚挡住了, 把那个绿球取消, 恢复雨棚, 旁边放朵花吧」
+    //   第 18 个叶团正好长在阁楼雨棚左半边的正前方, 把雨棚左段粉白条和窗框左上角都盖住了 → 不放进场景。
+    //   ⚠️ 几何和 r() 照旧生成、照旧消耗随机数 (只是不 g.add), 后面所有糖球 / 花 / 滴状糖的位置一个都不动。
+    if (i === 18) continue;
     g.add(blob);
   }
-  for (let i = 0; i < 22; i++) {
-    const th = 0.2 + r() * 0.82, ph = (i / 22) * Math.PI * 2 + r() * 0.5;
-    const rad = 0.3 + r() * 0.2;
-    const p = onDome(th, ph, rad * 0.7);
-    g.add(mesh(new THREE.SphereGeometry(rad, 14, 11), mat(candyCols[i % candyCols.length], { roughness: 0.32 }), p[0], p[1], p[2]));
-  }
-  // 0.2.12: 门脸这一面 (phi ∈ [-0.95, 0.95], 本地 +z 朝外) 再补 9 颗糖球 —— 球是均匀撒的, 正面往往只剩两三颗
-  for (let i = 0; i < 9; i++) {
-    const th = 0.42 + r() * 0.72, ph = -0.95 + (i + r()) / 9 * 1.9;
-    const rad = 0.26 + r() * 0.15;
-    const p = onDome(th, ph, rad * 0.7);
-    g.add(mesh(new THREE.SphereGeometry(rad, 14, 11), mat(candyCols[(i * 3 + 2) % candyCols.length], { roughness: 0.32 }), p[0], p[1], p[2]));
-  }
-  for (let i = 0; i < 9; i++) {
-    const th = 0.5 + (i % 3) * 0.22 + r() * 0.08, ph = (i / 9) * Math.PI * 2 + 0.3 + r() * 0.4;
-    const p = onDome(th, ph, 0.2);
+  // 原第 18 个叶团的位置旁边 (雨棚左外侧、窗框左上角外面, 本地 x≈-1.0 y≈7.4 z≈4.2) 改放一朵粉瓣黄心的小花
+  {
+    const fp = onDome(1.38, -0.24, 0.55);
     const fg = new THREE.Group();
-    const pm = mat(i % 2 ? 0xfff4f0 : 0xff9ec2, { roughness: 0.6 });
+    const pm = mat(0xff9ec2, { roughness: 0.75 });
     for (let k = 0; k < 5; k++) {
       const a = (k / 5) * Math.PI * 2;
-      const pt = mesh(new THREE.SphereGeometry(0.17, 8, 6), pm, Math.cos(a) * 0.22, Math.sin(a) * 0.22, 0);
+      const pt = mesh(new THREE.SphereGeometry(0.26, 6, 4), pm, Math.cos(a) * 0.33, Math.sin(a) * 0.33, 0);
       pt.scale.set(1, 1, 0.5);
       fg.add(pt);
     }
-    fg.add(mesh(new THREE.SphereGeometry(0.12, 8, 6), mat(0xffd84a, { roughness: 0.6 }), 0, 0, 0.06));
+    fg.add(mesh(new THREE.SphereGeometry(0.16, 6, 4), mat(0xffd84a, { roughness: 0.75 }), 0, 0, 0.08));
+    fg.position.set(fp[0], fp[1], fp[2]);
+    fg.lookAt(fp[0] * 2, fp[1] + 1.4, fp[2] * 2);
+    g.add(fg);
+  }
+  // 棉花糖 / 糖球 (参考图里裹糖霜的彩色大球): 40 颗沿黄金角螺旋铺满整个树冠 (theta 0.16~1.52, 360° 都有),
+  //   再手工补 4 颗在门脸正面最显眼的空档 (上左 / 阁楼正上方 / 阁楼左下 / 阁楼右下) —— 一共 44 颗, 整圈没有光秃秃的绿块。
+  //   球 10×8 段 (140 面), 颜色走 mat() 缓存 (粗糙度 0.82 → 进哑光桶, 像裹了一层糖霜);
+  //   位置抬到叶团顶上 (0.55 + 半径×0.45), 下半颗嵌进叶子里、上半颗鼓出来。
+  //   ⚠️ 颜色别用 i%8 / (i*3)%8: 黄金角螺旋里每隔 8 颗就转回正面同一列, 会变成一竖排同色球 → 每 8 颗换一次色序。
+  const marshCols = [0xf24b4b, 0xff8f3a, 0xffcf3a, 0x8ed94b, 0x46c777, 0xff6fa5, 0xb27be0, 0x63c8ff];
+  const marshMats = marshCols.map((c) => mat(c, { roughness: 0.82 }));
+  const MARSH_N = 40;
+  for (let i = 0; i < MARSH_N; i++) {
+    const th = 0.16 + (i / MARSH_N) * 1.36 + (r() - 0.5) * 0.06;
+    let ph = i * 2.399963 + 0.4 + (r() - 0.5) * 0.2;
+    const rad = 0.36 + r() * 0.22;
+    // 小阁楼那一块 (本地 +z 中段, theta 0.95~1.45) 留给格子窗 / 雨棚 → 落到这一带的球往左右两边拨开
+    //   (没拨之前有一颗紫球正堵在窗顶上, 一颗堵在阁楼右半边; 拨完正好补上正面左边那块空绿)
+    const fx = Math.sin(ph) * Math.sin(th);
+    if (th > 0.95 && th < 1.2 && fx > -0.1 && fx < 0.5) ph -= 0.62;
+    else if (th >= 1.2 && fx > -0.08 && fx < 0.62) ph += 0.9;
+    const p = onDome(th, ph, 0.55 + rad * 0.45);
+    const pf = mesh(puffGeos[i % puffGeos.length], marshMats[(i * 3 + Math.floor(i / 8) * 5) % marshMats.length], p[0], p[1], p[2]);
+    pf.scale.setScalar(rad);
+    g.add(pf);
+  }
+  // 正面补的 4 颗 [theta, phi, 半径, 颜色, 第几种蓬松团]: 上左 / 阁楼正上 / 阁楼左下 / 阁楼右下
+  for (const [th, ph, rad, col, vi] of [[0.6, -0.35, 0.44, 0xff8f3a, 1], [0.86, 0.18, 0.46, 0xf24b4b, 2], [1.2, -0.25, 0.48, 0xffcf3a, 0], [1.3, 0.68, 0.44, 0x46c777, 1]]) {
+    const p = onDome(th, ph, 0.55 + rad * 0.45);
+    const pf = mesh(puffGeos[vi], mat(col, { roughness: 0.82 }), p[0], p[1], p[2]);
+    pf.scale.setScalar(rad);
+    g.add(pf);
+  }
+  // 粉白小花 20 朵: 也沿黄金角撒在糖球之间、抬到最上层 (0.2.12 时只有 9 朵、埋在叶子里, 截图只看得见两三朵)
+  for (let i = 0; i < 20; i++) {
+    const th = 0.2 + (i / 20) * 0.95 + (r() - 0.5) * 0.1, ph = i * 2.399963 + 1.0 + (r() - 0.5) * 0.4;
+    const p = onDome(th, ph, 0.82 + r() * 0.12);
+    const fg = new THREE.Group();
+    const pm = mat(i % 2 ? 0xfff4f0 : 0xff9ec2, { roughness: 0.75 });
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      const pt = mesh(new THREE.SphereGeometry(0.22, 6, 4), pm, Math.cos(a) * 0.27, Math.sin(a) * 0.27, 0);
+      pt.scale.set(1, 1, 0.5);
+      fg.add(pt);
+    }
+    fg.add(mesh(new THREE.SphereGeometry(0.14, 6, 4), mat(0xffd84a, { roughness: 0.75 }), 0, 0, 0.07));
     fg.position.set(p[0], p[1], p[2]);
     fg.lookAt(p[0] * 2, p[1] + 1.2, p[2] * 2);
     g.add(fg);
@@ -1211,11 +1295,81 @@ function buildCandyTreeHouse(g) {
     const ph = (i / 14) * Math.PI * 2 + 0.22 + r() * 0.14;
     const top = onDome(1.4 + r() * 0.2, ph, 0.02);
     const drop = 0.8 + r() * 0.5, col = candyCols[(i * 2 + 1) % candyCols.length];
-    g.add(mesh(new THREE.CylinderGeometry(0.018, 0.018, drop, 5), woodDk, top[0], top[1] - drop / 2, top[2]));
+    g.add(mesh(new THREE.CylinderGeometry(0.018, 0.018, drop, 4), woodDk, top[0], top[1] - drop / 2, top[2]));
     const dy = top[1] - drop - 0.2;
     const dm = mat(col, { roughness: 0.25 });
-    const body = mesh(new THREE.SphereGeometry(0.2, 12, 10), dm, top[0], dy, top[2]); body.scale.set(1, 1.3, 1); g.add(body);
-    g.add(mesh(new THREE.ConeGeometry(0.13, 0.26, 10), dm, top[0], dy + 0.33, top[2]));
+    const body = mesh(new THREE.SphereGeometry(0.2, 8, 6), dm, top[0], dy, top[2]); body.scale.set(1, 1.3, 1); g.add(body);
+    g.add(mesh(new THREE.ConeGeometry(0.13, 0.26, 6), dm, top[0], dy + 0.33, top[2]));
+  }
+
+  // 0.2.14 (用户: 「怎么你的图片看着下面还是光秃秃的绿壳壳, 你把下面也贴满棉花糖和花花嘛」):
+  //   叶团 / 糖球 / 花集中在 theta ≤ 1.52 的上半面, 树冠下沿 (theta 1.44~1.93, 从栏杆外到檐口那一大圈) 还露着大片绿壳。
+  //   把下沿彻底铺满 —— 叶团垫底 + 三层错开的蓬松棉花糖团 + 小花插缝 + 檐下挂软棉花糖串, 肉眼看不到光壳:
+  //   · 叶团 12 个 (先放, 垫在糖球缝里, 缝里看到的是叶团不是光壳)
+  //   · 棉花糖团三层: 上圈 20 颗 (theta≈1.44) / 中圈 18 颗 (≈1.66) / 檐口 16 颗 (≈1.86), 相邻两圈错开半个身位, 共 54 颗
+  //   · 小花 16 朵 (抬到糖球面上) + 檐下 8 串软棉花糖 (每串 2~3 颗, 也是蓬松团)
+  //   · 小阁楼那一扇 (phi 0.33 左右) 的叶团 / 上中圈糖球往下压到檐口 / 串串不挂, 不挡格子窗和雨棚
+  //   ⚠️ 这几段必须写在原来的花和滴状糖【之后】: 它们要用 r(), 插在前面会把已有 20 朵花 / 14 颗滴状糖的位置全挤歪。
+  const dormD = (ph) => Math.abs(Math.atan2(Math.sin(ph - 0.33), Math.cos(ph - 0.33)));
+  for (let j = 0; j < 12; j++) {
+    let ph = (j / 12) * Math.PI * 2 + 0.15 + (r() - 0.5) * 0.25;
+    let th = 1.5 + (j % 3) * 0.15 + (r() - 0.5) * 0.08;
+    if (dormD(ph) < 0.6) { ph += 0.95; th = 1.82 + (r() - 0.5) * 0.06; }
+    const p = onDome(th, ph, 0.04);
+    const blob = mesh(new THREE.SphereGeometry(0.56 + r() * 0.16, 8, 6), [leafB, leafC, leafA][j % 3], p[0], p[1], p[2]);
+    blob.scale.set(1, 0.8, 1);
+    g.add(blob);
+  }
+  const skirt = [
+    { n: 20, th: 1.44, jit: 0.08, r0: 0.40, rv: 0.15, off: 0.25, push: 0.34, base: 0.26 },
+    { n: 18, th: 1.66, jit: 0.07, r0: 0.38, rv: 0.14, off: 0.25 + Math.PI / 18, push: 0.2, base: 0.24 },
+    { n: 16, th: 1.86, jit: 0.05, r0: 0.34, rv: 0.13, off: 0.1, push: 0, base: 0.22 },
+  ];
+  let ci = 0;
+  for (const ring of skirt) {
+    for (let i = 0; i < ring.n; i++) {
+      const ph = (i / ring.n) * Math.PI * 2 + ring.off + (r() - 0.5) * 0.1;
+      const rad = ring.r0 + r() * ring.rv;
+      let th = ring.th + (r() - 0.5) * ring.jit * 2;
+      if (ring.push && dormD(ph) < 0.7) th = Math.min(1.9, th + ring.push);
+      const p = onDome(th, ph, ring.base + rad * 0.3);
+      const pf = mesh(puffGeos[ci % puffGeos.length], marshMats[(ci * 3 + Math.floor(ci / 7) * 5 + 2) % marshMats.length], p[0], p[1], p[2]);
+      pf.scale.setScalar(rad);
+      g.add(pf);
+      ci++;
+    }
+  }
+  for (let i = 0; i < 16; i++) {
+    let ph = (i / 16) * Math.PI * 2 + 0.42 + (r() - 0.5) * 0.22;
+    const th = 1.5 + (r() - 0.5) * 0.28;
+    if (dormD(ph) < 0.72) ph += 0.9;
+    const p = onDome(th, ph, 0.86 + r() * 0.1);
+    const fg = new THREE.Group();
+    const pm = mat(i % 2 ? 0xfff4f0 : 0xff9ec2, { roughness: 0.75 });
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      const pt = mesh(new THREE.SphereGeometry(0.24, 6, 4), pm, Math.cos(a) * 0.3, Math.sin(a) * 0.3, 0);
+      pt.scale.set(1, 1, 0.5);
+      fg.add(pt);
+    }
+    fg.add(mesh(new THREE.SphereGeometry(0.15, 6, 4), mat(0xffd84a, { roughness: 0.75 }), 0, 0, 0.08));
+    fg.position.set(p[0], p[1], p[2]);
+    fg.lookAt(p[0] * 2, p[1] + 1.2, p[2] * 2);
+    g.add(fg);
+  }
+  const mallowMats = [0xfffaf2, 0xffc2d8, 0xfff0c4, 0xc8f2d4, 0xbfe6ff].map((c) => mat(c, { roughness: 0.86 }));
+  for (let i = 0; i < 8; i++) {
+    const ph = (i / 8) * Math.PI * 2 + 0.75 + (r() - 0.5) * 0.25;
+    if (dormD(ph) < 0.78) continue;
+    const sx = Math.sin(ph) * 3.62, sz = Math.cos(ph) * 3.62;
+    const topY = 7.0 + r() * 0.2, cnt = 2 + (r() < 0.55 ? 1 : 0), br = 0.24 + r() * 0.04, gap = br * 1.6;
+    const len = 0.22 + r() * 0.2 + (cnt - 2) * gap;
+    g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 4), woodDk, sx, topY - len / 2, sz));
+    for (let k = 0; k < cnt; k++) {
+      const mb = mesh(puffGeos[(i + k) % puffGeos.length], mallowMats[(i + k) % mallowMats.length], sx, topY - len - br * 0.85 - k * gap, sz);
+      mb.scale.set(br, br * 0.86, br);
+      g.add(mb);
+    }
   }
 
   // ---- 树冠前上方的小阁楼: 奶白墙 + 暖光格子窗 + 粉白条纹人字雨棚
@@ -1234,7 +1388,7 @@ function buildCandyTreeHouse(g) {
     stripe.rotation.z = -Math.sign(sx) * Math.atan2(RIDGE_Y - EAVE_Y, ROOF_SPAN / 2);
     dorm.add(stripe);
   }
-  dorm.add(mesh(new THREE.SphereGeometry(0.13, 10, 8), pink, 0, RIDGE_Y + 0.1, ROOF_D / 2 + 0.04));
+  dorm.add(mesh(new THREE.SphereGeometry(0.13, 8, 6), pink, 0, RIDGE_Y + 0.1, ROOF_D / 2 + 0.04));
   dorm.position.set(0.85, 6.72, 3.12);
   dorm.rotation.y = 0.2;
   g.add(dorm);
@@ -1252,42 +1406,42 @@ function buildCandyTreeHouse(g) {
     const c = slideCurve.getPointAt(t);
     bar(g, [c.x, 0, c.z], [c.x, c.y - SLIDE_R * 0.55, c.z], 0.085, woodDk);
   }
-  stripeTube(g, slidePts, SLIDE_R, 16, 3, 0xe8484a, 0xfffaf2, 'open');
+  stripeTube(g, slidePts, SLIDE_R, 12, 3, 0xe8484a, 0xfffaf2, 'open');     // 0.2.14 顺手降分段: 16→12 段/圈
   // 出口: 不再用白球封头 (截图里像个白蛋), 改成 深色「洞」圆片 + 一圈白边 —— 看着像真的滑梯口
   const slideEnd = slideCurve.getPointAt(1), slideTan = slideCurve.getTangentAt(1).normalize();
   const slideQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), slideTan);
-  const mouth = mesh(new THREE.CircleGeometry(SLIDE_R * 0.95, 20), mat(0x4f2a1e, { roughness: 0.9 }),
+  const mouth = mesh(new THREE.CircleGeometry(SLIDE_R * 0.95, 14), mat(0x4f2a1e, { roughness: 0.9 }),
     slideEnd.x - slideTan.x * 0.06, slideEnd.y - slideTan.y * 0.06, slideEnd.z - slideTan.z * 0.06);
   mouth.quaternion.copy(slideQ);
   g.add(mouth);
-  const slideRim = mesh(new THREE.TorusGeometry(SLIDE_R, 0.075, 8, 24), white, slideEnd.x, slideEnd.y, slideEnd.z);
+  const slideRim = mesh(new THREE.TorusGeometry(SLIDE_R, 0.075, 6, 18), white, slideEnd.x, slideEnd.y, slideEnd.z);
   slideRim.quaternion.copy(slideQ);
   g.add(slideRim);
 
   // ---- 门口踏脚石 (从门口一路铺到栅栏口)
   for (let i = 0; i < 4; i++) {
     const z = 2.15 + i * 0.68, x = (i % 2 ? 0.14 : -0.1);
-    const st = mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.08, 12), stone, x, 0.05, z);
+    const st = mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.08, 10), stone, x, 0.05, z);
     st.scale.x = 1.25;
     g.add(st);
   }
 
   // ---- 门前矮木栅栏 (中间留 3.6 宽的豁口对着踏脚石) + 豁口两侧的粗桩
   for (const sx of [-1, 1]) {
-    for (let i = 0; i < 4; i++) g.add(mesh(new THREE.SphereGeometry(0.1, 10, 8), woodDk, sx * (1.82 + i * 0.42), 0.62, 3.98));
+    for (let i = 0; i < 4; i++) g.add(mesh(new THREE.SphereGeometry(0.1, 6, 4), woodDk, sx * (1.82 + i * 0.42), 0.62, 3.98));
     for (const ry of [0.34, 0.52]) g.add(mesh(new THREE.BoxGeometry(1.34, 0.08, 0.08), wood, sx * 2.45, ry, 3.98));
-    g.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 8), woodLt, sx * 2.45, 0.68, 3.98));
+    g.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 6), woodLt, sx * 2.45, 0.68, 3.98));
     // 两侧往后拐一点
-    for (let i = 1; i <= 2; i++) g.add(mesh(new THREE.SphereGeometry(0.09, 10, 8), woodDk, sx * 3.12, 0.58 - i * 0.03, 3.98 - i * 0.44));
+    for (let i = 1; i <= 2; i++) g.add(mesh(new THREE.SphereGeometry(0.09, 6, 4), woodDk, sx * 3.12, 0.58 - i * 0.03, 3.98 - i * 0.44));
     g.add(mesh(new THREE.BoxGeometry(0.08, 0.07, 0.94), wood, sx * 3.12, 0.42, 3.54));
   }
 
   // ---- 小邮箱 (左前方): 木柱 + 粉红箱身 + 奶油色箱顶 + 小红旗
   //   0.2.12 截图修: 箱顶圆柱把粉红箱身盖得只剩一条边 (看着是个白箱子) → 箱身抬高、箱顶改成扣在上面的半圆拱
   const mb = new THREE.Group();
-  mb.add(mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.2, 8), woodDk, 0, 0.6, 0));
+  mb.add(mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.2, 6), woodDk, 0, 0.6, 0));
   mb.add(mesh(new THREE.BoxGeometry(0.58, 0.46, 0.76), mat(0xff8fa8, { roughness: 0.5 }), 0, 1.41, 0));
-  const mbTop = mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.8, 14, 1, false, Math.PI / 2, Math.PI), white, 0, 1.64, 0);
+  const mbTop = mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.8, 10, 1, false, Math.PI / 2, Math.PI), white, 0, 1.64, 0);
   mbTop.rotation.x = Math.PI / 2;
   mb.add(mbTop);
   mb.add(mesh(new THREE.BoxGeometry(0.38, 0.09, 0.04), woodDk, 0, 1.48, 0.39));      // 投信口
@@ -1301,9 +1455,9 @@ function buildCandyTreeHouse(g) {
   const mac = (x, z, col, sc) => {
     const mg = new THREE.Group();                  // 上壳 + 奶油夹心 + 下壳, 都是压扁的半球/球
     const mm = mat(col, { roughness: 0.55 });
-    const top = mesh(new THREE.SphereGeometry(0.34, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mm, 0, 0.2, 0); top.scale.y = 0.5; mg.add(top);
-    mg.add(mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.07, 16), white, 0, 0.19, 0));
-    const bot = mesh(new THREE.SphereGeometry(0.34, 16, 10), mm, 0, 0.14, 0); bot.scale.set(1, 0.22, 1); mg.add(bot);
+    const top = mesh(new THREE.SphereGeometry(0.34, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), mm, 0, 0.2, 0); top.scale.y = 0.5; mg.add(top);
+    mg.add(mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.07, 10), white, 0, 0.19, 0));
+    const bot = mesh(new THREE.SphereGeometry(0.34, 10, 6), mm, 0, 0.14, 0); bot.scale.set(1, 0.22, 1); mg.add(bot);
     mg.position.set(x, 0.03, z);
     mg.scale.setScalar(sc);
     g.add(mg);
@@ -1314,8 +1468,8 @@ function buildCandyTreeHouse(g) {
 
   // ---- 招牌: 挂在栅栏左段前面 (立牌, 对着走过来的路)
   const post = new THREE.Group();
-  post.add(mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.5, 10), woodDk, 0, 0.75, 0));
-  post.add(mesh(new THREE.SphereGeometry(0.15, 10, 8), pink, 0, 1.55, 0));
+  post.add(mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.5, 6), woodDk, 0, 0.75, 0));
+  post.add(mesh(new THREE.SphereGeometry(0.15, 8, 6), pink, 0, 1.55, 0));
   const pl = addPlaque(post, '糖果屋', 'pink', 1.9, 0.98);
   pl.position.set(0, 1.05, 0.1);
   post.position.set(-2.5, 0, 4.42);
