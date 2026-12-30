@@ -6586,7 +6586,12 @@
 //     → 顺带修: 切换地点时作废在飞的旧请求 (weatherGen)、清掉旧地点缓存; 调试 __town.weatherCity(city|null) / __town.weatherCities。
 //   · 服务端: api/weather-core.js 挪到 lib/weather-core.js (Vercel Hobby 每次部署最多 12 个 Serverless Function, api/ 已占满 12 个)。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.429.0';
+// v0.2.430.0 (2026-12-30): 蘑菇小镇 横屏太阳抬高 (town.js 0.2.23→0.2.24, index.html ?v=0.2.24)。
+//   · 用户:「太阳都要落到地平线了…太阳不是应该放在天上吗」—— 横屏 fov50 + 俯角0.36 时地平线在离顶边 ~10% 处,
+//     太阳放在 (0.58, 0.80) 正好贴远山; 现在横屏改 (0.34, 0.90)、缩放 0.56→0.42, 整颗悬空且避开右上角天气按钮。
+//     竖屏 fov74 地平线在 ~25%, 太阳 (0.58, 0.80) 本来就高, 不变。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.430.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

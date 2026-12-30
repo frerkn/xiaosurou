@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.23';
+const VERSION = '0.2.24';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -4177,17 +4177,27 @@ function envMakeSky() {
   scene.add(R.stars);
 }
 
-/** 0.2.23: 把太阳 / 月亮摆进当前画面的天空里 (camera 局部坐标, z=-100 的「天幕」上, 单位跟着 fov / 宽高比走)。
- *  屏幕坐标 = (x / 半宽, y / 半高) ∈ [-1,1]; 位置用「半个屏幕高」的倍数表示, 竖屏 (fov 74) 也不会跑出画面。
- *  太阳在右上 (0.58, 0.80) 大小 0.56 半高; 月亮在左上 (-0.42, 0.78) 大小 0.44 半高, 躲开左上角「返回花园」按钮。 */
+/** 把太阳 / 月亮摆进当前画面的天空里 (camera 局部坐标, z=-100 的「天幕」上, 单位跟着 fov / 宽高比走)。
+ *  屏幕坐标 = (x / 半宽, y / 半高) ∈ [-1,1]; 位置用「半个屏幕高」的倍数表示。
+ *  0.2.24: 横屏 (fov 50) 默认俯角 0.36 时地平线在离顶边只有 ~10% 的地方, 以前太阳放在 (0.58, 0.80)
+ *    正好贴着远山, 看起来像要落山 (用户 2026-12-30: 「太阳都要落到地平线了…太阳不是应该放在天上吗」)。
+ *    横屏改成 (0.34, 0.90) 且略缩小 (0.42): 太阳整颗悬在天空里、离远山有富余, 也避开右上角「本地 手动」按钮。
+ *  竖屏 (fov 74) 地平线在 ~25% 处, 太阳 (0.58, 0.80) 本来就看得高, 保持不变; 月亮左上 (-0.42, 0.78)。 */
 function envPlaceSky() {
   const R = env.refs;
   if (!R) return;
   const halfH = Math.tan((camera.fov || 50) * Math.PI / 360) * 100;
-  const halfW = halfH * (camera.aspect || 1.5);
+  const aspect = camera.aspect || 1.5;
+  const halfW = halfH * aspect;
+  const wide = aspect >= 1;                 // 横屏 / 方屏: 天空只有顶上一窄条; 竖屏: 天空高
   if (R.sunSprite) {
-    R.sunSprite.position.set(halfW * 0.58, halfH * 0.80, -100);
-    R.sunSprite.scale.setScalar(halfH * 0.56);
+    if (wide) {
+      R.sunSprite.position.set(halfW * 0.34, halfH * 0.90, -100);
+      R.sunSprite.scale.setScalar(halfH * 0.42);
+    } else {
+      R.sunSprite.position.set(halfW * 0.58, halfH * 0.80, -100);
+      R.sunSprite.scale.setScalar(halfH * 0.56);
+    }
   }
   if (R.moonSprite) {
     R.moonSprite.position.set(-halfW * 0.42, halfH * 0.78, -100);
