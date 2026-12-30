@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Cinema Room (iframe 沙盒)</title>
 <!-- ⚠️ 影院本体样式, 和生产完全同一份文件。上一版重写时漏了这行, 导致整个房间裸奔。 -->
-<link rel="stylesheet" href="../modules/cinema-room.css?v=0.39.3">
+<link rel="stylesheet" href="../modules/cinema-room.css?v=0.39.4">
 <!-- 🔴 2026-11-26: 沙盒里的桌宠 + 悬浮球 (宿主在 iframe 底下是静默的, 进不来) -->
 <link rel="stylesheet" href="../css/companion-layer.css?v=0.2.0">
 <!--
@@ -137,7 +137,7 @@
       id: 'cinema-local',
       name: '本地', originalName: '本地',
       settings: { aiPersona: '', myPersona: '', myNickname: '我' },
-      watchTogetherSettings: { geminiApiKey: '' },
+      watchTogetherSettings: { geminiApiKey: '', geminiLiveModel: '' },
       longTermMemory: []
     };
     try { var s = JSON.parse(localStorage.getItem(LS_CHAT) || 'null'); if (s && s.id) c = s; } catch (e) {}
@@ -187,6 +187,8 @@
   //   消息里带 chatId: 影院开着的时候 proactive-wake.js / room-host.js
   //   都会改 state.activeChatId → 光认 activeChatId 会把 key 写进别的聊天。
   var lastHostKey = null;   // 宿主最后一次给我们的 key; null = 还没跟宿主对过账
+  // 2026-12-30: Live 模型 (geminiLiveModel) 跟 key 同层同链路 —— 也走 cinema:keyChanged 回传宿主
+  var lastHostModel = null;
 
   function chatKeyOf(c) {
     try {
@@ -194,14 +196,24 @@
     } catch (e) { return ''; }
   }
 
-  /** key 变了就告诉宿主 (宿主写进真库, 下次进影院就还在) */
+  function chatModelOf(c) {
+    try {
+      return String((c && c.watchTogetherSettings && c.watchTogetherSettings.geminiLiveModel) || '').trim();
+    } catch (e) { return ''; }
+  }
+
+  /** key / 模型变了就告诉宿主 (宿主写进真库, 下次进影院就还在) */
   function syncKeyToHost(c) {
     try {
       var k = chatKeyOf(c);
-      if (k === lastHostKey) return;            // 没变, 不去打扰宿主
-      if (lastHostKey === null && !k) return;    // 还没对过账 + 又没填 → 别去清宿主那份
-      lastHostKey = k;
-      post({ type: 'cinema:keyChanged', key: k, chatId: (c && c.id) || '' });
+      var m = chatModelOf(c);
+      var keyChanged = (k !== lastHostKey) && !(lastHostKey === null && !k);
+      var modelChanged = (m !== lastHostModel) && !(lastHostModel === null && !m);
+      if (!keyChanged && !modelChanged) return;
+      var msg = { type: 'cinema:keyChanged', chatId: (c && c.id) || '' };
+      if (keyChanged) { lastHostKey = k; msg.key = k; }
+      if (modelChanged) { lastHostModel = m; msg.liveModel = m; }
+      post(msg);
     } catch (e) { /* noop */ }
   }
 
@@ -338,6 +350,9 @@
       // 🔴 2026-12-09: 记下宿主给的那份 key —— 变了才回传 (见 4b 的 syncKeyToHost)。
       var hostKey = chatKeyOf(d.chat);
       lastHostKey = hostKey;
+      // 2026-12-30: 模型同理 (空 = 默认 4-live)
+      var hostModel = chatModelOf(d.chat);
+      lastHostModel = hostModel;
       // 宿主没存着 key, 但这台机器上存着 (上次填过, 只是当时没回传成功)
       //   → 把本地的接上, 并且顺手推给宿主 —— 推上去之后, 下次进影院宿主自己就有 key 了。
       //   (朋友的 key 就是这么捡回来的: 他上次填的那把一直躺在沙盒的 localStorage 里)
@@ -351,6 +366,17 @@
           d.chat.watchTogetherSettings.geminiApiKey = localKey;
           lastHostKey = localKey;
           post({ type: 'cinema:keyChanged', key: localKey, chatId: d.chat.id || '' });
+        }
+      }
+      // 2026-12-30: 模型同理 —— 宿主没存着、本地存着 → 接上并推给宿主
+      if (!hostModel) {
+        var localChatM = fallbackChat();
+        var localModel = (localChatM && localChatM.id === d.chat.id) ? chatModelOf(localChatM) : '';
+        if (localModel) {
+          d.chat.watchTogetherSettings = d.chat.watchTogetherSettings || {};
+          d.chat.watchTogetherSettings.geminiLiveModel = localModel;
+          lastHostModel = localModel;
+          post({ type: 'cinema:keyChanged', key: chatKeyOf(d.chat), chatId: d.chat.id || '', liveModel: localModel });
         }
       }
       // 宿主可能已经把主 API 配置一起带过来了 (解析快的时候)
@@ -373,10 +399,20 @@
       // 单独补一个 key(用户在影院设置面板里改了也能同步回去)
       if (currentChat) {
         currentChat.watchTogetherSettings = currentChat.watchTogetherSettings || {};
-        currentChat.watchTogetherSettings.geminiApiKey = d.key || '';
-        // 🔴 2026-12-09: 记下宿主给的值, 免得下面这条回传被当成"用户又改了"。
-        lastHostKey = String(d.key || '').trim();
-        post({ type: 'cinema:keyChanged', key: d.key || '', chatId: currentChat.id || '' });
+        if (typeof d.key === 'string') {
+          currentChat.watchTogetherSettings.geminiApiKey = d.key || '';
+          // 🔴 2026-12-09: 记下宿主给的值, 免得下面这条回传被当成"用户又改了"。
+          lastHostKey = String(d.key || '').trim();
+        }
+        // 2026-12-30: 模型也兼容 (宿主可能只补发模型, 或一起补发)
+        if (typeof d.liveModel === 'string') {
+          currentChat.watchTogetherSettings.geminiLiveModel = d.liveModel;
+          lastHostModel = String(d.liveModel || '').trim();
+        }
+        var keyMsg = { type: 'cinema:keyChanged', chatId: currentChat.id || '' };
+        if (typeof d.key === 'string') keyMsg.key = d.key || '';
+        if (typeof d.liveModel === 'string') keyMsg.liveModel = d.liveModel;
+        post(keyMsg);
       }
     } else if (d.type === 'cinema:petSay') {
       // 🔴 2026-11-25: 宿主那边的宠物开口了 → 补一条气泡进影院聊天框。
@@ -482,11 +518,11 @@
   URL 跟浏览器 HTTP 缓存里的老副本一模一样, 改了模块也不一定立刻生效。
   现在跟宿主对齐: 改模块时把这里的 ?v= 一起 bump。
 -->
-<script src="../modules/live-client.js?v=0.6.1"></script>
+<script src="../modules/live-client.js?v=0.6.4"></script>
 <script src="../modules/cinema-storage.js?v=0.5.5"></script>
 <script src="../modules/cinema-img.js?v=0.1.0"></script>
-<script src="../modules/cinema-room.js?v=0.35.8"></script>
-<script src="../modules/cinema-live.js?v=2.5.4"></script>
+<script src="../modules/cinema-room.js?v=0.35.9"></script>
+<script src="../modules/cinema-live.js?v=2.5.5"></script>
 <!-- 2026-10-23 影院陪聊层 (陪聊改走主 API) -->
 <!-- 2026-11-25: ?v= 对齐宿主的 0.2.6 (原来漏在 0.2.5, cinema-host-context 测试一直报红) -->
 <script src="../modules/cinema-chat.js?v=0.2.10"></script>

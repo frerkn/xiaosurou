@@ -303,9 +303,9 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <script src="modules/hot-news.js?v=0.1.2" defer></script>
   <script src="modules/runtime-diagnostics.js?v=0.0.38" defer></script>
   <!-- Gemini 4 Live 纯协议层 (无 DOM)。Cinema Room 与已删除的旧观影共用这一份。必须在 init-features.js 之前加载。 -->
-  <script src="modules/live-client.js?v=0.6.1" defer></script>
+  <script src="modules/live-client.js?v=0.6.4" defer></script>
   <!-- [2026-12-29] 主聊天 Live 实时通道 (独立开关, 默认关)。协议层用上面的 live-client.js。 -->
-  <script src="modules/live-chat.js?v=1.0.6" defer></script>
+  <script src="modules/live-chat.js?v=1.0.10" defer></script>
   <script src="modules/notification-battery.js?v=0.0.49" defer></script>
   <script src="modules/background-activity.js?v=0.0.55" defer></script>
   <script src="modules/proactive-wake.js?v=0.2.17" defer></script>      
@@ -354,11 +354,11 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
   <!-- 图片压缩 (2026-10-05): 上传房间背景时把 3~5MB 的 iPhone 照片压到 ~100KB。
        必须在 cinema-room.js 之前 —— 它在加载时就要拿到 window.CinemaImage。 -->
   <script src="modules/cinema-img.js?v=1.0.1" defer></script>
-  <script src="modules/cinema-room.js?v=0.35.8" defer></script>
-  <link rel="stylesheet" href="modules/cinema-room.css?v=0.39.3">
+  <script src="modules/cinema-room.js?v=0.35.9" defer></script>
+  <link rel="stylesheet" href="modules/cinema-room.css?v=0.39.4">
   <!-- Cinema Room 的 Gemini 4 Live 桥接层 (协议层仍是 live-client.js)。
        必须在 cinema-room.js 之后加载 —— cinema-room.js 打开房间时才会调它。 -->
-  <script src="modules/cinema-live.js?v=2.5.4" defer></script>
+  <script src="modules/cinema-live.js?v=2.5.5" defer></script>
   <!-- Cinema Room 的【陪聊】层 (2026-10-23)。
        陪聊改走【主聊天的主 API】: 人设 / 长期记忆 / 主聊天历史 / 影院剧情记忆,
        性格跟外面聊天一致。Live 只负责看画面 + 写剧情记忆。
@@ -1813,9 +1813,17 @@ a.hot-news-title:hover { color:#c1272d; text-decoration:underline; }
                 </label>
             </div>
             <div class="settings-item live-chat-stack">
+                <label for="live-chat-model">Live 模型</label>
+                <div class="settings-desc"><b>gemini-3.8-live</b> 连接更快；<b>gemini-4-live</b> 是新一代模型（默认）。切换后下一条消息会用新模型重连。</div>
+                <select id="live-chat-model" class="settings-select" style="width: 100%; max-width: 100%;">
+                    <option value="gemini-4-live">gemini-4-live（新一代，默认）</option>
+                    <option value="gemini-3.8-live">gemini-3.8-live（连接更快）</option>
+                </select>
+            </div>
+            <div class="settings-item live-chat-stack">
                 <div>
                     <label>Live 专用 Key（只给实时聊天用）</label>
-                    <div class="settings-desc">填一把 <b>AIza</b> 开头的谷歌 Key。<b>不填就只能用主 API / 谷歌直连池里的 Key</b>——你的主 API 是中转站、池也关着的话，Live 连不上，会自动回原来的路。<b>每个 Key 都是不同项目的话，主聊天和影院可以同时连</b>（并发不共享）。</div>
+                    <div class="settings-desc">填一把 <b>AIza… 或 AQ.Ab…</b> 开头的谷歌 Key。<b>不填就只能用主 API / 谷歌直连池里的 Key</b>（中转站的 sk- Key 不能直连谷歌，会被自动跳过）——Live 是<b>浏览器直连谷歌</b>，需要当前网络能访问谷歌（代理节点不通时连不上，设置下方「当前状态」会显示最近一轮成没成功）。<b>每个 Key 都是不同项目的话，主聊天和影院可以同时连</b>（并发不共享）。</div>
                 </div>
                 <input type="password" id="live-chat-key" placeholder="AIzaSy… 或 AQ.Ab…" autocomplete="off">
                 <div class="live-chat-test-row">

@@ -41,6 +41,14 @@
 
   var MODEL_ID = 'gemini-4-live';
 
+  // 🔴 2026-12-30: 用户实测 4-live 连接慢、之前 3.8 飞快 → 主聊天 / 影院两处都能选模型。
+  //   白名单只认这两个; 非法值 / 没写一律回退默认 MODEL_ID (老行为不变)。
+  var LIVE_MODELS = ['gemini-4-live', 'gemini-3.8-live'];
+  function normalizeModel(m) {
+    m = String(m == null ? '' : m).trim();
+    return LIVE_MODELS.indexOf(m) >= 0 ? m : MODEL_ID;
+  }
+
   // 2026-12-29: 3.8 → 4.0。官方迁移说明只要求换模型字符串 ——
   //   "Change your model string to gemini-4-live. Omit thinking_level or set MINIMAL
   //    to keep the same turnComplete lifecycle and function calling behavior."
@@ -127,6 +135,8 @@
     opts = opts || {};
     this.apiKey = (opts.apiKey || '').trim();
     this.systemPrompt = opts.systemPrompt || '';
+    // 每个实例自己的模型 (opts.model 非法 → 默认 4-live)
+    this.model = normalizeModel(opts.model);
 
     this.onState = opts.onState || function () {};
     this.onModelText = opts.onModelText || function () {};
@@ -258,7 +268,7 @@
 
     var setup = {
       setup: {
-        model: 'models/' + MODEL_ID,
+        model: 'models/' + this.model,
         generationConfig: {
           responseModalities: RESPONSE_MODALITIES,
           temperature: 1.0
@@ -275,7 +285,7 @@
         sessionResumption: resumption
       }
     };
-    log('setup sent →', 'model=models/' + MODEL_ID +
+    log('setup sent →', 'model=models/' + this.model +
       ' responseModalities=' + JSON.stringify(RESPONSE_MODALITIES) +
       ' turnCoverage=' + TURN_COVERAGE +
       ' sessionResumption=' + (this._resumeHandle ? 'handle(恢复)' : '开启'));
@@ -600,6 +610,7 @@
 
   window.LiveClient = LiveClient;
   window.GEMINI_LIVE_MODEL = MODEL_ID;
+  window.GEMINI_LIVE_MODELS = LIVE_MODELS.slice();
   window.GEMINI_LIVE_WS_BASE = WS_BASE;
   log('live-client.js 已加载 (model=' + MODEL_ID + ', 纯协议层, 不含 DOM 操作)');
 })();

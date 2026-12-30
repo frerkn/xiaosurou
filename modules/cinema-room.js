@@ -261,6 +261,15 @@
     '        </div>',
     '        <div class="cinema-set-state" id="cinema-key-state"></div>',
     '      </div>',
+    // --- Live 模型 (2026-12-30: 用户实测 4-live 连接慢, 要能切回 3.8) ---
+    '      <div class="cinema-set-group">',
+    '        <div class="cinema-set-title">Live 模型</div>',
+    '        <div class="cinema-set-desc">gemini-3.8-live 连接更快；gemini-4-live 是新一代模型（默认）。切换后当前对话会用新模型重连。</div>',
+    '        <select id="cinema-model-select" class="cinema-set-select">',
+    '          <option value="gemini-4-live">gemini-4-live（新一代，默认）</option>',
+    '          <option value="gemini-3.8-live">gemini-3.8-live（连接更快）</option>',
+    '        </select>',
+    '      </div>',
     // --- 人物立绘 ---
     '      <div class="cinema-set-group">',
     '        <div class="cinema-set-title">沙发上的人</div>',
@@ -375,6 +384,7 @@
       keyInput: document.getElementById('cinema-key-input'),
       keySave: document.getElementById('cinema-key-save'),
       keyState: document.getElementById('cinema-key-state'),
+      modelSelect: document.getElementById('cinema-model-select'),
       // 设置面板
       settingsBtn: document.getElementById('cinema-settings-btn'),
       settingsSheet: document.getElementById('cinema-settings-sheet'),
@@ -614,6 +624,17 @@
     els.plotBtn.addEventListener('click', function () { setPlotSheet(true); });
     els.plotClose.addEventListener('click', function () { setPlotSheet(false); });
     els.keySave.addEventListener('click', saveApiKey);
+    // 2026-12-30: Live 模型切换 —— 存进当前聊天的 watchTogetherSettings.geminiLiveModel
+    if (els.modelSelect) {
+      els.modelSelect.addEventListener('change', function () {
+        if (!global.CinemaLive || typeof global.CinemaLive.setGeminiModel !== 'function') return;
+        global.CinemaLive.setGeminiModel(els.modelSelect.value).then(function (ok) {
+          if (!ok && global.showCustomAlert) {
+            global.showCustomAlert('保存失败', '没找到当前的聊天记录，模型选择存不进去。');
+          }
+        });
+      });
+    }
     // 人物图: 事件委托 (两个 slot 结构一样, 不逐个绑)
     els.settingsSheet.addEventListener('click', function (e) {
       var pick = e.target.getAttribute && e.target.getAttribute('data-char-pick');
@@ -1790,7 +1811,13 @@
     if (on) {
       setDrawer(false);
       closeSourceSheet();
-      if (global.CinemaLive) els.keyInput.value = global.CinemaLive.getGeminiKey() || '';
+      if (global.CinemaLive) {
+        els.keyInput.value = global.CinemaLive.getGeminiKey() || '';
+        // 2026-12-30: 回填 Live 模型 (没存过 = 默认 4-live)
+        if (els.modelSelect && typeof global.CinemaLive.getGeminiModel === 'function') {
+          els.modelSelect.value = global.CinemaLive.getGeminiModel() || 'gemini-4-live';
+        }
+      }
       renderKeyState();
       await refreshCharEditor();   // async: 直接从 IDB 读, 保证缩略图立刻是准的
     } else {
@@ -3050,7 +3077,9 @@
             aiAvatar: (c.settings && c.settings.aiAvatar) || ''
           },
           watchTogetherSettings: {
-            geminiApiKey: (c.watchTogetherSettings && c.watchTogetherSettings.geminiApiKey) || ''
+            geminiApiKey: (c.watchTogetherSettings && c.watchTogetherSettings.geminiApiKey) || '',
+            // 2026-12-30: Live 模型跟着 chat 一起下发 (空 = 默认 4-live)
+            geminiLiveModel: (c.watchTogetherSettings && c.watchTogetherSettings.geminiLiveModel) || ''
           },
           longTermMemory: Array.isArray(c.longTermMemory) ? c.longTermMemory.slice(-5) : [],
           // 🔴 2026-10-28: 陪聊要的全局设置 (沙盒自己没有 state.globalSettings)
@@ -3320,7 +3349,9 @@
             const c = cid ? state.chats[cid] : null;
             if (c) {
               c.watchTogetherSettings = c.watchTogetherSettings || {};
-              c.watchTogetherSettings.geminiApiKey = d.key || '';
+              // 2026-12-30: 沙盒这次可能只带了 liveModel (key 没变) → 只写带过来的字段
+              if (typeof d.key === 'string') c.watchTogetherSettings.geminiApiKey = d.key;
+              if (typeof d.liveModel === 'string') c.watchTogetherSettings.geminiLiveModel = d.liveModel;
               if (typeof db !== 'undefined' && db && db.chats && db.chats.put) db.chats.put(c);
             }
           }

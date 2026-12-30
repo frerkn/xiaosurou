@@ -675,6 +675,41 @@
     return db.chats.put(chat).then(function () { return true; });
   }
 
+  /**
+   * 🔴 2026-12-30: 影院 Live 模型 (主聊天那边等价于 config.model)。
+   *   存在 chat.watchTogetherSettings.geminiLiveModel (跟 geminiApiKey 同层, 各人各聊天)。
+   *   空 = 用 live-client 默认 (gemini-4-live, 老行为)。
+   */
+  function getGeminiModel() {
+    try {
+      var chat = getCurrentChat();
+      if (chat && chat.watchTogetherSettings) {
+        var m = String(chat.watchTogetherSettings.geminiLiveModel || '').trim();
+        if (m === 'gemini-4-live' || m === 'gemini-3.8-live') return m;
+      }
+    } catch (e) { /* noop */ }
+    return '';
+  }
+
+  function setGeminiModel(model) {
+    var chat = getCurrentChat();
+    if (!chat) return Promise.resolve(false);
+    if (!chat.watchTogetherSettings) chat.watchTogetherSettings = {};
+    var m = String(model || '').trim();
+    if (m !== 'gemini-4-live' && m !== 'gemini-3.8-live') m = '';
+    var prev = String(chat.watchTogetherSettings.geminiLiveModel || '').trim();
+    chat.watchTogetherSettings.geminiLiveModel = m;
+    return db.chats.put(chat).then(function () {
+      // 换了模型且当前连接还活着 → 断开旧连接; 自动模式下由 onClientState('closed') 排重连, 用新模型
+      if (S.client && prev !== m) {
+        try { S.client.close('换了 Live 模型'); } catch (e) { /* noop */ }
+        S.client = null;
+        S.enabled = false;
+      }
+      return true;
+    });
+  }
+
   // ============================================================
   // 状态指示器 (挂在房间里, 不是 body 上的 fixed 条)
   // ============================================================
@@ -2780,11 +2815,14 @@
 
       temp = new window.LiveClient({
         apiKey: apiKey,
+        model: getGeminiModel() || undefined,
         systemPrompt: buildSystemPrompt(getCurrentChat()),
         onModelText: onText,
-        // 一次性会话没有视频帧推回合, turnComplete 就是"说完了"的准信号
-        // (live-client 在 turnComplete 时会先把最后一段字重抛一次, 缓冲区拿到的是全文)
-        onTurnComplete: function () { if (gotText) finish(true, buffer.trim()); },
+        // 🔴 2026-12-30: 跟主聊天同一个病 —— turnComplete 只是【音频回合】边界, 不是"说完了"。
+        //   以前一收到第一个 turnComplete 就 finish → 剧情总结/精炼只拿到第一句就截断。
+        //   现在改成: 有字 → 交给静默计时器 (armSettle, 连续 SUMMARY_SETTLE_MS 没新字才收);
+        //   一个字没有 → 什么都不做, 继续等硬超时。
+        onTurnComplete: function () { if (gotText) armSettle(); },
         onError: function (err) { finish(false, (err && err.message) || '模型连接出错'); },
         onState: function (state, detail) { log('[一次性模型] ' + state + (detail ? ' · ' + detail : '')); }
       });
@@ -4076,6 +4114,7 @@
 
     S.client = new window.LiveClient({
       apiKey: apiKey,
+      model: getGeminiModel() || undefined,
       systemPrompt: buildSystemPrompt(chatForPrompt),
       onState: onClientState,
       // ⬇ 关键路由: 有 pendingSummary → 进剧情记忆, 绝进气泡
@@ -5200,6 +5239,8 @@
     // key
     getGeminiKey: getGeminiKey,
     setGeminiKey: setGeminiKey,
+    getGeminiModel: getGeminiModel,
+    setGeminiModel: setGeminiModel,
     hasKey: function () { return !!getGeminiKey(); },
 
     // 状态

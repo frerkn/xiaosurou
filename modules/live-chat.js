@@ -28,8 +28,19 @@
 
   var CONFIG_KEY = 'live-chat-config:v1';
   var DEFAULT_MODEL = 'gemini-4-live';   // 2026-12 官方 ID (没有 "4.0" 这种写法)
+  // 2026-12-30: 可选模型白名单 (跟 live-client.js 的 LIVE_MODELS 保持一致); 非法值回退默认
+  var LIVE_MODELS = ['gemini-4-live', 'gemini-3.8-live'];
+  function normalizeModel(m) {
+    m = String(m == null ? '' : m).trim();
+    return LIVE_MODELS.indexOf(m) >= 0 ? m : DEFAULT_MODEL;
+  }
   var IDLE_CLOSE_MS = 5 * 60 * 1000;     // 空闲 5 分钟 → 断开让位
   var READY_TIMEOUT_MS = 20 * 1000;      // 等 setupComplete 上限
+  // 🔴 2026-12-30: Live 的 turnComplete 只是【音频回合】的边界, 不是"这段文字说完了"的保证 ——
+  //   一个完整回复经常横跨好几个 turn。影院那边早就改成"静默几秒没新字才算说完",
+  //   主聊天以前一收到第一个 turnComplete 就 return → 只回第一句 (用户实测「主 API 只回一句话」)。
+  //   现在同样处理: 每来一段新字就重置静默计时, 连续 REPLY_SETTLE_MS 没新字才收尾。
+  var REPLY_SETTLE_MS = 2000;
   // 2026-12-30: 150s 太长 —— Live 真挂掉时用户要干等 2 分半才等到回退。
   //   现在: 60s 还没说完 → 回退; 30s 还没出第一个字 → 立刻回退（见 FIRST_BYTE_TIMEOUT_MS）。
   var TURN_TIMEOUT_MS = 60 * 1000;       // 等一个回合说完上限
@@ -46,7 +57,7 @@
         if (o && typeof o === 'object') {
           return {
             enabled: !!o.enabled,
-            model: o.model || DEFAULT_MODEL,
+            model: normalizeModel(o.model),
             apiKey: typeof o.apiKey === 'string' ? o.apiKey : ''
           };
         }
@@ -70,6 +81,19 @@
     config.enabled = !!on;
     saveConfig();
     if (!config.enabled) closeSession('开关关掉了');
+    try { syncUI(); } catch (e) { /* noop */ }
+  }
+
+  /** 换 Live 模型 (gemini-4-live / gemini-3.8-live): 存起来, 断开旧会话, 下条消息用新模型重连 */
+  function setModel(model) {
+    var next = normalizeModel(model);
+    var changed = next !== config.model;
+    config.model = next;
+    saveConfig();
+    if (changed && S.client) {
+      log('模型改成 ' + next + ', 断开旧连接 (下条消息用新模型重连)');
+      closeSession('换了模型');
+    }
     try { syncUI(); } catch (e) { /* noop */ }
   }
 
@@ -104,6 +128,9 @@
     function add(k) {
       k = String(k || '').trim();
       if (!k || seen[k]) return;
+      // 🔴 2026-12-30: Live 是浏览器【直连谷歌】, 只有谷歌自己的 Key (AIza… / AQ.Ab…) 能用。
+      //   中转站 Key (sk-…)、别的站 Key 拿去连谷歌只会白等一次超时 → 直接不收。
+      if (!/^(AIza|AQ\.)/.test(k)) return;
       seen[k] = true;
       out.push(k);
     }
@@ -139,6 +166,7 @@
     turnResolve: null,
     turnReject: null,
     turnTimer: null,
+    settleTimer: null,
     idleTimer: null,
     createdPrompt: '',
     // 🔴 2026-12-30: 影院 (iframe) 正占着 Live 连接位?
@@ -206,6 +234,7 @@
   function closeSession(reason) {
     if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
     if (S.firstByteTimer) { clearTimeout(S.firstByteTimer); S.firstByteTimer = null; }
+    if (S.settleTimer) { clearTimeout(S.settleTimer); S.settleTimer = null; }
     if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = null; }
     if (S.turnReject) {
       var rej = S.turnReject;
@@ -269,23 +298,46 @@
         S.lastChunk = t;
       }
       if (typeof S.onDelta === 'function' && S.acc) S.onDelta(S.acc);
+      // 每来一段新字就重新计时: 还在吐字 = 还没说完
+      armSettle();
     };
 
     client.onTurnComplete = function () {
-      var resolve = S.turnResolve;
-      S.turnResolve = null;
-      S.turnReject = null;
-      if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
-      if (resolve) resolve(S.acc);
+      // ⚠️ 不再一收到 turnComplete 就 resolve —— 那只是音频回合的分段边界, 后面往往还有下一段。
+      //   有字 → 交给静默计时器收尾; 一个字都没有 → 立刻按"没吐字"结束 (不干等 2 秒)。
+      if (!S.acc) { finishTurn(); return; }
+      armSettle();
     };
 
     client.onError = function (err) {
+      if (S.settleTimer) { clearTimeout(S.settleTimer); S.settleTimer = null; }
       var reject = S.turnReject;
       S.turnResolve = null;
       S.turnReject = null;
       if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
       if (reject) reject(err || new Error('Live 错误'));
     };
+  }
+
+  /** 这一轮到此为止: 把累计的全文交给 waitForTurn */
+  function finishTurn() {
+    if (S.settleTimer) { clearTimeout(S.settleTimer); S.settleTimer = null; }
+    var resolve = S.turnResolve;
+    S.turnResolve = null;
+    S.turnReject = null;
+    if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
+    if (resolve) resolve(S.acc);
+  }
+
+  /** 静默计时: 连续 REPLY_SETTLE_MS 没新字才判定"说完了" (每来一段新字重置) */
+  function armSettle() {
+    if (!S.turnResolve) return;
+    if (S.settleTimer) clearTimeout(S.settleTimer);
+    S.settleTimer = setTimeout(function () {
+      S.settleTimer = null;
+      log('静默 ' + (REPLY_SETTLE_MS / 1000) + 's 没新字 → 判定这一轮说完 (' + S.acc.length + ' 字)');
+      finishTurn();
+    }, REPLY_SETTLE_MS);
   }
 
   function waitForReady(client, timeoutMs) {
@@ -421,7 +473,8 @@
         var key = keys[i];
         var client = new window.LiveClient({
           apiKey: key,
-          systemPrompt: systemPrompt
+          systemPrompt: systemPrompt,
+          model: config.model
         });
         wireClient(client);
         if (mode === 'resume') client.setResumeHandle(wantHandle);
@@ -509,7 +562,7 @@
   async function testConnection() {
     var keys = collectKeys('');
     if (!keys.length) {
-      return { ok: false, error: '没有可用的谷歌 Key（先在上面的输入框填一把 AIza 开头的）', ms: 0 };
+      return { ok: false, error: '没有可用的谷歌 Key（先在上面的输入框填一把 AIza… 或 AQ.Ab… 开头的）', ms: 0 };
     }
     var prompt = '你是一个连通性测试助手。只回复两个字：通了。';
     var t0 = Date.now();
@@ -587,7 +640,7 @@
 
     var keys = collectKeys(p.apiKey);
     if (!keys.length) {
-      throw new Error('没有可用的谷歌 Key —— 在设置里「实时聊天」那一栏填一把 AIza 开头的谷歌 Key');
+      throw new Error('没有可直连谷歌的 Key —— 在设置里「实时聊天」那一栏填一把 AIza… 或 AQ.Ab… 开头的谷歌 Key');
     }
 
     // 顺序很重要 (官方保证按序处理): 画面 → 新设定 → 本轮发言
@@ -675,6 +728,7 @@
         settled = true;
         if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
         if (S.firstByteTimer) { clearTimeout(S.firstByteTimer); S.firstByteTimer = null; }
+        if (S.settleTimer) { clearTimeout(S.settleTimer); S.settleTimer = null; }
         if (signal && signal.removeEventListener) signal.removeEventListener('abort', onAbort);
         fn(val);
       }
@@ -724,6 +778,9 @@
   function syncUI() {
     var cb = document.getElementById('live-chat-enabled');
     if (cb) cb.checked = !!config.enabled;
+
+    var modelSel = document.getElementById('live-chat-model');
+    if (modelSel) modelSel.value = config.model;
 
     var keyInput = document.getElementById('live-chat-key');
     if (keyInput && document.activeElement !== keyInput) keyInput.value = config.apiKey || '';
@@ -776,6 +833,11 @@
       cb.checked = !!config.enabled;
       cb.addEventListener('change', function () { setEnabled(cb.checked); });
     }
+    var modelSel = document.getElementById('live-chat-model');
+    if (modelSel) {
+      modelSel.value = config.model;
+      modelSel.addEventListener('change', function () { setModel(modelSel.value); });
+    }
     var keyInput = document.getElementById('live-chat-key');
     if (keyInput) {
       keyInput.value = config.apiKey || '';
@@ -815,6 +877,7 @@
   window.LiveChat = {
     isEnabled: isEnabled,
     setEnabled: setEnabled,
+    setModel: setModel,
     getConfig: function () {
       return { enabled: config.enabled, model: config.model, hasKey: !!String(config.apiKey || '').trim() };
     },

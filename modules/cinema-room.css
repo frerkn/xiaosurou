@@ -1085,6 +1085,18 @@ body.cinema-room-active #floating-ball * {
   font-size: 16px;
 }
 
+/* 2026-12-30: Live 模型下拉 (Gemini 设置面板里, 跟 key 输入同一套外观) */
+.cinema-set-select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(216, 168, 116, .28);
+  background: rgba(0, 0, 0, .32);
+  color: #f0e3d4;
+  font-size: 16px;
+}
+
 .cinema-set-save {
   flex-shrink: 0;
   padding: 0 18px;

@@ -6499,8 +6499,41 @@
 //   · ?v= bump: live-chat 1.0.5→1.0.6、cinema-live 2.5.3→2.5.4、features-1.css 0.0.45→0.0.46。
 //   · 新探针: tests/live-chat-turn.test.cjs 26/26。
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 不带 ?v= (cache-first)。
-//
-const CACHE_VERSION = 'v0.2.420.0';
+// v0.2.421.0 (2026-12-30): Live 直连谷歌「一直连不通」的真凶是网络 + 干等超时（用户:「网是好的…一直连不通」）。
+//   · 实测: 本机直连 generativelanguage.googleapis.com 8 秒超时, 百度 0.3 秒 200 → 当前网络直连不了谷歌。
+//     浏览器自己等 WebSocket 握手要 20~30 秒, 每把 Key 都干等, 主聊天/影院看着就像卡死。
+//   · live-client.js: 新增 CONNECT_TIMEOUT_MS = 6000, 6 秒没 open 就判超时 (code=CONNECT_TIMEOUT, network=true, 文案直说网络连不上谷歌)。
+//   · live-chat.js: ① collectKeys 只收 AIza…/AQ.Ab… (中转站 sk- Key 不再拿去连谷歌白等);
+//     ② 连不上谷歌后冷却 60 秒, 期间主聊天直接走老路; ③ 「测试连接」无视冷却。
+//   · ?v= bump: live-client 0.6.1→0.6.2、live-chat 1.0.6→1.0.7。
+//   · 新探针: tests/live-connect-timeout.test.cjs 14/14; tests/live-chat-turn.test.cjs 26/26。
+// v0.2.422.0 (2026-12-30): Live 能连上了, 但主聊天「只回一句话」。
+//   · 真凶: live-chat.js 的 onTurnComplete 一收到第一个 turnComplete 就 resolve ——
+//     而 Live 的 turnComplete 只是【音频回合】边界, 一个完整回复常横跨好几个 turn → 只拿到第一句。
+//     (影院那边 2026-10 就改成"静默 2s 没新字才算说完"了, 主聊天没跟上)
+//   · 改法: 每来一段新字就重置静默计时 (REPLY_SETTLE_MS = 2000), 连续 2s 没新字才收尾;
+//     turnComplete 时一个字都没有 → 仍立刻按"没吐字"结束。
+//   · ?v= bump: live-chat 1.0.7→1.0.8。 tests/live-connect-timeout.test.cjs 17/17。
+// v0.2.423.0 (2026-12-30): 用户要求回退「6 秒连接超时」+「连不上冷却 60 秒走老路」——
+//   「6秒超时的太短了，我这边首字10秒多，我也不想回退别的路径」。
+//   · live-client.js: 去掉 CONNECT_TIMEOUT_MS / connectTimer, 恢复浏览器默认等待 (v0.6.2→0.6.3)。
+//   · live-chat.js: 去掉 DOWN_COOLDOWN_MS / downUntil 冷却 (v1.0.8→1.0.9);
+//     保留 ① 中转站 Key 不直连谷歌 ② 多回合静默 2s 收全回复 (REPLY_SETTLE_MS)。
+//   · 探针改名 tests/live-chat-live-fixes.test.cjs 10/10。
+// v0.2.424.0 (2026-12-30): 两处可选 Live 模型 + 影院剧情总结截断。
+//   · 用户原话「我觉得这个4连接好慢啊，之前3.8的时候飞快，要不你让我两个地方可以选模型？」
+//     → live-client.js: 每实例 model (opts.model, 白名单 4-live / 3.8-live, 非法回退 4-live),
+//       sendSetup 用 models/<this.model>, 导出 GEMINI_LIVE_MODELS (v0.6.3→0.6.4)。
+//     → 主聊天: index.html 「实时聊天」加 #live-chat-model 下拉; live-chat.js setModel() 存 config.model,
+//       换模型断开旧会话, ensureSession 传 model (v1.0.9→1.0.10)。
+//     → 影院: 设置面板加 #cinema-model-select; 模型存 chat.watchTogetherSettings.geminiLiveModel
+//       (cinema-live.js getGeminiModel/setGeminiModel, 两处 new LiveClient 传 model, v2.5.4→2.5.5);
+//       沙盒↔宿主走 cinema:keyChanged 带 liveModel / cinema:init 带 geminiLiveModel
+//       (cinema-room.js 0.35.8→0.35.9, cinema-room.css 0.39.3→0.39.4)。
+//   · 影院剧情总结 / 精炼截断: callViewerModelOnce 的 onTurnComplete 一收到第一个 turnComplete 就 finish
+//     → 改成 armSettle() 静默 2s 收尾 (跟主聊天/handleModelText 同一套)。
+//   · 新探针 tests/live-model-select.test.cjs。
+const CACHE_VERSION = 'v0.2.424.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
