@@ -6533,7 +6533,27 @@
 //   · 影院剧情总结 / 精炼截断: callViewerModelOnce 的 onTurnComplete 一收到第一个 turnComplete 就 finish
 //     → 改成 armSettle() 静默 2s 收尾 (跟主聊天/handleModelText 同一套)。
 //   · 新探针 tests/live-model-select.test.cjs。
-const CACHE_VERSION = 'v0.2.424.0';
+// v0.2.425.0 (2026-12-30): 蘑菇小镇「新家」第一期 (town.js 0.2.19→0.2.20)。
+//   · 正在写一个两层薄荷绿小屋 (房子 x=13.2 z=12.2 门朝路, 高约 8.9 米): 薄荷绿灰泥墙 + 华夫焦糖瓦双坡屋顶 + 前山墙大拱窗 / 小圆阁窗
+//     + 侧坡两扇老虎窗 (拱窗 + 花箱) + 石砌烟囱 (淋面滴糖帽) + 二层木阳台 / 栏杆花箱 + 门廊焦糖瓦雨棚 / 木立柱
+//     + 拱形木门 (花环 / 双壁灯) + 石阶 / 花盆 + 侧墙小披檐。
+//   · 入口: 饼干围栏 ×2 段 (各 3 块板; HOME.fences 按世界坐标线段写, 以后加线段就能延长 / 围合) + 奶油顶灯柱 ×2 + 门前石板路 + 花丛;
+//     窗面 / 灯罩进 glow 桶, 入夜亮灯。不包园: 院子预留 9m×9m 空地, 门前通道里不摆镇上的随机花草 / 金珠 / 小道具 / 棒棒糖树。
+//   · 贴图: mushroom-town/tex/ 新加 9 张 1024 无缝 WebP (墙 / 屋顶 / 石材 / 围栏 / 木板 / 石板路 / 月季 / 无尽夏 / 朱丽叶, 共约 2.4MB),
+//     按材质各并成 1 个 noBake 网格 (UV 按真实尺寸平铺), bumpMap 由贴图明暗现算; 全部进 URLS_TO_CACHE 预缓存。
+//   · 2D 房间一行没动; 新家 ready=false (走到门口提示「新家还在收拾 —— 以后这里就是你的小家」), 家具交互以后再接。
+// v0.2.426.0 (2026-12-30): 蘑菇小镇「新家」按参考图 5 视角重做 + 挪到棉花糖树屋西边空草地 (town.js 0.2.20→0.2.21)。
+//   · 位置: HOME → (-22.6, 16.3), scale 1.0, 比上一版再往后挪 4.6m 靠后坐 —— 台阶前留出约 13m 深的院坝 (院子预留地 14.2m×10.5m 敞开草地, 以后加锦鲤池 / 花圃 / 秋千 / 长桌)。
+//     大门正对主路 (world +x), 石板路从主路西沿一直通到新台阶 (台阶前缘 x≈-18.0); 入口饼干围栏 / 灯柱位置不变, 通道里不摆随机花草。
+//     房子放大到面宽 6.9m / 进深 5.0m / 主屋脊 9.05m / 山尖 9.70m (+ 0.56m 石基), 烟囱顶 11m。
+//   · 屋顶贴图: roof-caramel.webp 换成「屋顶纹理图」(裁 3×3 个华夫格周期 + 边缘环形融合成无缝 1024), 格子放大到每 2.4m 一格 (原 1.2m, 一格华夫约 0.4m)。
+//   · 造型 (按参考图正 / 左右侧 / 背 / 屋顶俯视 1:1 重捏): 前十字山墙 (脊沿 z 正对大门, 半宽 2.12 → 右檐口收在右侧墙内) + 主屋顶前坡 2 扇老虎窗 / 后坡 1 扇 (沿坡往下挪, 侧面不露头) + 后坡靠左石砌烟囱
+//     + 二层阳台大拱窗 (扇形窗棂) + 两侧各一扇窄拱窗 + 栏杆花箱 ×3 + 山尖吊灯 + 门廊焦糖雨棚滴糖 + 拱形木门 / 花环 / 石阶 + 左翼两层 (2F 联排三格拱窗带花箱, 往左让开斜檐)
+//     + 左右腰线焦糖披檐 + 奶油隅石 + 侧 / 背拱窗花箱: 右侧墙一层两扇拱窗 + 二层一扇拱窗, 左侧墙二层补一扇拱窗, 壁灯在后角; 两侧山墙加高到屋脊下不漏缝。
+//   · 修过: 屋脊 / 檐口圆条朝向 (沿 x)、主屋顶前坡分三段让开山墙 (檐口 + 滴糖也分段, 不穿过山墙斜檐)。
+//   · 碰撞 / 机位: 主障碍圆 r 3.7, 补 HOME_OBSTACLES (门廊 / 台阶 / 墙角 / 左翼); 点击热区 r 5.2 高 12.4; 近景机位改成正对 yaw、高 5.3、dist 13.2。
+//   · 贴图仍是 9 张 (只替换 roof-caramel.webp, 路径不变), URLS_TO_CACHE 不加新项; 2D 房间一行没动。
+const CACHE_VERSION = 'v0.2.426.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6544,6 +6564,16 @@ const URLS_TO_CACHE = [
   './mushroom-town/index.html',
   './mushroom-town/town.js',
   './mushroom-town/vendor/three.module.min.js',
+  // v0.2.425.0 (2026-12-30): 新家 9 张贴图 (1024 无缝 WebP) —— 一起进预缓存, 断网时新家的墙 / 屋顶 / 围栏 / 石板路 / 花也都在。
+  './mushroom-town/tex/wall-mint.webp',
+  './mushroom-town/tex/roof-caramel.webp',
+  './mushroom-town/tex/stone-masonry.webp',
+  './mushroom-town/tex/fence-cookie.webp',
+  './mushroom-town/tex/wood-plank.webp',
+  './mushroom-town/tex/path-flagstone.webp',
+  './mushroom-town/tex/roses-juliet.webp',
+  './mushroom-town/tex/hydrangea.webp',
+  './mushroom-town/tex/juliet.webp',
   './modules/mushroom-town-host.js',
   // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩。
   //   父页面 + 330--main/index.html 两边都要用 —— 断网时相册也得能看/能存。

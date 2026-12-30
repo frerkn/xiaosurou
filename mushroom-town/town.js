@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.19';
+const VERSION = '0.2.21';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -775,7 +775,8 @@ function buildRoads() {
       if (Math.hypot(cx, cz) < PLAZA_R - 0.2) continue;
       for (const side of [-1, 1]) {
         const s = 0.82 + (i % 2) * 0.26 + rnd() * 0.1;
-        puffSpots.push([cx + nx * (ROAD_W / 2 + 0.13) * side, 0.21, cz + nz * (ROAD_W / 2 + 0.13) * side, s]);
+        const px = cx + nx * (ROAD_W / 2 + 0.13) * side, pz = cz + nz * (ROAD_W / 2 + 0.13) * side;
+        if (!inHomeClear(px, pz)) puffSpots.push([px, 0.21, pz, s]);      // 0.2.20: 新家入口那段不让奶油花边挡石板路
       }
     }
   }
@@ -1636,6 +1637,713 @@ function buildCastle(g) {
   g.add(holder);
 }
 
+// ================================================================ 新家 (0.2.20): 两层薄荷绿小屋 + 门前小院入口
+//   · 贴图在 mushroom-town/tex/*.webp (1024 方图, 已做无缝平铺): 表面细节全靠贴图;
+//     bumpMap 用贴图像素明暗现算 (不需要另外画法线图); 粗糙度按材质分:
+//     华夫瓦 / 釉面 0.34, 木头 0.84, 石头 0.88。
+//   · 贴图网格不能走烘焙 (collectItems 只认材质单色, 会把贴图抹掉) → userData.noBake,
+//     按材质合并: 墙 / 屋顶 / 石材 / 木作 / 围栏 / 石板路 / 花 各 1 个网格 (UV 按真实尺寸平铺)。
+//     ⚠️ 贴图是异步加载的: 首帧阴影烘焙时几何已经全在 (轮廓不受贴图影响), bump 等图加载完再补。
+//     · 前山墙半宽 2.12 (比右侧墙 XR=2.45 略窄): 斜檐 + 檐口滴糖收在墙内, 从右侧看不再有一截悬空瓦檐盖在二层窗上。
+//   · 位置 (0.2.21): 挪到棉花糖树屋西边那片空草地 (p = -22.6, 16.3, 靠后坐, 台阶前留约 13m 深的院坝); 门朝主路 (world +x), 石板路从主路西沿直通台阶。
+//     房子本地 +z = 正面/门 (朝路, world +x), 本地 +x = 站在门口看过去的左手边 (world -z), 本地 -x = 左手边的两层左翼 (world +z)。
+//   · 不包园: 院子四周敞开, 只做门前石板路 + 入口两侧各 3 块饼干围栏 + 2 根奶油顶灯柱。
+//     院子预留地 + 门前通道里不摆镇上的随机花草 / 棒棒糖 (见 buildHomeSite)。
+const HOME = {
+  x: -22.6, z: 16.3, rot: 0, scale: 1.0, approachDist: 5.8,
+  yard: { x0: -27.6, x1: -13.4, z0: 11.2, z1: 21.7 },        // 院子预留地 (世界坐标 14.2m×10.5m: 房子坐在后面, 台阶前留出约 13m 深的院坝): 以后加锦鲤池 / 花圃 / 秋千 / 长桌
+  walk: { x0: -19.6, x1: -1.5, z0: 14.35, z1: 18.25 },      // 门前通道: 石板路 + 入口围栏 + 灯柱 (主路西沿 → 台阶前); 也让路边的奶油花边让开
+  // 石板路中线 (世界坐标): 主路西沿 → 台阶前 (路尾压到台阶下面, 台阶前缘 x≈-18.01)
+  path: [[-1.7, 16.55], [-4.3, 16.48], [-7.4, 16.3], [-10.6, 16.34], [-14.3, 16.3], [-18.4, 16.3]],
+  pathW: 1.5,
+  // 入口围栏 (世界坐标线段 [x1, z1, x2, z2]): 石板路两侧各 3 块板 (每块 0.78m 宽 = 1 格围栏贴图)。
+  //   以后想延长 / 围成整圈: 往这里加线段就行, 板块自动按长度平分。
+  //   每段长 2.34m = 3 块 × 0.78m; 围栏在 z=15.04 / 17.56 (石板路两边各留约 0.5m 草地), 靠路那端接灯柱
+  fences: [
+    [-5.08, 15.04, -2.74, 15.04],
+    [-5.08, 17.56, -2.74, 17.56],
+  ],
+  lampPosts: [[-2.44, 15.04], [-2.44, 17.56]],             // 入口两根奶油顶灯柱 (围栏靠路那一端)
+};
+/** 新家预留地 / 门前通道: 随机花草、棒棒糖、路边奶油花边要让开 */
+function inHomeClear(x, z) {
+  const a = HOME.yard, b = HOME.walk;
+  return (x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1) || (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
+}
+/** 新家伸出房子主障碍圆 (r = 3.7) 之外的部分: [本地 x, 本地 z, 世界半径] (门廊 / 台阶 / 右前右后墙角 / 左翼墙) */
+const HOME_OBSTACLES = [[1.85, 3.25, 0.55], [-1.85, 3.25, 0.55], [0.7, 4.05, 0.66], [-0.7, 4.05, 0.66], [2.1, 2.2, 0.55], [2.1, -2.2, 0.55], [-3.9, 1.7, 0.85], [-3.9, 0, 0.85], [-3.9, -1.7, 0.85]];
+
+// ---- 贴图 / 材质 (贴图只加载一次; bump 等图到了再挂上)
+const homeTexCache = {};
+function homeTex(name) {
+  let e = homeTexCache[name];
+  if (e) return e;
+  e = homeTexCache[name] = { tex: null, bump: null, users: [], ready: false };
+  e.tex = new THREE.TextureLoader().load('./tex/' + name + '.webp', (t) => {
+    try {
+      const S = 256, c = document.createElement('canvas'); c.width = S; c.height = S;
+      const cg = c.getContext('2d'); cg.drawImage(t.image, 0, 0, S, S);
+      const d = cg.getImageData(0, 0, S, S), p = d.data;
+      for (let i = 0; i < p.length; i += 4) {
+        const l = (0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]) | 0;
+        p[i] = p[i + 1] = p[i + 2] = l;
+      }
+      cg.putImageData(d, 0, 0);
+      const bt = new THREE.CanvasTexture(c);
+      bt.wrapS = bt.wrapT = THREE.RepeatWrapping;
+      e.bump = bt;
+    } catch (err) { e.bump = null; }
+    e.ready = true;
+    for (const m of e.users) {
+      if (e.bump) { m.bumpMap = e.bump; m.bumpScale = m.userData.homeBump ?? 0.5; }
+      m.needsUpdate = true;
+    }
+  });
+  e.tex.wrapS = e.tex.wrapT = THREE.RepeatWrapping;
+  e.tex.colorSpace = THREE.SRGBColorSpace;
+  e.tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return e;
+}
+
+const homeMatCache = {};
+/** 贴图材质: color 乘在贴图上 (门压深 / 台阶调亮); bump 传 0 = 不要 bump (花) */
+function homeMat(name, opts = {}) {
+  const key = name + '|' + [opts.color ?? '', opts.rough ?? '', opts.metal ?? '', opts.bump ?? '', opts.side ?? '', opts.alphaTest ?? ''].join('|');
+  if (homeMatCache[key]) return homeMatCache[key];
+  const e = homeTex(name);
+  const m = new THREE.MeshStandardMaterial({
+    map: e.tex, color: opts.color ?? 0xffffff,
+    roughness: opts.rough ?? 0.78, metalness: opts.metal ?? 0,
+    side: opts.side ?? THREE.FrontSide,
+    transparent: false, alphaTest: opts.alphaTest ?? 0,
+  });
+  if (opts.alphaTest) { m.transparent = true; m.depthWrite = true; }
+  m.userData.homeBump = opts.bump ?? 0.5;
+  if (opts.bump !== 0) {
+    if (e.ready && e.bump) { m.bumpMap = e.bump; m.bumpScale = m.userData.homeBump; }
+    else e.users.push(m);
+  }
+  homeMatCache[key] = m;
+  return m;
+}
+
+// ---- 贴图网格合并: parent → material → 几何体数组 (每个材质最后并成 1 个 noBake 网格)
+const homeBatches = new Map();
+const _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion(), _he = new THREE.Euler(), _hv = new THREE.Vector3(), _hs = new THREE.Vector3();
+function homeAdd(parent, material, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  if (x || y || z || rx || ry || rz || sx !== 1 || sy !== 1 || sz !== 1) {
+    _hm.compose(_hv.set(x, y, z), _hq.setFromEuler(_he.set(rx, ry, rz)), _hs.set(sx, sy, sz));
+    geo.applyMatrix4(_hm);
+  }
+  let per = homeBatches.get(parent);
+  if (!per) { per = new Map(); homeBatches.set(parent, per); }
+  if (!per.has(material)) per.set(material, []);
+  per.get(material).push(geo);
+  return geo;
+}
+function mergeTexGeos(list) {
+  let vCount = 0, iCount = 0;
+  for (const g of list) {
+    vCount += g.attributes.position.count;
+    iCount += g.index ? g.index.count : g.attributes.position.count;
+  }
+  const pos = new Float32Array(vCount * 3), nor = new Float32Array(vCount * 3), uv = new Float32Array(vCount * 2);
+  const idx = vCount > 65535 ? new Uint32Array(iCount) : new Uint16Array(iCount);
+  let vo = 0, io = 0;
+  for (const g of list) {
+    const p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+    pos.set(p.array, vo * 3); nor.set(n.array, vo * 3);
+    if (u) uv.set(u.array, vo * 2);
+    if (g.index) { const s = g.index.array; for (let i = 0; i < s.length; i++) idx[io + i] = s[i] + vo; io += s.length; }
+    else { for (let i = 0; i < p.count; i++) idx[io + i] = vo + i; io += p.count; }
+    vo += p.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+/** 把 parent 攒下的贴图几何按材质并成网格挂上去 (花 = 透明贴图: 只收阴影不投阴影, 免得打出方块影子) */
+function homeFlush(parent, cast = true) {
+  const per = homeBatches.get(parent);
+  if (!per) return;
+  for (const [material, geos] of per) {
+    const m = new THREE.Mesh(mergeTexGeos(geos), material);
+    m.castShadow = cast && !(material.alphaTest > 0);
+    m.receiveShadow = true;
+    m.userData.noBake = true;
+    parent.add(m);
+  }
+  homeBatches.delete(parent);
+}
+
+// ---- 带 UV 的几何体工具: u / v 一格 = uM / vM 米
+function texBoxGeo(w, h, d, uM = 1, vM = 1, opts = {}) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv;
+  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];      // 面顺序: +x -x +y -y +z -z
+  const u0 = opts.u0 ?? 0, v0 = opts.v0 ?? 0;
+  for (let f = 0; f < 6; f++) {
+    const du = dims[f][0], dv = dims[f][1];
+    const swap = opts.swap && opts.swap.indexOf(f) >= 0;
+    for (let k = 0; k < 4; k++) {
+      const i = f * 4 + k, u = uv.getX(i), v = uv.getY(i);
+      if (swap) uv.setXY(i, (v * dv) / uM + u0, (u * du) / vM + v0);
+      else uv.setXY(i, (u * du) / uM + u0, (v * dv) / vM + v0);
+    }
+  }
+  return geo;
+}
+function texCylGeo(rTop, rBot, len, uRep = 1, vRep = 1, seg = 16, open = false) {
+  const geo = new THREE.CylinderGeometry(rTop, rBot, len, seg, 1, open);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * uRep, uv.getY(i) * vRep);
+  return geo;
+}
+/** 山墙三角棱柱: 底 yBase, 尖 apexY, 半宽 halfW, 厚 depth (沿 z 居中), 贴图按 tile 米一格 */
+function gableGeo(halfW, yBase, apexY, depth, tile = 1) {
+  const h = depth / 2, pos = [], nor = [], uv = [], idx = [];
+  const v = (x, y, z, nx, ny, nz, u, w) => { pos.push(x, y, z); nor.push(nx, ny, nz); uv.push(u, w); return pos.length / 3 - 1; };
+  for (const s of [1, -1]) {          // 前 (+z) / 后 (-z) 两个三角面
+    const z = s * h;
+    const a = v(-halfW, yBase, z, 0, 0, s, 0, 0), b = v(halfW, yBase, z, 0, 0, s, (halfW * 2) / tile, 0),
+      c = v(0, apexY, z, 0, 0, s, halfW / tile, (apexY - yBase) / tile);
+    if (s > 0) idx.push(a, b, c); else idx.push(a, c, b);
+  }
+  const sl = Math.hypot(halfW, apexY - yBase);
+  for (const s of [1, -1]) {          // 两个斜面 (压在屋顶板下面)
+    const nx = s * (apexY - yBase) / sl, ny = halfW / sl;
+    const a = v(0, apexY, s * h, nx, ny, 0, 0.5, 1), b = v(s * halfW, yBase, h, nx, ny, 0, 0, 0),
+      c = v(s * halfW, yBase, -h, nx, ny, 0, depth / tile, 0), d = v(0, apexY, -s * h, nx, ny, 0, 0.5 + depth / tile, 1);
+    if (s > 0) idx.push(a, b, c, a, c, d); else idx.push(a, c, b, a, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+/** 石板路: 沿折线 (世界坐标) 生成平滑带状网格, UV = 真实米数 / tile */
+function homePathGeo(points, width, y, tile = 1.15) {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], 0, p[1])), false, 'centripetal', 0.5);
+  const N = 26, pts = curve.getSpacedPoints(N);
+  const pos = [], nor = [], uv = [], idx = [];
+  let len = 0;
+  for (let i = 0; i <= N; i++) {
+    const p = pts[i], t = curve.getTangentAt(i / N);
+    const nx = -t.z, nz = t.x;      // 左法线
+    if (i > 0) len += pts[i].distanceTo(pts[i - 1]);
+    for (const s of [-1, 1]) {
+      pos.push(p.x + nx * s * width / 2, y, p.z + nz * s * width / 2);
+      nor.push(0, 1, 0);
+      uv.push(len / tile, (s * width / 2) / tile + 0.5);
+    }
+    if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+// ---- 拱形发光窗 (正面 / 侧面 / 老虎窗通用): (x, y, z) 是窗底中心, ry 绕 Y 转 (0 = 朝 +z)
+//   窗面 / 窗棂走烘焙 (glow 桶 → 夜里亮暖灯), 奶油色窗套 + 窗台 + 拱券 + 扇形窗棂
+function addArchWindow(parent, x, y, z, ry, o = {}) {
+  const w = o.w ?? 1.1, hr = o.hr ?? 0.95, r = w / 2;
+  const fr = o.frame ?? mat(0xfff1dc, { roughness: 0.72 });        // 窗套 (奶油)
+  const fr2 = o.frame2 ?? mat(0xe9c896, { roughness: 0.66 });      // 外圈线脚 (深一点的奶油)
+  const glow = mat(0xffdf96, { roughness: 0.3, glow: true });      // 窗面: 白天暖黄, 入夜亮起来
+  const wg = new THREE.Group();
+  wg.position.set(x, y, z); wg.rotation.y = ry;
+  // 窗套底板 (比窗洞大一圈): 下方矩形 + 上方半圆
+  wg.add(mesh(new THREE.BoxGeometry(w + 0.2, hr + 0.02, 0.05), fr2, 0, hr / 2, 0.012));
+  wg.add(mesh(new THREE.CircleGeometry(r + 0.1, 22), fr2, 0, hr, 0.012));
+  // 窗面 (矩形 + 半圆拱)
+  wg.add(mesh(new THREE.PlaneGeometry(w, hr), glow, 0, hr / 2, 0.034));
+  wg.add(mesh(new THREE.CircleGeometry(r, 22, 0, Math.PI), glow, 0, hr, 0.034));
+  // 窗棂: 中挺 + 横档 + 拱内两根斜棂
+  wg.add(mesh(new THREE.BoxGeometry(0.07, hr + r * 0.96, 0.07), fr, 0, (hr + r * 0.96) / 2, 0.07));
+  wg.add(mesh(new THREE.BoxGeometry(w, 0.065, 0.07), fr, 0, hr * 0.56, 0.07));
+  if (!o.noBars) {
+    for (const a of [Math.PI / 4, Math.PI * 3 / 4]) {
+      bar(wg, [0, hr, 0.07], [Math.cos(a) * r * 0.99, hr + Math.sin(a) * r * 0.99, 0.07], 0.032, fr);
+    }
+    if (w > 1.05) {                                 // 大窗再加两根竖棂, 像参考图的大花窗
+      for (const sx of [-1, 1]) wg.add(mesh(new THREE.BoxGeometry(0.055, hr, 0.065), fr, sx * w * 0.27, hr / 2, 0.07));
+    }
+  }
+  // 两边边框 + 拱券 + 窗台 + 拱顶小楔石
+  for (const sx of [-1, 1]) wg.add(mesh(new THREE.BoxGeometry(0.085, hr + 0.04, 0.12), fr, sx * (r + 0.035), (hr - 0.02) / 2, 0.075));
+  const ring = mesh(new THREE.TorusGeometry(r + 0.04, 0.06, 8, 26, Math.PI), fr, 0, hr, 0.075);
+  wg.add(ring);
+  wg.add(mesh(new THREE.BoxGeometry(w + 0.42, 0.1, 0.22), fr2, 0, -0.045, 0.1));
+  wg.add(mesh(new THREE.BoxGeometry(0.15, 0.16, 0.1), fr2, 0, hr + r + 0.06, 0.085));
+  parent.add(wg);
+  return wg;
+}
+
+/** 花丛 sprite: 交叉的透明贴图 (无尽夏 / 朱丽叶 整丛, 月季花头簇) — 按材质并进同一个网格; size = 高度 (米), 底边中点在 (x, y, z) */
+const HOME_FLOWER_ASP = { 'roses-juliet': 1536 / 1024, 'hydrangea': 1024 / 1064, 'juliet': 1024 / 1064 };
+function homeFlower(parent, matName, x, y, z, size, n = 2, rot = 0) {
+  const m = homeMat(matName, { rough: 0.82, bump: 0, alphaTest: 0.42, side: THREE.DoubleSide });
+  const asp = HOME_FLOWER_ASP[matName] || 1;
+  for (let i = 0; i < n; i++) {
+    const geo = new THREE.PlaneGeometry(size * asp, size);
+    geo.translate(0, size / 2, 0);                                   // 轴心挪到底边
+    homeAdd(parent, m, geo, x, y, z, 0, rot + (i * Math.PI) / n, 0);
+  }
+}
+
+/** 多边形棱柱 (XY 轮廓点 [[x,y],...], 沿 z 居中, 厚 depth; 贴图按 tile 米一格): 正面异形墙 / 山墙端用 */
+function homePrismGeo(pts, depth, tile = 2.2) {
+  const shape = new THREE.Shape();
+  pts.forEach(([x, y], i) => { if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y); });
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 1 });
+  geo.translate(0, 0, -depth / 2);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile, uv.getY(i) / tile);
+  return geo;
+}
+
+/** 新家: 两层薄荷绿小屋 (贴图模型) —— 0.2.21 按参考图 5 个视角重做:
+ *  前十字山墙 (脊沿 z 正对大门, 罩住阳台和门廊) + 两层左翼 + 主屋脊 + 前坡两扇老虎窗 + 后坡烟囱
+ *  + 阳台三扇拱窗 (大拱窗 + 两侧窄拱窗) + 腰线焦糖小披檐 + 奶油隅石 + 滴糖檐口 + 转角壁灯。
+ *  本地坐标: x=0 / z=0 是门和前山墙的中线, +z 朝路 (正面), -x 是左翼, +x 到山墙檐口收边。
+ *  设计尺寸 (米): 面宽 6.9, 进深 5.0, 主屋脊 9.05, 山墙尖 9.70, 烟囱顶 11 —— 由 buildPlace 按 HOME.scale 整体缩放。 */
+function buildHomeHouse(g) {
+  // ---- 材质: 贴图材质 (墙 / 瓦 / 石材 / 木作 / 门) 走 homeAdd 合并; 小件照旧用 mat() 走烘焙, glow 桶入夜亮
+  const mint = homeMat('wall-mint', { rough: 0.84, bump: 0.22 });
+  const stone = homeMat('stone-masonry', { rough: 0.88, bump: 0.55 });
+  const stoneL = homeMat('stone-masonry', { rough: 0.82, bump: 0.5, color: 0xfff7ec });
+  const roof = homeMat('roof-caramel', { rough: 0.34, bump: 0.6 });
+  const roofD = homeMat('roof-caramel', { rough: 0.34, bump: 0.6, color: 0xe8d0ba });
+  const wood = homeMat('wood-plank', { rough: 0.84, bump: 0.3 });
+  const woodL = homeMat('wood-plank', { rough: 0.8, bump: 0.3, color: 0xfff2e0 });
+  const doorD = homeMat('wood-plank', { rough: 0.68, bump: 0.3, color: 0xcaa07c });
+  const honey = mat(0xdfa046, { roughness: 0.3 });           // 淋面焦糖 / 蜂蜜色圆饰条
+  const honeyD = mat(0xc9862f, { roughness: 0.34 });
+  const cream = mat(0xfff1dc, { roughness: 0.72 });          // 奶油白
+  const creamD = mat(0xf1d6ae, { roughness: 0.7 });
+  const braceM = mat(0xeccb9f, { roughness: 0.75 });
+  const railM = mat(0xe8c595, { roughness: 0.74 }), railTop = mat(0xc99659, { roughness: 0.6 });
+  const winGlow = mat(0xffd98a, { roughness: 0.3, glow: true });
+  const leaf = mat(0x4a8f3e, { roughness: 0.85 }), leafD = mat(0x3c7a38, { roughness: 0.85 });
+  const roseA = mat(0xff9dbb, { roughness: 0.7 }), roseB = mat(0xc79cf0, { roughness: 0.7 });
+  const S = (geo, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+    const m = mesh(geo, material, x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m;
+  };
+  /** 壁灯 / 吊灯: 灯架装在朝 +z 的墙面上 (墙面 z = wz), (x, y) 是灯罩中心; ry 把整盏灯转到侧墙 / 后墙 */
+  const wallLamp = (x, y, wz, s = 1, ry = 0) => {
+    const L = new THREE.Group();
+    L.position.set(x, y, wz); L.rotation.y = ry; L.scale.setScalar(s);
+    L.add(mesh(new THREE.BoxGeometry(0.14, 0.26, 0.05), honeyD, 0, 0.16, 0.025));
+    L.add(mesh(new THREE.BoxGeometry(0.05, 0.05, 0.26), honeyD, 0, 0.26, 0.13));
+    const capO = mesh(new THREE.SphereGeometry(0.19, 10, 8), honeyD, 0, 0.2, 0.24); capO.scale.set(1, 0.55, 1); L.add(capO);
+    const cone = mesh(new THREE.ConeGeometry(0.2, 0.16, 4), honeyD, 0, 0.1, 0.24); cone.rotation.y = Math.PI / 4; L.add(cone);
+    L.add(mesh(new THREE.BoxGeometry(0.21, 0.3, 0.21), winGlow, 0, -0.12, 0.24));
+    for (const cx of [-1, 1]) for (const cz of [-1, 1]) L.add(mesh(new THREE.BoxGeometry(0.03, 0.32, 0.03), honeyD, cx * 0.11, -0.12, 0.24 + cz * 0.11));
+    L.add(mesh(new THREE.BoxGeometry(0.25, 0.04, 0.25), honeyD, 0, -0.29, 0.24));
+    L.add(mesh(new THREE.SphereGeometry(0.035, 8, 6), honey, 0, 0.21, 0.24));
+    g.add(L);
+  };
+
+  // ---- 尺寸
+  const XL = -4.45, XR = 2.45, HD = 2.5, HB = -2.5, W = XR - XL, D = HD - HB, XC = (XL + XR) / 2;
+  const FL = 0.56, BAL = 3.66, EY = 6.5, WT = 0.24;
+  const MR = 9.05, MT = 0.26, MZ = 2.95, MX0 = XL - 0.32, MX1 = XR + 0.32, ML = MX1 - MX0, MXC = (MX0 + MX1) / 2;
+  const roofM = (z) => MR - Math.abs(z);                     // 主屋面高度 (z=0 是屋脊, 前后 45°)
+  // 前十字山墙: 脊沿 z 在 x=0 (正对大门), 底檐 GEY, 尖 AY; 瓦面 |x|*sG + y = AY
+  const GW = 2.12, GEY = 4.75, AY = 9.70, GT = 0.24, GZ0 = -0.02, GZ1 = 3.15, GZL = GZ1 - GZ0, GZc = (GZ0 + GZ1) / 2;   // 山墙收窄到 2.12 (原 2.45): 右檐口正好落在右侧墙以内 (x≈2.43 < XR 2.45), 不再挑出侧墙、不压右侧二层窗
+  const sG = (AY - GEY) / GW, angG = Math.atan(sG), cG = Math.cos(angG), nG = Math.sin(angG);
+  const GLG = Math.hypot(GW, AY - GEY) + 0.22;
+  const AYp = AY - GT / cG, GB = (AYp - EY) / sG;            // 山墙三角顶 (缩进瓦厚里) / 三角底半宽
+
+  // ================= 1. 石砌房基 + 门廊平台 + 两级台阶
+  homeAdd(g, stone, texBoxGeo(W + 0.3, FL, D + 0.3), XC, FL / 2, 0);
+  homeAdd(g, stoneL, texBoxGeo(W + 0.44, 0.1, D + 0.44), XC, FL - 0.03, 0);
+  const PX = 1.95, PZ = 3.75;                                // 门廊平台: x ±1.95, z 2.5..3.75
+  homeAdd(g, stone, texBoxGeo(PX * 2, FL, PZ - HD), 0, FL / 2, (PZ + HD) / 2);
+  homeAdd(g, stoneL, texBoxGeo(PX * 2 + 0.12, 0.1, PZ - HD + 0.06), 0, FL - 0.03, (PZ + HD) / 2 + 0.03);
+  homeAdd(g, stone, texBoxGeo(2.3, 0.36, 0.42), 0, 0.18, 3.96);          // 台阶 2 级 (前缘 z=4.59)
+  homeAdd(g, stoneL, texBoxGeo(2.42, 0.06, 0.46), 0, 0.38, 3.96);
+  homeAdd(g, stone, texBoxGeo(2.3, 0.18, 0.42), 0, 0.09, 4.38);
+  homeAdd(g, stoneL, texBoxGeo(2.42, 0.06, 0.46), 0, 0.2, 4.38);
+
+  // ================= 2. 薄荷绿墙体 (正 / 后 / 左右山墙端各自带贴图棱柱) + 奶油隅石 + 奶油腰线
+  homeAdd(g, mint, texBoxGeo(W - 0.08, EY - FL - 0.02, D - 0.12, 2.2, 2.2), XC, (EY + FL) / 2 - 0.01, 0);
+  homeAdd(g, mint, homePrismGeo([[XL, FL], [XR, FL], [XR, EY], [GB, EY], [0, AYp], [-GB, EY], [XL, EY]], WT, 2.2), 0, 0, HD - WT / 2);
+  homeAdd(g, mint, homePrismGeo([[XL, FL], [XR, FL], [XR, EY], [XL, EY]], WT, 2.2), 0, 0, HB + WT / 2);
+  for (const sx of [-1, 1]) {
+    homeAdd(g, mint, homePrismGeo([[-HD, FL], [HD, FL], [HD, EY], [0, MR - 0.12], [-HD, EY]], WT, 2.2),   // 山尖顶到屋脊下方 (斜边刚好藏在瓦面里), 侧面看不漏缝
+      sx > 0 ? XR - WT / 2 : XL + WT / 2, 0, 0, 0, sx * Math.PI / 2, 0);
+  }
+  for (const [cx, dir] of [[XL, 1], [XR, -1]]) {             // 正面两个转角的奶油隅石 (一长一短交替)
+    for (let i = 0; i < 15; i++) {
+      const y = FL + 0.2 + i * 0.41, w = i % 2 ? 0.3 : 0.44;
+      if (y + 0.13 > EY - 0.02) break;
+      S(new THREE.BoxGeometry(w, 0.25, 0.08), creamD, cx + dir * (w / 2 - 0.02), y, HD + 0.03);
+    }
+  }
+  S(new THREE.BoxGeometry(2.52, 0.13, 0.1), creamD, (XL - 1.97) / 2, 3.38, HD + 0.04);   // 腰线: 左翼正面 + 三面
+  S(new THREE.BoxGeometry(0.1, 0.13, D + 0.08), creamD, XL - 0.04, 3.38, 0);
+  S(new THREE.BoxGeometry(0.1, 0.13, D + 0.08), creamD, XR + 0.04, 3.38, 0);
+  S(new THREE.BoxGeometry(W + 0.08, 0.13, 0.1), creamD, XC, 3.38, HB - 0.04);
+
+  // ================= 3. 主屋顶 (脊沿 x, 前后 45° 两坡) + 屋脊圆瓦 + 檐口糖边 / 滴糖 + 脊端金球
+  const MSL = MZ * Math.SQRT2 + 0.05, S45 = Math.SQRT1_2, GX = GW + 0.12;
+  // 单块坡瓦: x∈[xa,xb], 从屋脊 z=0 铺到 z=z1 (沿坡), s=+1 前坡 / -1 后坡
+  const slopeBox = (xa, xb, z1, s, v0) => {
+    const L = z1 * Math.SQRT2, my = MR - z1 / 2, mz = s * z1 / 2;
+    homeAdd(g, roof, texBoxGeo(xb - xa, MT, L, 2.4, 2.4, { v0 }), (xa + xb) / 2, my - MT * S45 / 2, mz - s * MT * S45 / 2, s * Math.PI / 4, 0, 0);
+  };
+  // 后坡整块; 前坡被山墙屋顶穿过 → 拆成左翼 / 右侧小条 / 山墙后面收在墙前的一小段 (不伸到山墙正面挡大拱窗)
+  slopeBox(MX0, MX1, MZ + 0.035, -1, 0.4);
+  slopeBox(MX0, -GX, MZ + 0.035, 1, 0);
+  slopeBox(GX, MX1, MZ + 0.035, 1, 0);
+  slopeBox(-GX, GX, 2.28, 1, 0);
+  for (const s of [1, -1]) {
+    // 檐口蜂蜜圆条 + 滴糖: 后檐整条; 前檐让开中间山墙屋顶 (|x| < GX) → 分成左右两段, 不穿过山墙斜檐
+    const segs = s > 0 ? [[MX0, -GX], [GX + 0.14, MX1]] : [[MX0, MX1]];
+    for (const [xa, xb] of segs) {
+      if (xb - xa < 0.3) continue;
+      S(new THREE.CylinderGeometry(0.125, 0.125, xb - xa, 12), honey, (xa + xb) / 2, MR - MZ - 0.06, s * (MZ + 0.02), 0, 0, Math.PI / 2);
+      const n = Math.max(1, Math.round((xb - xa) / 0.26));
+      for (let i = 0; i < n; i++) {
+        const dx = xa + 0.14 + (n > 1 ? i * ((xb - xa - 0.28) / (n - 1)) : 0), len = 1.0 + ((i * 5 + (s > 0 ? 0 : 2)) % 4) * 0.36;
+        const d = S(new THREE.SphereGeometry(0.074 + ((i * 3) % 4) * 0.008, 8, 6), honey, dx, MR - MZ - 0.085 - len * 0.05, s * (MZ + 0.065));
+        d.scale.set(1, len, 1);
+      }
+    }
+  }
+  homeAdd(g, roof, texCylGeo(0.3, 0.3, ML + 0.12, 2, ML, 16), MXC, MR + 0.04, 0, 0, 0, Math.PI / 2, 0.82, 1, 1);     // 屋脊圆瓦沿 x (本地 Y→world X), 压扁 0.82 上下高度
+  for (const ex of [MX0 - 0.02, MX1 + 0.02]) S(new THREE.SphereGeometry(0.2, 12, 9), GOLD(), ex, MR + 0.1, 0);
+
+  // ================= 4. 前十字山墙屋顶 (脊沿 z 在 x=0, 罩住阳台和大门) + 脊瓦 + 脊端金球 + 糖边滴糖
+  for (const s of [-1, 1]) {
+    const cx = s * ((GLG / 2) * cG + (GT / 2) * nG), cy = AY - (GLG / 2) * nG - (GT / 2) * cG;
+    homeAdd(g, roof, texBoxGeo(GLG, GT, GZL, 2.4, 2.4, { u0: s > 0 ? 0 : -GLG }), cx, cy, GZc, 0, 0, -s * angG);
+    const ex = s * GLG * cG, ey = AY - GLG * nG;
+    S(new THREE.CylinderGeometry(0.115, 0.115, GZL + 0.05, 12), honey, ex, ey - 0.05, GZc, Math.PI / 2, 0, 0);
+    for (let i = 0; i < 10; i++) {
+      const dz = GZ0 + 0.22 + i * ((GZL - 0.4) / 9), len = 1.0 + ((i * 3 + (s > 0 ? 1 : 3)) % 4) * 0.38;
+      const d = S(new THREE.SphereGeometry(0.075 + ((i * 2) % 3) * 0.008, 8, 6), honey, ex, ey - 0.075 - len * 0.05, dz);
+      d.scale.set(1, len, 1);
+    }
+  }
+  homeAdd(g, roof, texCylGeo(0.17, 0.17, GZL + 0.08, 2, GZL, 12), 0, AY + 0.03, GZc, Math.PI / 2, 0, 0, 1, 1, 0.9);
+  S(new THREE.SphereGeometry(0.2, 12, 9), GOLD(), 0, AY + 0.12, GZ1 + 0.06);
+  S(new THREE.TorusGeometry(0.15, 0.045, 8, 14), honeyD, 0, AY + 0.02, GZ1 + 0.02, Math.PI / 2, 0, 0);
+
+  // ================= 5. 石砌烟囱 (后坡靠左: 正面看在屋脊左后, 背面看在左) + 淋面滴糖帽
+  {
+    const CX = -1.55, CZ = -0.95, cTop = 11.0, cBot = roofM(CZ) - 0.45;
+    homeAdd(g, stone, texBoxGeo(0.9, cTop - cBot, 0.9), CX, (cTop + cBot) / 2, CZ);
+    homeAdd(g, roofD, texBoxGeo(1.3, 0.13, 1.3, 1.8, 1.8), CX, roofM(CZ) + 0.06, CZ, -Math.PI / 4, 0, 0);
+    homeAdd(g, stoneL, texBoxGeo(1.08, 0.16, 1.08), CX, cTop + 0.08, CZ);
+    homeAdd(g, roofD, texBoxGeo(1.0, 0.14, 1.0, 1.6, 1.6), CX, cTop + 0.23, CZ);
+    S(new THREE.ConeGeometry(0.78, 0.36, 4), roofD, CX, cTop + 0.47, CZ, 0, Math.PI / 4, 0);
+    S(new THREE.SphereGeometry(0.1, 10, 8), honey, CX, cTop + 0.69, CZ);
+    for (const [dx, dz] of [[0.48, 0.3], [0.48, -0.3], [0.44, 0], [-0.48, 0.3], [-0.48, -0.3], [-0.44, 0], [0.3, 0.48], [-0.3, 0.48], [0.3, -0.48], [-0.3, -0.48]]) {
+      const d = S(new THREE.SphereGeometry(0.095, 8, 6), honey, CX + dx, cTop + 0.12, CZ + dz);
+      d.scale.set(1, 1.7 + (Math.abs(dx) + Math.abs(dz)) * 0.5, 1);
+    }
+  }
+
+  // ================= 6. 正面二层三扇拱窗: 大拱窗 (x=0) + 两侧各一扇窄拱窗 + 窗台花箱 + 山尖吊灯
+  addArchWindow(g, 0, 4.06, HD + 0.045, 0, { w: 1.55, hr: 2.05, frame: cream, frame2: creamD });
+  for (const sx of [-1, 1]) {
+    addArchWindow(g, sx * 1.2, 4.28, HD + 0.045, 0, { w: 0.54, hr: 1.15, frame: cream, frame2: creamD });
+    homeAdd(g, woodL, texBoxGeo(0.64, 0.17, 0.2, 1, 0.5), sx * 1.2, 4.12, HD + 0.16);
+    homeFlower(g, 'roses-juliet', sx * 1.2, 4.15, HD + 0.18, 0.36, 2, 0.4);
+  }
+  wallLamp(0, 7.6, HD, 0.95);                                 // 山尖吊灯
+
+  // ================= 7. 左翼正面: 二层联排大拱窗 + 花箱; 一层小拱窗 + 花箱 + 小壁灯
+  addArchWindow(g, -3.55, 3.64, HD + 0.045, 0, { w: 1.34, hr: 0.84, frame: cream, frame2: creamD });   // 往左挪一点: 整扇窗让开山墙屋顶的斜檐 (檐口在 x≈-2.55, y≈4.55), 拱顶不再被切
+  homeAdd(g, woodL, texBoxGeo(1.5, 0.2, 0.24, 1, 0.6), -3.55, 3.48, HD + 0.17);
+  for (const bx of [-0.48, 0, 0.48]) homeFlower(g, 'roses-juliet', -3.55 + bx, 3.52, HD + 0.2, 0.48, 2, 0.5);
+  addArchWindow(g, -3.3, 1.52, HD + 0.045, 0, { w: 0.98, hr: 1.08, frame: cream, frame2: creamD });
+  homeAdd(g, woodL, texBoxGeo(1.14, 0.2, 0.24, 1, 0.6), -3.3, 1.36, HD + 0.17);
+  homeFlower(g, 'roses-juliet', -3.55, 1.4, HD + 0.2, 0.5, 2, 0.4);
+  homeFlower(g, 'roses-juliet', -3.05, 1.4, HD + 0.2, 0.44, 2, 1.1);
+  wallLamp(-2.28, 2.0, HD, 0.85);
+
+  // ================= 8. 门廊: 两根木柱 + 石墩 + 焦糖瓦雨棚 + 滴糖 + 拱形木门 / 花环 / 石门套 + 门侧壁灯 + 陶盆花
+  for (const sx of [-1, 1]) {
+    homeAdd(g, stone, texBoxGeo(0.42, 0.72, 0.42, 1, 1), sx * 1.72, 0.36, 3.5);
+    homeAdd(g, stoneL, texBoxGeo(0.5, 0.09, 0.5, 1, 1), sx * 1.72, 0.765, 3.5);
+    homeAdd(g, woodL, texBoxGeo(0.2, 2.3, 0.2, 0.5, 1), sx * 1.72, 1.96, 3.5);
+    bar(g, [sx * 1.72, 2.82, 3.5], [sx * 1.72, 3.06, 3.02], 0.045, braceM);
+    bar(g, [sx * 1.72, 2.66, 3.5], [sx * 1.72, 2.86, 3.86], 0.042, braceM);
+  }
+  { // 雨棚: 从墙 (z=HD, y=3.52) 斜到前缘 (z=4.12, y=3.02), 宽 4.3
+    const cang = Math.atan2(0.5, 1.62), cy = Math.cos(cang), cz = Math.sin(cang), cL = Math.hypot(1.62, 0.5) + 0.06, cT = 0.12;
+    homeAdd(g, roof, texBoxGeo(4.3, cT, cL, 2.1, 2.1, { v0: 0.3 }), 0, 3.27 - cy * cT / 2, 3.31 - cz * cT / 2, cang, 0, 0);
+    S(new THREE.CylinderGeometry(0.105, 0.105, 4.36, 12), honey, 0, 2.985, 4.135, 0, 0, Math.PI / 2);
+    for (let i = 0; i < 11; i++) {
+      const dx = -2.0 + i * 0.4, len = 0.9 + ((i * 5) % 4) * 0.34;
+      const d = S(new THREE.SphereGeometry(0.075 + ((i * 3) % 4) * 0.008, 8, 6), honey, dx, 2.94 - len * 0.05, 4.15);
+      d.scale.set(1, len, 1);
+    }
+  }
+  { // 拱形木门 + 花环 + 把手
+    const dz = HD + 0.045, dw = 1.12, dhr = 1.72, dr = dw / 2, dy0 = FL + 0.03;
+    for (const sx of [-1, 1]) S(new THREE.BoxGeometry(0.16, dhr + 0.06, 0.17), creamD, sx * (dr + 0.08), dy0 + (dhr + 0.06) / 2, dz + 0.05);
+    S(new THREE.TorusGeometry(dr + 0.08, 0.08, 8, 28, Math.PI), creamD, 0, dy0 + dhr, dz + 0.06);
+    S(new THREE.BoxGeometry(0.17, 0.18, 0.15), creamD, 0, dy0 + dhr + dr + 0.08, dz + 0.07);
+    homeAdd(g, stoneL, texBoxGeo(1.62, 0.09, 0.36), 0, FL + 0.02, dz + 0.13);
+    homeAdd(g, doorD, texBoxGeo(dw, dhr, 0.08, 1, 1), 0, dy0 + dhr / 2, dz + 0.03);
+    homeAdd(g, doorD, texCylGeo(dr, dr, 0.08, 0.5, 0.2, 20), 0, dy0 + dhr, dz + 0.03, Math.PI / 2, 0, 0);
+    for (const sx of [-1, 1]) S(new THREE.BoxGeometry(0.055, dhr - 0.1, 0.03), honeyD, sx * 0.37, dy0 + dhr / 2, dz + 0.08);
+    for (const fy of [0.4, 1.28]) S(new THREE.BoxGeometry(1.06, 0.06, 0.03), honeyD, 0, dy0 + fy, dz + 0.08);
+    for (const fy of [0.44, 1.32]) S(new THREE.BoxGeometry(0.24, 0.045, 0.035), honeyD, -0.4, dy0 + fy, dz + 0.085);
+    S(new THREE.SphereGeometry(0.06, 10, 8), GOLD(), 0.4, dy0 + 0.86, dz + 0.115);
+    S(new THREE.BoxGeometry(0.035, 0.13, 0.035), GOLD(), 0.4, dy0 + 0.86, dz + 0.095);
+    const wy = dy0 + 1.12, wz = dz + 0.15;                    // 花环: 绿叶圈 + 月季 / 绣球花头 + 粉蝴蝶结
+    S(new THREE.TorusGeometry(0.23, 0.075, 8, 22), leaf, 0, wy, wz);
+    S(new THREE.TorusGeometry(0.23, 0.05, 8, 22), leafD, 0, wy, wz + 0.035);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.3;
+      const f = S(new THREE.SphereGeometry(0.056 + (i % 3) * 0.008, 8, 6), i % 3 === 1 ? roseA : (i % 3 === 2 ? roseB : cream), Math.cos(a) * 0.23, wy + Math.sin(a) * 0.23, wz + 0.065);
+      f.scale.set(1, 1, 0.7);
+    }
+    for (const sx of [-1, 1]) {
+      const bow = S(new THREE.SphereGeometry(0.065, 8, 6), roseA, sx * 0.08, wy - 0.25, wz + 0.07);
+      bow.scale.set(1.25, 0.75, 0.6);
+      S(new THREE.BoxGeometry(0.022, 0.18, 0.02), roseA, sx * 0.05, wy - 0.36, wz + 0.065, 0, 0, sx * 0.28);
+    }
+    S(new THREE.BoxGeometry(0.02, 0.32, 0.02), honeyD, 0, wy + 0.32, dz + 0.09);
+  }
+  wallLamp(-1.05, 2.1, HD, 1.0); wallLamp(1.05, 2.1, HD, 1.0);           // 门两侧壁灯 (夜里亮)
+  for (const sx of [-1, 1]) {                                            // 门两侧陶盆 + 无尽夏
+    const px = sx * 1.5, pz = HD + 0.42;
+    S(new THREE.CylinderGeometry(0.2, 0.15, 0.34, 14), mat(0xd9995c, { roughness: 0.72 }), px, FL + 0.2, pz);
+    S(new THREE.CylinderGeometry(0.225, 0.225, 0.07, 14), mat(0xe4aa6e, { roughness: 0.7 }), px, FL + 0.385, pz);
+    homeFlower(g, 'hydrangea', px, FL + 0.34, pz, 0.8, 2, 0.3);
+  }
+
+  // ================= 9. 阳台 (木贴图楼板 + 奶油下沿 + 栏杆 + 3 个栏杆花箱) —— 坐在门廊雨棚上面
+  homeAdd(g, wood, texBoxGeo(3.94, 0.14, 1.08, 1, 1), 0, BAL - 0.07, HD + 0.54);
+  S(new THREE.BoxGeometry(4.06, 0.12, 0.12), creamD, 0, BAL - 0.2, 3.56);
+  {
+    const topY = BAL + 0.86, botY = BAL + 0.12, zF = 3.52;
+    for (const sx of [-1, 1]) {                                          // 正面两端角柱 + 侧面靠墙柱
+      S(new THREE.BoxGeometry(0.15, 0.95, 0.15), railTop, sx * 1.9, BAL + 0.475, zF);
+      S(new THREE.SphereGeometry(0.1, 10, 8), honey, sx * 1.9, BAL + 1.02, zF);
+      S(new THREE.BoxGeometry(0.15, 0.95, 0.15), railTop, sx * 1.9, BAL + 0.475, HD + 0.06);
+      S(new THREE.SphereGeometry(0.09, 10, 8), honey, sx * 1.9, BAL + 1.0, HD + 0.06);
+      S(new THREE.BoxGeometry(0.16, 0.09, 1.06), railTop, sx * 1.9, topY, 3.03);   // 侧面扶手 / 下横档 / 小栏杆
+      S(new THREE.BoxGeometry(0.1, 0.07, 1.02), railTop, sx * 1.9, botY, 3.03);
+      for (let i = 0; i < 5; i++) S(new THREE.BoxGeometry(0.05, topY - botY - 0.08, 0.055), railM, sx * 1.9, (topY + botY) / 2, HD + 0.2 + i * 0.22);
+    }
+    for (const px of [-0.64, 0.64]) {                                    // 正面中柱
+      S(new THREE.BoxGeometry(0.12, 0.84, 0.12), railTop, px, BAL + 0.42, zF);
+      S(new THREE.SphereGeometry(0.075, 10, 8), honey, px, BAL + 0.9, zF);
+    }
+    S(new THREE.BoxGeometry(4.0, 0.09, 0.17), railTop, 0, topY, zF);
+    S(new THREE.BoxGeometry(3.86, 0.07, 0.1), railTop, 0, botY, zF);
+    for (let i = 0; i < 27; i++) {
+      const bx = -1.82 + i * 0.14;
+      if (Math.abs(bx) < 0.07 || Math.abs(Math.abs(bx) - 0.64) < 0.07 || Math.abs(Math.abs(bx) - 1.9) < 0.1) continue;
+      S(new THREE.BoxGeometry(0.05, topY - botY - 0.08, 0.055), railM, bx, (topY + botY) / 2, zF);
+    }
+    for (const [px, bw] of [[-1.26, 1.02], [0, 1.1], [1.26, 1.02]]) {    // 栏杆花箱 ×3 + 月季花头簇 (外侧垂下来)
+      homeAdd(g, woodL, texBoxGeo(bw, 0.22, 0.24, 1, 0.6), px, BAL + 0.44, zF + 0.15);
+      for (const sx of [-1, 1]) S(new THREE.BoxGeometry(0.07, 0.28, 0.28), honeyD, px + sx * bw / 2, BAL + 0.44, zF + 0.15);
+      homeFlower(g, 'roses-juliet', px, BAL + 0.5, zF + 0.17, 0.62, 2, 0.5);
+      homeFlower(g, 'roses-juliet', px - bw * 0.3, BAL + 0.3, zF + 0.28, 0.42, 1, 0);
+      homeFlower(g, 'roses-juliet', px + bw * 0.3, BAL + 0.32, zF + 0.28, 0.4, 1, 0);
+    }
+  }
+
+  // ================= 10. 左右侧面 + 背面: 各层的拱窗 / 花箱 / 腰线焦糖小披檐 / 转角壁灯
+  { // 右侧 (+x, 从主路看得到的侧墙): 二层 1 窗 + 一层 1 窗 + 腰线披檐 + 转角壁灯
+    const xw = XR, ang = Math.atan2(0.46, 1.2), cy = Math.cos(ang), cz = Math.sin(ang), L = Math.hypot(1.2, 0.46) + 0.05;
+    homeAdd(g, roofD, texBoxGeo(L, 0.11, D + 0.5, 2.0, 2.0), xw + 0.56 - cz * 0.055, 3.38 - 0.23 - cy * 0.055, 0, 0, 0, -ang);
+    S(new THREE.CylinderGeometry(0.085, 0.085, D + 0.56, 10), honey, xw + 1.15, 3.38 - 0.47, 0, Math.PI / 2, 0, 0);
+    for (const bz of [-1.7, 0, 1.7]) {
+      bar(g, [xw, 3.2, bz], [xw + 1.0, 3.02, bz], 0.05, braceM);
+      bar(g, [xw, 2.72, bz], [xw + 0.44, 3.1, bz], 0.042, braceM);
+    }
+    for (const wz of [-1.0, 1.0]) {                             // 一层两扇拱窗 + 花箱 (按参考图)
+      addArchWindow(g, xw + 0.045, 1.52, wz, Math.PI / 2, { w: 0.9, hr: 1.02, frame: cream, frame2: creamD });
+      homeAdd(g, woodL, texBoxGeo(0.22, 0.2, 0.98, 1, 0.6), xw + 0.15, 1.36, wz);
+      homeFlower(g, 'roses-juliet', xw + 0.2, 1.4, wz - 0.22, 0.46, 2, 0.4);
+      homeFlower(g, 'roses-juliet', xw + 0.2, 1.4, wz + 0.22, 0.42, 2, 1.0);
+    }
+    addArchWindow(g, xw + 0.045, 4.05, 0, Math.PI / 2, { w: 0.95, hr: 1.08, frame: cream, frame2: creamD });   // 二层山墙拱窗 + 花箱
+    homeAdd(g, woodL, texBoxGeo(0.22, 0.2, 1.04, 1, 0.6), xw + 0.15, 3.89, 0);
+    homeFlower(g, 'roses-juliet', xw + 0.2, 3.93, -0.22, 0.46, 2, 0.5);
+    homeFlower(g, 'roses-juliet', xw + 0.2, 3.93, 0.22, 0.42, 2, 0.9);
+    wallLamp(xw, 2.5, -2.1, 0.9, Math.PI / 2);                  // 壁灯在后角 (靠背面那一头)
+  }
+  { // 左侧 (-x, 靠树屋那边): 一层腰线焦糖披檐 (向外挑 1.05m) + 一层 2 窗 + 壁灯
+    const ang = Math.atan2(0.64, 1.05), cy = Math.cos(ang), cz = Math.sin(ang), L = Math.hypot(1.05, 0.64) + 0.06;
+    homeAdd(g, roof, texBoxGeo(L, 0.12, D + 0.6, 2.2, 2.2, { v0: 0.2 }), XL + 0.02 - cy * L / 2 + cz * 0.06, 3.4 - cz * L / 2 - cy * 0.06, 0.05, 0, 0, ang);
+    const ex = XL + 0.02 - cy * (L - 0.02), ey = 3.4 - cz * (L - 0.02);
+    S(new THREE.CylinderGeometry(0.09, 0.09, D + 0.66, 10), honey, ex, ey - 0.04, 0.05, Math.PI / 2, 0, 0);
+    for (let i = 0; i < 11; i++) {
+      const dz = -2.1 + i * 0.43, len = 0.9 + ((i * 3) % 4) * 0.32;
+      const d = S(new THREE.SphereGeometry(0.07, 8, 6), honey, ex, ey - 0.07 - len * 0.045, dz);
+      d.scale.set(1, len, 1);
+    }
+    for (const bz of [-1.6, -0.2, 1.2]) bar(g, [XL, 2.86, bz], [XL - 0.72, 3.0, bz], 0.05, braceM);
+    for (const wz of [-1.05, 0.95]) {
+      addArchWindow(g, XL - 0.045, 1.52, wz, -Math.PI / 2, { w: 0.9, hr: 1.05, frame: cream, frame2: creamD });
+      homeAdd(g, woodL, texBoxGeo(0.22, 0.2, 0.98, 1, 0.6), XL - 0.15, 1.36, wz);
+      homeFlower(g, 'roses-juliet', XL - 0.2, 1.4, wz - 0.22, 0.46, 2, 0.5);
+      homeFlower(g, 'roses-juliet', XL - 0.2, 1.4, wz + 0.22, 0.42, 2, 0.9);
+    }
+    addArchWindow(g, XL - 0.045, 4.05, 0, -Math.PI / 2, { w: 0.95, hr: 1.08, frame: cream, frame2: creamD });  // 二层山墙拱窗 + 花箱
+    homeAdd(g, woodL, texBoxGeo(0.22, 0.2, 1.04, 1, 0.6), XL - 0.15, 3.89, 0);
+    homeFlower(g, 'roses-juliet', XL - 0.2, 3.93, -0.22, 0.46, 2, 0.5);
+    homeFlower(g, 'roses-juliet', XL - 0.2, 3.93, 0.22, 0.42, 2, 0.9);
+    wallLamp(XL, 2.45, -1.85, 0.9, -Math.PI / 2);
+  }
+  { // 背面 (-z): 二层 2 窗 + 一层 2 窗 + 花箱 + 转角壁灯
+    for (const sx of [-2.9, 0.55]) {
+      addArchWindow(g, sx, 4.2, HB - 0.045, Math.PI, { w: 0.95, hr: 1.15, frame: cream, frame2: creamD });
+      homeAdd(g, woodL, texBoxGeo(1.04, 0.2, 0.22, 1, 0.6), sx, 4.04, HB - 0.15);
+      homeFlower(g, 'roses-juliet', sx - 0.22, 4.08, HB - 0.2, 0.46, 2, 0.5);
+      homeFlower(g, 'roses-juliet', sx + 0.22, 4.08, HB - 0.2, 0.42, 2, 0.9);
+      addArchWindow(g, sx, 1.55, HB - 0.045, Math.PI, { w: 0.95, hr: 1.1, frame: cream, frame2: creamD });
+      homeAdd(g, woodL, texBoxGeo(1.04, 0.2, 0.22, 1, 0.6), sx, 1.39, HB - 0.15);
+      homeFlower(g, 'roses-juliet', sx - 0.22, 1.43, HB - 0.2, 0.46, 2, 0.5);
+      homeFlower(g, 'roses-juliet', sx + 0.22, 1.43, HB - 0.2, 0.42, 2, 0.9);
+    }
+    wallLamp(-0.6, 2.55, HB, 0.9, Math.PI);
+  }
+
+  // ================= 11. 主屋顶两扇老虎窗 (+z 前坡, 山墙左边, 一低一高) + 背面坡 1 扇老虎窗
+  const homeDormer = (dx, w, zf, face) => {
+    const yF = roofM(zf), yG = yF + 0.66, rise = 0.56, zb = zf - 0.9, zc = (zb - 0.15 + zf + 0.28) / 2, zL = zf + 0.28 - (zb - 0.15);
+    const f = face;                                              // f=+1: 前坡老虎窗 (朝 +z); f=-1: 后坡老虎窗 (朝 -z)
+    homeAdd(g, mint, texBoxGeo(w, yG + 0.02 - (yF - 0.32), 1.0, 1, 1), dx, (yG + 0.02 + yF - 0.32) / 2, f * (zf - 0.5));
+    homeAdd(g, mint, gableGeo(w / 2, yG, yG + rise, 0.16, 1), dx, 0, f * (zf + 0.02), 0, f > 0 ? 0 : Math.PI, 0);
+    const ra = Math.atan2(rise + 0.04, w / 2 + 0.18), L = Math.hypot(w / 2 + 0.18, rise + 0.04) + 0.05;
+    for (const s of [-1, 1]) {
+      homeAdd(g, roof, texBoxGeo(L, 0.12, zL, 1.9, 1.9, { v0: 0.2 }),
+        dx + s * ((L / 2) * Math.cos(ra) + 0.06 * Math.sin(ra)), yG + rise + 0.04 - (L / 2) * Math.sin(ra) - 0.06 * Math.cos(ra), f * zc, 0, 0, -s * ra);
+      S(new THREE.CylinderGeometry(0.08, 0.08, zL + 0.02, 10), honey, dx + s * (w / 2 + 0.2), yG + 0.0, f * zc, Math.PI / 2, 0, 0);
+    }
+    S(new THREE.CylinderGeometry(0.088, 0.088, zL + 0.04, 10), honeyD, dx, yG + rise + 0.06, f * zc, Math.PI / 2, 0, 0);
+    addArchWindow(g, dx, yF + 0.06, f * (zf + 0.04), f > 0 ? 0 : Math.PI, { w: Math.min(0.52, w - 0.48), hr: 0.46, noBars: true, frame: cream, frame2: creamD });
+    homeAdd(g, woodL, texBoxGeo(Math.min(0.64, w - 0.36), 0.15, 0.2, 1, 0.5), dx, yF - 0.03, f * (zf + 0.14));
+    homeFlower(g, 'roses-juliet', dx - 0.13, yF + 0.0, f * (zf + 0.17), 0.32, 2, 0.4);
+    homeFlower(g, 'roses-juliet', dx + 0.13, yF + 0.0, f * (zf + 0.17), 0.3, 2, 1.2);
+  };
+  homeDormer(-2.75, 1.0, 2.02, 1);
+  homeDormer(-3.7, 0.86, 1.12, 1);
+  homeDormer(-1.2, 1.0, 1.52, -1);   // 后坡老虎窗: 沿坡往下挪一点, 整个收在侧山墙轮廓内, 侧面不再露头
+
+  // ================= 12. 墙脚花丛 (院子里贴墙, 让墙根不空; 仍在 9m 院子预留地里)
+  homeFlower(g, 'hydrangea', XR + 0.5, 0, -1.3, 0.82, 2, 0.3);
+  homeFlower(g, 'juliet', XR + 0.46, 0, -0.3, 0.76, 2, 1.0);
+  homeFlower(g, 'hydrangea', XL - 0.5, 0, 1.65, 0.82, 2, 0.6);
+  homeFlower(g, 'juliet', XL - 0.5, 0, -1.25, 0.78, 2, 0.2);
+
+  homeFlush(g);        // 墙 / 屋顶 / 石材 / 木作 / 门 / 花 → 各合并成 1 个贴图网格
+}
+// ---- 入口: 门前石板路 + 饼干围栏 + 奶油顶灯柱 + 花丛 (全部世界坐标, 直接挂在 site 组下)
+/** 一段饼干围栏 (世界坐标线段): 按长度平分 panels 块板, 每块板 = 1 格 fence-cookie 贴图 (0.77m × 0.86m) */
+function homeFenceLine(parent, x1, z1, x2, z2, fenceM, postM, capM, ballM, panels = 3) {
+  const dx = x2 - x1, dz = z2 - z1, L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L;
+  const ry = Math.atan2(-uz, ux);                    // 板子本地 +x 顺着围栏方向
+  const seg = L / panels, pw = seg - 0.05;
+  const addS = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1) => {
+    const me = new THREE.Mesh(geo, m); me.position.set(x, y, z); me.scale.set(sx, sy, sz); parent.add(me); return me;
+  };
+  for (let i = 0; i < panels; i++) {
+    const t = (i + 0.5) / panels, cx = x1 + dx * t, cz = z1 + dz * t;
+    // 板面: 离地 0.12 ~ 顶 0.98 (厚 5cm); 上下各压一条蜜色木条, 让板子看着有厚度、不像一张纸
+    homeAdd(parent, fenceM, texBoxGeo(pw, 0.86, 0.05, pw, 0.86), cx, 0.55, cz, 0, ry, 0);
+    homeAdd(parent, postM, texBoxGeo(pw + 0.02, 0.07, 0.095, 0.5, 0.2), cx, 0.985, cz, 0, ry, 0);
+    homeAdd(parent, postM, texBoxGeo(pw + 0.02, 0.07, 0.095, 0.5, 0.2), cx, 0.115, cz, 0, ry, 0);
+  }
+  for (let i = 0; i <= panels; i++) {                // 立柱: 两端粗一点高一点, 中间细一点; 顶上蜂蜜色圆顶 + 奶油球
+    const t = i / panels, cx = x1 + dx * t, cz = z1 + dz * t;
+    const end = i === 0 || i === panels, w = end ? 0.17 : 0.13, h = end ? 1.04 : 0.96;
+    homeAdd(parent, postM, texBoxGeo(w, h, w, 0.45, 1), cx, h / 2, cz, 0, ry, 0);
+    addS(new THREE.SphereGeometry(0.1, 10, 8), capM, cx, h + 0.005, cz, 1, 0.62, 1);
+    addS(new THREE.SphereGeometry(end ? 0.062 : 0.05, 10, 8), ballM, cx, h + (end ? 0.085 : 0.07), cz);
+  }
+}
+
+/** 奶油顶灯柱: 石基座 + 木柱 + 发光灯罩 (glow 桶, 入夜亮) + 四棱锥帽 + 奶油球 (总高约 2.25m) */
+function homeLampPost(parent, x, z, postM, capM, ballM, stoneM, stoneLM, glowM) {
+  const addS = (geo, m, px, py, pz, sx = 1, sy = 1, sz = 1) => {
+    const me = new THREE.Mesh(geo, m); me.position.set(px, py, pz); me.scale.set(sx, sy, sz); parent.add(me); return me;
+  };
+  homeAdd(parent, stoneM, texBoxGeo(0.46, 0.34, 0.46, 1, 1), x, 0.17, z);
+  homeAdd(parent, stoneLM, texBoxGeo(0.54, 0.08, 0.54, 1, 1), x, 0.38, z);
+  homeAdd(parent, postM, texBoxGeo(0.15, 1.12, 0.15, 0.4, 1), x, 0.42 + 0.56, z);
+  homeAdd(parent, postM, texBoxGeo(0.25, 0.07, 0.25, 0.5, 0.3), x, 1.585, z);
+  homeAdd(parent, postM, texBoxGeo(0.25, 0.045, 0.25, 0.5, 0.2), x, 1.615, z);
+  addS(new THREE.BoxGeometry(0.22, 0.3, 0.22), glowM, x, 1.78, z);
+  for (const cx of [-1, 1]) for (const cz of [-1, 1]) addS(new THREE.BoxGeometry(0.032, 0.32, 0.032), capM, x + cx * 0.115, 1.78, z + cz * 0.115);
+  addS(new THREE.BoxGeometry(0.3, 0.05, 0.3), capM, x, 1.955, z);
+  const cone = addS(new THREE.ConeGeometry(0.27, 0.2, 4), capM, x, 2.08, z); cone.rotation.y = Math.PI / 4;
+  addS(new THREE.SphereGeometry(0.05, 10, 8), ballM, x, 2.22, z);
+}
+
+function buildHomeEntrance(site) {
+  const flagM = homeMat('path-flagstone', { rough: 0.88, bump: 0.55, color: 0xfff7ee });
+  const fenceM = homeMat('fence-cookie', { rough: 0.62, bump: 0.65 });
+  const postM = homeMat('wood-plank', { rough: 0.84, bump: 0.3, color: 0xf8e6cf });
+  const stoneM = homeMat('stone-masonry', { rough: 0.88, bump: 0.55 });
+  const stoneLM = homeMat('stone-masonry', { rough: 0.82, bump: 0.5, color: 0xfff7ec });
+  const capM = mat(0xdfa046, { roughness: 0.32 });                 // 蜂蜜色圆顶 / 灯架
+  const ballM = mat(0xfff1dc, { roughness: 0.72 });                // 奶油球
+  const glowM = mat(0xffd98a, { roughness: 0.3, glow: true });     // 灯罩 → 夜里亮
+  // 门前石板路: 主路西沿 → 门廊台阶前 (带状网格, UV 按真实米数平铺)
+  homeAdd(site, flagM, homePathGeo(HOME.path, HOME.pathW, 0.06, 1.15));
+  for (const [x1, z1, x2, z2] of HOME.fences) homeFenceLine(site, x1, z1, x2, z2, fenceM, postM, capM, ballM, 3);
+  for (const [lx, lz] of HOME.lampPosts) homeLampPost(site, lx, lz, postM, capM, ballM, stoneM, stoneLM, glowM);
+  // 入口 / 石板路两侧的花丛 (无尽夏 / 朱丽叶): 都在路两侧草地上 (walk 通道里), 不挡路
+  homeFlower(site, 'hydrangea', -4.55, 0, 14.6, 0.86, 2, 0.3);
+  homeFlower(site, 'juliet', -4.6, 0, 18.0, 0.82, 2, 0.9);
+  homeFlower(site, 'hydrangea', -8.2, 0, 15.0, 0.8, 2, 0.6);
+  homeFlower(site, 'juliet', -8.15, 0, 17.58, 0.8, 2, 0.2);
+  homeFlower(site, 'hydrangea', -11.4, 0, 14.7, 0.78, 2, 0.5);
+  homeFlower(site, 'juliet', -11.4, 0, 17.9, 0.74, 2, 1.0);
+  homeFlower(site, 'hydrangea', -15.4, 0, 14.75, 0.78, 2, 0.7);
+  homeFlower(site, 'juliet', -15.45, 0, 17.9, 0.74, 2, 0.4);
+}
+
+const HOME_PLACE = {
+  id: 'home', kind: 'house', style: 'home', name: '新家', x: HOME.x, z: HOME.z, rot: HOME.rot, scale: HOME.scale,
+  target: 'home', ready: false, closedText: '新家还在收拾 —— 以后这里就是你的小家',
+};
+
+/**
+ * 建新家 (0.2.20): buildProps 末尾、flushProps 之前调用。
+ *   ① 先把「院子预留地 + 门前通道」里镇上的随机布置撤掉 (花草 / 草丛 / 金珠 / 草莓蛋糕等小道具 / 棒棒糖树 / 对应障碍圆);
+ *      过滤只删元素、不重新随机 → 其他地方的花草位置一点不变。
+ *   ② 入口 (石板路 / 饼干围栏 / 灯柱 / 花丛) 按世界坐标直接挂在 bakeRoot 下, 跟镇上布景一起烘。
+ *   ③ 房子本体复用 buildPlace → 障碍圆 / 点击热区 / 门口站位 / 近景机位一并算好, 注册进 places。
+ */
+function buildHomeSite(lollies) {
+  const keep = (arr) => {
+    let j = 0;
+    for (let i = 0; i < arr.length; i++) if (!inHomeClear(arr[i].x, arr[i].z)) arr[j++] = arr[i];
+    arr.length = j;
+  };
+  keep(flowerList); keep(tuftList); keep(pearlList); keep(petSpots); keep(lollies); keep(obstacles);
+  for (const list of propBatches.values()) keep(list);   // 草莓 / 蛋糕 / 拐杖糖 / 棒棒糖树: 预留地里的一律撤掉
+  const site = new THREE.Group();
+  bakeRoot.add(site);
+  buildHomeEntrance(site);
+  homeFlush(site);
+  const hp = { ...HOME_PLACE };
+  const { approach, look } = buildPlace(hp);
+  places.push({ ...hp, approach, look });
+}
 let padMat = null;
 /** 门口那块小奶油垫 (让「路 → 门」看着是连上的) */
 function doorPad(approach, scale) {
@@ -1677,6 +2385,9 @@ function buildPlace(p) {
   } else if (p.style === 'candytree') {
     buildCandyTreeHouse(g);
     obstacleR = 2.0; clickR = 5.2; clickH = 10.4;      // 树屋又高又大: 热区/障碍圈按它自己的尺寸来
+  } else if (p.style === 'home') {
+    buildHomeHouse(g);
+    approachDist = HOME.approachDist; obstacleR = 3.7; clickR = 5.2; clickH = 12.4;      // 0.2.21 新家: 面宽 6.9 / 主屋脊 9.05 / 山尖 9.7, 障碍圈和点击热区按它自己的尺寸来
   } else {
     buildCakeHouse(g);
     clickH = 7.6;
@@ -1696,6 +2407,14 @@ function buildPlace(p) {
   if (p.style === 'candytree') {
     g.updateMatrixWorld(true);
     for (const [lx, lz, r] of CANDYTREE_OBSTACLES) {
+      const w = g.localToWorld(new THREE.Vector3(lx, 0, lz));
+      obstacles.push({ x: w.x, z: w.z, r });
+    }
+  }
+  // 0.2.21 新家: 门廊 / 台阶 / 左翼墙 / 墙角伸出主障碍圆 (r = 3.7) 的部分 → 补小圆障碍, 别让人从上面穿过去
+  if (p.style === 'home') {
+    g.updateMatrixWorld(true);
+    for (const [lx, lz, r] of HOME_OBSTACLES) {
       const w = g.localToWorld(new THREE.Vector3(lx, 0, lz));
       obstacles.push({ x: w.x, z: w.z, r });
     }
@@ -1736,7 +2455,7 @@ function buildPlace(p) {
     doorSpots[p.id] = { x: doorW.x, y: doorW.y, z: doorW.z, yaw: g.rotation.y };
   }
   const approach = new THREE.Vector3(p.x + f.x * approachDist * scale, 0, p.z + f.z * approachDist * scale);
-  doorPad(approach, scale);
+  if (p.style !== 'home') doorPad(approach, scale);       // 0.2.20 新家门口铺的是真石板路 (buildHomeEntrance), 不用奶油垫
   // 近景机位 (点这间房 → 镜头推近看门脸): 焦点在门脸前一点, 相机站在门脸正前方 (沿门实际朝向 f)
   //   房子宽 ~2.3r*scale, 竖屏水平视野 38° → dist ≈ 8.4*scale 刚好把门脸框满
   //   糖果树屋更高更宽 (树冠顶 ~7.5 米): 单独给一组更远的机位, 焦点抬高一点, 整棵树连滑梯都框进去
@@ -1746,8 +2465,11 @@ function buildPlace(p) {
     : p.style === 'candytree'
       ? { x: p.x + f.x * 0.9 * scale, y: 3.0, z: p.z + f.z * 0.9 * scale,
           yaw, pitch: 0.16, dist: 10.6 }
-      : { x: p.x + f.x * 0.9 * scale, y: 2.0, z: p.z + f.z * 0.9 * scale,
-          yaw, pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
+      : p.style === 'home'
+        ? { x: p.x + f.x * 1.4 * scale, y: 5.3, z: p.z + f.z * 1.4 * scale,
+            yaw: yaw, pitch: 0.08, dist: 13.2 }           // 0.2.21 新家: 从主路正对着看 (斜着看会被南边占卜屋 / 北边糖果树屋的树冠挡住镜头), 整栋房子 + 前山墙 + 老虎窗 + 阳台都在画面里
+        : { x: p.x + f.x * 0.9 * scale, y: 2.0, z: p.z + f.z * 0.9 * scale,
+            yaw, pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
   return { approach, look };
 }
 
@@ -2080,6 +2802,8 @@ function buildProps() {
     put(x, z, 0.9);
     n++;
   }
+
+  buildHomeSite(lollies);      // 0.2.20: 新家 —— 先把预留地/门前通道里的随机布置撤掉, 再建石板路 + 围栏 + 灯柱 + 房子
 
   flushProps();
 
