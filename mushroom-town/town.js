@@ -60,12 +60,29 @@
  *      · 顺带: 底下那个 2D 小屋早就在宿主侧睡掉了 (room-host.js), 现在整条链上只有
  *        用户正在看的那个场景在烧 GPU
  *
- * 【性能】所有静态布景 (房子 / 城堡 / 喷泉) 烘焙成 3 个带顶点色的网格;
+ *   ⑲ (0.2.18) 昼夜 + 天气 (用户 2026-12-30: 「这个蘑菇小镇能做一下昼夜变化吗? 时间跟随花园小屋那边的时间,
+ *      有可能的话, 再做点晴天, 雨天, 雪天随机变化的效果可以吗? 特殊天气占比小, 大部分是晴天」):
+ *      · 时间跟花园小屋同一套 (room-sandbox/room/room-garden-night.js): 本地时钟 new Date(),
+ *        18:00 ~ 次日 06:00 是夜 / 06:00 ~ 18:00 是昼; 17→18 点慢慢暗、5→6 点慢慢亮 (跟 18:00 / 06:00 对齐)。
+ *      ·  sky / 雾 / 半球光 / 太阳光 (夜=月光) / 云 / 招牌 / 人物一起变色变暗; 夜里出月亮 + 星星,
+ *        窗面 (glow 桶) 亮起暖光, 天空里的太阳换成月亮, 白天反过来。原则: 白天晴天 = 跟原来一模一样。
+ *      · 天气: 按日期+段号做整数哈希排班 (刷新不变)。每段 3 分钟, 每天 21:00 起排 144 段 (到次日 04:12):
+ *        大多数日子是晴 + 2~4 段雨 (每段 3~6 分钟); 雪只在真实世界的冬天 (12~2 月) 下, 一场雪连下 2~4 天,
+ *        雪天只下雪 (每天 4~7 段 × 6~12 分钟)。雨雪 ~8 秒淡入淡出; 粒子 (Points, 各 1 draw call) 只在雨/雪时显示。
+ *      · 下雪: 六角雪花贴图; 地面慢慢铺白 (积雪层透明叠加 + 草地/远山/花边/路一起往雪色靠, 约 25 秒铺满),
+ *        雪停后约 70 秒慢慢化掉。夜里也照下。
+ *      · 0.2.19 追加 (用户: 「雨看着好像还粗」「雪没有能力画成经典雪花图案吗」「下雪天地上可以铺上雪吗」
+ *        「下雪安排在真实世界时间的冬天，一旦下雪可以管几天」): 雨丝贴图 64×256 / 线宽 7% / 更淡;
+ *        雪花换成六角雪花; 雪只排冬天 + 连下 2~4 天; 积雪层。
+ *      · 小件仍走静态烘焙; 阴影仍只烘一次 (autoUpdate=false 不动), 像素比 / 小屋暂停都不动。
+ *      · 探针/调试: __town.setEnv({ hour, weather, instant }) 可临时固定时间或天气, setEnv({}) 恢复自动。
+ *
+ * 【性能】所有静态布景 (房子 / 城堡 / 喷泉) 烘焙成 3 个带顶点色的网格 (0.2.18 起多 1 个「窗面」发光桶);
  *   草莓 / 蛋糕 / 拐杖糖 / 花 / 草 全用 InstancedMesh。整场 draw call 20 个上下。
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.16';
+const VERSION = '0.2.19';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -145,9 +162,12 @@ function rnd() { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed 
 const matCache = new Map();
 function mat(color, opts = {}) {
   const rough = opts.roughness ?? 0.78, metal = opts.metalness ?? 0;
-  const key = color + '|' + rough + '|' + metal;
+  // 0.2.18: glow = 夜里会亮灯的窗面 (进 bakedMats.glow 那个桶); 写进 key, 免得跟同色不亮的材质混用
+  const key = color + '|' + rough + '|' + metal + (opts.glow ? '|glow' : '');
   if (!matCache.has(key)) {
-    matCache.set(key, new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }));
+    const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+    if (opts.glow) m.userData.glow = true;
+    matCache.set(key, m);
   }
   return matCache.get(key);
 }
@@ -175,6 +195,7 @@ scene_addLater();
 function scene_addLater() { /* 占位: scene 在下面创建, bakeRoot 在创建后挂上 */ }
 
 function bucketOf(material) {
+  if (material.userData && material.userData.glow) return 'glow';   // 0.2.18: 窗面
   if (material.metalness > 0.3) return 'gold';
   if (material.roughness < 0.5) return 'gloss';
   return 'matte';
@@ -236,6 +257,8 @@ const bakedMats = {
   matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }),
   gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 }),
   gold: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.65 }),
+  // 0.2.18: 「窗面」桶 —— 房子 / 糖果树屋 / 小阁楼的玻璃都在这里。白天 emissiveIntensity≈0, 入夜拉到 1 左右 → 窗户亮灯
+  glow: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, emissive: 0xffc45c, emissiveIntensity: 0 }),
 };
 /** 烘出来的静态布景 (房子 / 城堡 / 喷泉) —— 门热点判遮挡用 (findDoorHit) */
 const bakedMeshes = [];
@@ -244,7 +267,7 @@ function bakeAll() {
   const items = collectItems(bakeRoot);
   const keep = [];
   bakeRoot.traverse((o) => { if (o.isMesh && o.userData.noBake) keep.push(o); });
-  for (const key of ['matte', 'gloss', 'gold']) {
+  for (const key of ['matte', 'gloss', 'gold', 'glow']) {
     const list = items.filter((it) => it.bucket === key);
     if (!list.length) continue;
     const m = new THREE.Mesh(mergeGeos(list), bakedMats[key]);
@@ -502,6 +525,9 @@ function makePlaqueTexture(text, style, w, h) {
   });
 }
 
+/** 0.2.18: 雕花牌的正面是 MeshBasicMaterial (不吃灯光), 入夜统一压暗一点, 不然像自己发光 */
+const plaqueFaceMats = [];
+
 /** 一块雕花牌 (牌身是挤出来的扇贝形, 正面贴雕花贴图, 四角钉金珠) */
 function addPlaque(parent, text, styleName, w = 2.5, h = 1.25) {
   const style = PLAQUE_STYLES[styleName] || PLAQUE_STYLES.pink;
@@ -513,9 +539,9 @@ function addPlaque(parent, text, styleName, w = 2.5, h = 1.25) {
   const body = mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.14, bevelEnabled: false }), mat(style.body, { roughness: 0.7 }));
   body.position.z = -0.14;
   g.add(body);
-  const face = new THREE.Mesh(
-    new THREE.PlaneGeometry(w, h),
-    new THREE.MeshBasicMaterial({ map: makePlaqueTexture(text, style, w, h), transparent: true, alphaTest: 0.5 }));
+  const faceMat = new THREE.MeshBasicMaterial({ map: makePlaqueTexture(text, style, w, h), transparent: true, alphaTest: 0.5 });
+  plaqueFaceMats.push(faceMat);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), faceMat);
   face.position.z = 0.02;
   face.userData.noBake = true;
   g.add(face);
@@ -566,7 +592,8 @@ scene.add(bakeRoot);
 
 const camera = new THREE.PerspectiveCamera(50, 1, 0.3, 420);
 
-scene.add(new THREE.HemisphereLight(0xfff8ee, 0xa8dc8c, 1.55));
+const hemi = new THREE.HemisphereLight(0xfff8ee, 0xa8dc8c, 1.55);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe9c4, 2.3);
 sun.position.set(22, 40, 26);
 sun.castShadow = true;
@@ -600,10 +627,17 @@ const doorSpots = {};
 /** 猫能去待着的地方 (草莓丛 / 纸杯蛋糕) —— 对应 2D 小屋里「猫能趴的家具」 */
 const petSpots = [];
 
+/**
+ * 0.2.18: 昼夜 / 天气要调的几块材质 (buildGround / buildRoads 里填进来) —— 不新增几何, 只改颜色/亮度:
+ *   ground 草地 / hills 远山 / clouds 云 / puffs 路边奶油花边
+ *   (房子 / 喷泉 / 花 / 草全靠上面那两盏灯变色变暗, 不用逐块动)
+ */
+const skyRefs = { groundMat: null, hillMat: null, cloudsMat: null, puffsMat: null, roadMat: null, snowMat: null, snowCap: null };
+
 function buildGround() {
-  const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(TOWN_RADIUS + 18, 96),
-    new THREE.MeshStandardMaterial({ map: makeGrassTexture(), roughness: 0.95 }));
+  const groundMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(), roughness: 0.95 });
+  skyRefs.groundMat = groundMat;
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(TOWN_RADIUS + 18, 96), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -627,11 +661,13 @@ function buildGround() {
   hills.instanceMatrix.needsUpdate = true;
   if (hills.instanceColor) hills.instanceColor.needsUpdate = true;
   scene.add(hills);
+  skyRefs.hillMat = hills.material;
 
   // 云 (实例化)
   const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xffffff, roughness: 1, emissive: 0xffffff, emissiveIntensity: 0.25,
   });
+  skyRefs.cloudsMat = cloudMat;
   const puffsPerCloud = 4, cloudCount = 9;
   const clouds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), cloudMat, puffsPerCloud * cloudCount);
   const cm = new THREE.Matrix4(), cv = new THREE.Vector3(), cs = new THREE.Vector3();
@@ -649,6 +685,46 @@ function buildGround() {
   }
   clouds.instanceMatrix.needsUpdate = true;
   scene.add(clouds);
+
+  // 0.2.18: 积雪层 —— 盖在草地上的一层雪 (透明叠上去, 雪下大了 opacity→0.93 把草地铺白; 雪停后慢慢化掉)。
+  //   高度 0.02: 在草地 (0) 之上、路 (0.05+) 之下 → 路 / 广场 / 奶油花边 / 草莓 都还在雪上面, 不会整个被盖没。
+  const snowMat = new THREE.MeshStandardMaterial({
+    map: makeSnowTexture(), roughness: 1, transparent: true, opacity: 0, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  const snowCap = new THREE.Mesh(new THREE.CircleGeometry(TOWN_RADIUS + 16, 96), snowMat);
+  snowCap.rotation.x = -Math.PI / 2;
+  snowCap.position.y = 0.02;
+  snowCap.receiveShadow = true;
+  snowCap.visible = false;
+  scene.add(snowCap);
+  skyRefs.snowMat = snowMat;
+  skyRefs.snowCap = snowCap;
+
+  // 雪地贴图: 跟草地同一套「画斑块」的思路, 换成白雪 + 淡蓝阴影 + 亮白高光
+  function makeSnowTexture() {
+    const S = 512;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#eef3fb'; g.fillRect(0, 0, S, S);
+    let seed = 20261230;
+    const r = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+    for (let i = 0; i < 260; i++) {           // 淡蓝阴影斑 (雪面的起伏)
+      const x = r() * S, y = r() * S, rad = 8 + r() * 26;
+      g.fillStyle = 'rgba(176,198,232,' + (0.10 + r() * 0.16).toFixed(3) + ')';
+      g.beginPath(); g.ellipse(x, y, rad, rad * (0.4 + r() * 0.4), r() * 3.14, 0, 6.283); g.fill();
+    }
+    for (let i = 0; i < 420; i++) {           // 亮白高光点
+      const x = r() * S, y = r() * S, rad = 1.5 + r() * 5;
+      g.fillStyle = 'rgba(255,255,255,' + (0.35 + r() * 0.45).toFixed(3) + ')';
+      g.beginPath(); g.arc(x, y, rad, 0, 6.283); g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
 }
 
 function buildRoads() {
@@ -656,6 +732,7 @@ function buildRoads() {
     map: makeCreamTexture(), roughness: 0.9,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
+  skyRefs.roadMat = roadMat;      // 0.2.18: 下雪时路也往雪色靠一点 (路还是在雪上面, 不会整个消失)
   pathSegs.length = 0;
   let k = 0;
   for (const poly of ROADS) {
@@ -719,6 +796,7 @@ function buildRoads() {
   puffs.instanceMatrix.needsUpdate = true;
   puffs.receiveShadow = true;
   scene.add(puffs);
+  skyRefs.puffsMat = puffs.material;
 }
 
 // ---------------------------------------------------------------- 房子零件
@@ -740,7 +818,7 @@ function addDoor(g, z, opts = {}) {
 
 function addWindow(g, angle, y, wallR, r = 0.52) {
   const wg = new THREE.Group();
-  const pane = mesh(new THREE.CylinderGeometry(r, r, 0.14, 20), mat(0xbfe6ff, { roughness: 0.2 }));
+  const pane = mesh(new THREE.CylinderGeometry(r, r, 0.14, 20), mat(0xbfe6ff, { roughness: 0.2, glow: true }));
   pane.rotation.x = Math.PI / 2;
   wg.add(pane);
   wg.add(mesh(new THREE.TorusGeometry(r + 0.03, 0.08, 8, 24), mat(0xf0dcc0)));
@@ -994,7 +1072,7 @@ function bar(parent, a, b, r, material) {
 function glowWindow(parent, angle, y, wallR, w = 1.05, h = 1.15) {
   const wg = new THREE.Group();
   const frameM = mat(0x875831, { roughness: 0.75 });
-  const glowM = mat(0xffe066, { roughness: 0.35 });     // 亮面桶 (roughness<0.5): 烘出来带一点高光, 像透出灯光
+  const glowM = mat(0xffe066, { roughness: 0.35, glow: true });     // 窗面桶 (0.2.18): 白天带一点高光, 入夜发光
   wg.add(mesh(new THREE.BoxGeometry(w + 0.3, h + 0.3, 0.18), frameM, 0, 0, 0));
   wg.add(mesh(new THREE.BoxGeometry(w, h, 0.14), glowM, 0, 0, 0.06));
   for (const fx of [-0.17, 0.17]) wg.add(mesh(new THREE.BoxGeometry(0.07, h, 0.07), frameM, fx * w, 0, 0.15));
@@ -1081,7 +1159,7 @@ function buildCandyTreeHouse(g) {
   const white = mat(0xfffaf2, { roughness: 0.6 });
   const pink = mat(0xff8fb1, { roughness: 0.55 });
   const red = mat(0xe8484a, { roughness: 0.5 });
-  const glow = mat(0xffe066, { roughness: 0.35 });
+  const glow = mat(0xffe066, { roughness: 0.35, glow: true });
   const leafA = mat(0x6fb84a, { roughness: 0.85 });
   const leafB = mat(0x8ccb58, { roughness: 0.85 });
   const leafC = mat(0x57a53f, { roughness: 0.85 });
@@ -2930,6 +3008,516 @@ window.addEventListener('message', (e) => {
   }
 });
 
+// ---------------------------------------------------------------- 昼夜 + 天气 (0.2.18)
+
+// 【时间跟花园小屋同一套】room-sandbox/room/room-garden-night.js 用本地时钟 new Date():
+//   18:00 ~ 次日 06:00 是夜, 06:00 ~ 18:00 是昼。小镇照抄同一个时间源、同一个窗口 ——
+//   小屋切夜景的那一刻小镇也入夜 (不读 getCustomTime: 小屋那边也没读, 两边"现在几点"必须是同一个)。
+//   过渡: 17:00→18:00 天慢慢暗 (18:00 整全夜), 05:00→06:00 慢慢亮 (06:00 整全亮)。
+// 【晴天白天 = 跟原来一模一样】dayK=1 且没雨雪时, 天空/雾/云的数值就是原值 (0xc8ecff / 1.55 / 2.3 / 0.25)。
+// 【天气】按"日期 + 当天第几段"做整数哈希排出当天的雨/雪时段 (不用 Math.random, 刷新不变):
+//   每段 3 分钟, 从 21:00 起往后排 144 段 (到次日凌晨 04:12)。
+//   · 不下雪的日子: 雨 2~4 段 (每段 3~6 分钟) + 其余全晴 → 晴天占大头 (约 85%~98%)。
+//   · 下雪: 只在真实世界的冬天 (12 / 1 / 2 月), 一场雪从某天起连下 2~4 天 (envSnowSpellLeft);
+//     雪天只下雪不下雨 (每天 4~7 段 × 6~12 分钟, 一天比一天少一点)。冬天约 3 成日子在雪期里。
+//   雨 / 雪各自淡入淡出 (~8 秒); 粒子只用 2 个 Points (雨 / 雪各 1 个 draw call, 晴天 visible=false 不画);
+//   积雪层 1 个 draw call, 只在有积雪时画 (雪下起来约 25 秒铺满, 雪停后约 70 秒化掉)。
+// 【性能】环境每 5 秒看一眼时间/天气; 只有数值在变 (过渡中) 才写材质/灯光。阴影仍只烘一次, 不动。
+// 【调试】window.__town.setEnv({ hour: 21, weather: 'rain' | 'snow' | 'sunny', instant: true });
+//         setEnv({}) / setEnv({ hour: null, weather: null }) 恢复"跟花园小屋同一个时钟 + 自动排班"。
+
+const ENV_SLOT_MS = 3 * 60 * 1000;          // 天气一段 3 分钟
+const ENV_SLOTS_PER_DAY = 144;              // 21:00 起排 7 小时 12 分
+
+const env = {
+  hourOverride: null,      // 调试: 固定小时 (null = 跟花园小屋同一个时钟)
+  weatherOverride: null,   // 调试: 'sunny' | 'rain' | 'snow' (null = 按哈希排班)
+  hour: 12, targetDay: 1, dayK: 1, targetWeather: 'sunny', weather: 'sunny',
+  rainK: 0, snowK: 0, coverK: 0,      // coverK = 地面积雪 (跟着 snowK 慢慢铺起来, 雪停后更慢地化掉)
+  lastCheck: -1e9,
+  sig: '',
+  refs: null,
+};
+
+/** 白天系数: 1 = 大白天, 0 = 全夜 (跟花园小屋对齐: 06:00 全亮, 18:00 全夜) */
+function envDaylightOf(h) {
+  if (h >= 6 && h < 17) return 1;
+  if (h >= 18 || h < 5) return 0;
+  const t = h >= 17 ? 18 - h : h - 5;      // 17→18: 1→0 (黄昏), 5→6: 0→1 (黎明)
+  return t * t * (3 - 2 * t);
+}
+
+/** 32 位整数哈希 → [0,1) */
+function envHash(n) {
+  let x = (n | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  x = (x ^ (x >>> 16)) >>> 0;
+  return x / 4294967296;
+}
+
+// 0.2.18: 雪只在真实世界的冬天 (12 月 / 1 月 / 2 月) 下, 而且「一旦下雪就连下几天」——
+//   按日期哈希决定每场雪从哪天开始、下几天 (2~4 天, 不用 Math.random, 刷新不变);
+//   雪天只下雪不下雨, 每天分 4~6 段、每段 2~4 格 (6~12 分钟); 不在雪天里的日子照旧是 2~4 段雨或全晴。
+const ENV_WINTER_MONTHS = [11, 0, 1];          // JS 的 getMonth(): 11=12月, 0=1月, 1=2月
+const ENV_SPELL_START_CHANCE = 0.12;           // 冬天某一天「开始一场雪」的概率 (约 3 成冬日会下雪)
+const ENV_SPELL_MIN_DAYS = 2, ENV_SPELL_MAX_DAYS = 4;
+
+function envYmdOf(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
+function envIsWinterMs(ms) { return ENV_WINTER_MONTHS.indexOf(new Date(ms).getMonth()) >= 0; }
+
+// 「天气日」= 本地日历日的 21:00 → 次日 04:12 (144 段 × 3 分钟)。
+//   ⚠️ 不能用 (ms - 21h) / 86400000 取整: 那在中国时区 (UTC+8) 实际是本地早上 05:00 换天, 不是 21:00 ——
+//      会变成 12:12 之后一直卡在当天最后一段。所以这里用本地日历日 (Date 的 setHours / getDate) 来算。
+/** 某时刻所在天气日的起点: 当天 (早于 21:00 则是前一天) 本地 21:00 的 ms */
+function envDayStartOf(ms) {
+  const d = new Date(ms);
+  d.setHours(21, 0, 0, 0);
+  if (d.getTime() > ms) d.setDate(d.getDate() - 1);
+  return d.getTime();
+}
+/** 天气日的整数序号 (按本地日历日: 2026-12-30 → 固定整数), 用来做哈希 / 缓存键 / 连续雪天计数 */
+function envDayNoOf(dayStartMs) {
+  const d = new Date(dayStartMs);
+  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+}
+/** 序号 → 那天的天气日起点 (本地 21:00) */
+function envDayStartOfNo(dayNo) {
+  const u = new Date(dayNo * 86400000);
+  return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), 21, 0, 0, 0).getTime();
+}
+
+/** 今天是不是雪天; 返回「含今天在内还剩几天雪」0~4 (0 = 今天不下雪) */
+function envSnowSpellLeft(dayNo, dayStartMs) {
+  if (!envIsWinterMs(dayStartMs)) return 0;      // 今天不是冬天 → 不下雪
+  for (let k = ENV_SPELL_MAX_DAYS - 1; k >= 0; k--) {
+    const ms = envDayStartOfNo(dayNo - k);
+    if (!envIsWinterMs(ms)) continue;          // 起雪的那天也必须是冬天 (雪不跨进春天)
+    const ymd = envYmdOf(ms);
+    if (envHash(ymd * 17 + 5) >= ENV_SPELL_START_CHANCE) continue;
+    const len = ENV_SPELL_MIN_DAYS + Math.floor(envHash(ymd * 23 + 9) * (ENV_SPELL_MAX_DAYS - ENV_SPELL_MIN_DAYS + 1));
+    if (k < len) return len - k;
+  }
+  return 0;
+}
+
+const envPlanCache = new Map();
+/** 某一天 (21:00 起算) 排出来的天气段: 长度 144 的数组, 每格 'sunny' | 'rain' | 'snow' */
+function envPlanForDay(dayNo, dayStartMs) {
+  if (envPlanCache.has(dayNo)) return envPlanCache.get(dayNo);
+  const plan = new Array(ENV_SLOTS_PER_DAY).fill('sunny');
+  const ymd = envYmdOf(dayStartMs);
+  const used = new Uint8Array(ENV_SLOTS_PER_DAY);
+  const place = (kind, n, seed, lenAt) => {
+    for (let k = 0; k < n; k++) {
+      const start = Math.floor(envHash(ymd * 131 + seed * 917 + k * 53) * ENV_SLOTS_PER_DAY);
+      const len = lenAt(k);
+      let put = 0;
+      for (let j = 0; j < ENV_SLOTS_PER_DAY && put < len; j++) {
+        const idx = (start + j) % ENV_SLOTS_PER_DAY;
+        if (used[idx]) continue;
+        used[idx] = 1; plan[idx] = kind; put++;
+      }
+    }
+  };
+  const spell = envSnowSpellLeft(dayNo, dayStartMs);
+  if (spell > 0) {
+    // 雪天: 只下雪; 一场雪的第 1 天 6 段 → 第 2 天 5 段 → 最后一天 4 段 (雪势渐小), 每段 2~4 格
+    const blocks = spell >= 4 ? 7 : spell === 3 ? 6 : spell === 2 ? 5 : 4;
+    place('snow', blocks, 7, (k) => 2 + Math.floor(envHash(ymd * 53 + 7 * 133 + k * 29) * 3));
+  } else {
+    const nRain = 2 + Math.floor(envHash(ymd * 31 + 11) * 3);     // 2~4 段 = 6~12 分钟
+    place('rain', nRain, 3, (k) => 1 + (envHash(ymd * 71 + 3 * 307 + k * 19) < 0.35 ? 1 : 0));
+  }
+  envPlanCache.set(dayNo, plan);
+  if (envPlanCache.size > 6) envPlanCache.delete(envPlanCache.keys().next().value);
+  return plan;
+}
+
+/** 这个时刻排到的天气 (跟花园小屋同一个 Date.now(), 每天 21:00 重新排一次) */
+function envWeatherAt(ms) {
+  const dayStart = envDayStartOf(ms);
+  const idx = Math.floor((ms - dayStart) / ENV_SLOT_MS);
+  const plan = envPlanForDay(envDayNoOf(dayStart), dayStart);
+  return plan[Math.max(0, Math.min(ENV_SLOTS_PER_DAY - 1, idx))];
+}
+
+/** 读一次钟: 小时 (0~24) + 目标天气。hourOverride / weatherOverride 只给探针和调试用 */
+function envRead() {
+  const ms = Date.now(), d = new Date(ms);
+  const hour = env.hourOverride != null ? env.hourOverride : d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+  const weather = env.weatherOverride || envWeatherAt(ms);
+  env.hour = hour;
+  env.targetDay = envDaylightOf(hour);
+  env.targetWeather = weather;
+}
+
+// ---- 调色板 [白天, 黄昏/黎明, 夜] (十六进制)
+const ENV_PAL = {
+  sky:      [0xc8ecff, 0xff9f6e, 0x0a1230],
+  skyRain:  [0x7d8b9c, 0x6b5f6c, 0x151d2d],
+  skySnow:  [0xc3d2e2, 0xc79f96, 0x212c44],
+  hemiSky:  [0xfff8ee, 0xffc59a, 0x2f4278],
+  hemiGnd:  [0xa8dc8c, 0x6d5a6c, 0x161d31],
+  sun:      [0xffe9c4, 0xff9552, 0x9fb8ff],
+  sunRain:  [0xcfd8e4, 0xc98a6a, 0x6f83b0],
+  sunSnow:  [0xe6edf5, 0xe0b19c, 0x8ea2cc],
+  cloud:    [0xffffff, 0xffb890, 0x2a3654],
+  cloudRain:[0x8b95a4, 0x6a606e, 0x1a2233],
+  cloudSnow:[0xdde5ee, 0xd9b3aa, 0x303c58],
+  cloudEm:  [0xffffff, 0xff8f5e, 0x101830],
+  cloudEmRain:[0x5a6270, 0x463c49, 0x0b1120],
+  cloudEmSnow:[0xaab6c6, 0xb08f8c, 0x141d33],
+  ground:   [0xffffff, 0xf3d9c6, 0x5d6a94],
+  groundSnow: [0xdfe8f6, 0xd9cbd8, 0x5a6a94],   // 下雪时草地被雪盖 → 偏冷白
+  hill:     [0xffffff, 0xf2cdb6, 0x4c5a86],
+  hillSnow: [0xdde6f4, 0xd8c9d7, 0x5b6a95],     // 远山也披一层雪
+  puff:     [0xffffff, 0xffd9bf, 0x7480aa],
+  puffSnow: [0xf4f8ff, 0xe9dfe8, 0x8a94ba],     // 路边奶油花边落雪
+  road:     [0xffffff, 0xffffff, 0x7580a8],
+  roadSnow: [0xd4def0, 0xcfc2d0, 0x6d7ca6],     // 路面积雪 (淡一点, 不把路整个盖没)
+  snowCap:  [0xffffff, 0xf1dfe2, 0x7f8db8],     // 积雪层本身的颜色 (夜里的雪是蓝白色)
+  plaque:   [0xffffff, 0xffe4cf, 0x7d86ad],
+  actor:    [0xffffff, 0xffe2cd, 0x8894bd],
+  glow:     [0.0, 0.35, 1.0],
+};
+const _ec1 = new THREE.Color(), _ec2 = new THREE.Color(), _ec3 = new THREE.Color(), _ec5 = new THREE.Color();
+
+/** out = 三色里按 (d, u, n) 权重混合; d+u+n=1 (内部用 _ec1/_ec2 当临时色) */
+function envTri(out, c, d, u, n) {
+  return out.setHex(c[0]).multiplyScalar(d).add(_ec1.setHex(c[1]).multiplyScalar(u)).add(_ec2.setHex(c[2]).multiplyScalar(n));
+}
+/** 再往雨 / 雪 两套色里按 rainK / snowK 靠 (临时色用 _ec5, 所以 out 传 _ec3 也不会串) */
+function envTriW(out, base, rain, snow, d, u, n, rk, sk) {
+  envTri(out, base, d, u, n);
+  if (rk > 0.0005) out.lerp(envTri(_ec5, rain, d, u, n), rk);
+  if (sk > 0.0005) out.lerp(envTri(_ec5, snow, d, u, n), sk);
+  return out;
+}
+
+/** 把当前 env 的数值写到天空 / 雾 / 灯光 / 云 / 材质 / 粒子开关上 (数值没变就直接返回) */
+function envApply() {
+  if (!env.refs) return;
+  const dK = env.dayK, rk = env.rainK, sk = env.snowK, ck = env.coverK;
+  const sig = dK.toFixed(4) + '|' + rk.toFixed(4) + '|' + sk.toFixed(4) + '|' + ck.toFixed(4);
+  if (sig === env.sig) return;
+  env.sig = sig;
+  const R = env.refs;
+  // 三个权重: 夜 n / 黄昏黎明 u / 白天 d (dK=0→n=1, dK=0.5→u=1, dK=1→d=1)
+  const d = Math.max(0, 2 * dK - 1), n = Math.max(0, 1 - 2 * dK), u = 1 - d - n;
+  const P = ENV_PAL;
+
+  // 天空 + 雾
+  envTriW(_ec3, P.sky, P.skyRain, P.skySnow, d, u, n, rk, sk);
+  scene.background.copy(_ec3);
+  scene.fog.color.copy(_ec3);
+  scene.fog.near = 58 - 22 * rk - 12 * sk;
+  scene.fog.far = 135 - 46 * rk - 34 * sk + 30 * n;          // 夜里远一点也无所谓
+
+  // 两盏灯: 半球光 (环境) + 平行光 (太阳 / 夜里的月光)
+  envTriW(hemi.color, P.hemiSky, P.hemiSky, P.hemiSky, d, u, n, rk, sk);
+  envTriW(hemi.groundColor, P.hemiGnd, P.hemiGnd, P.hemiGnd, d, u, n, rk, sk);
+  hemi.intensity = (1.55 * d + 1.05 * u + 0.62 * n) * (1 - 0.34 * rk) * (1 - 0.18 * sk);
+  envTriW(sun.color, P.sun, P.sunRain, P.sunSnow, d, u, n, rk, sk);
+  sun.intensity = (2.3 * d + 1.35 * u + 0.55 * n) * (1 - 0.68 * rk) * (1 - 0.5 * sk);
+
+  // 云: 颜色 + 自发光 (夜里的云是暗的, 不能一直白着)
+  if (skyRefs.cloudsMat) {
+    envTriW(skyRefs.cloudsMat.color, P.cloud, P.cloudRain, P.cloudSnow, d, u, n, rk, sk);
+    envTriW(skyRefs.cloudsMat.emissive, P.cloudEm, P.cloudEmRain, P.cloudEmSnow, d, u, n, rk, sk);
+    skyRefs.cloudsMat.emissiveIntensity = 0.25 * d + 0.3 * u + 0.55 * n;
+  }
+  // 地面 / 远山 / 路边奶油 / 招牌 / 人物: 统一的明暗色调 (garden 夜景那种压暗法)
+  //   0.2.18: 积雪盖上来以后 (ck→1) 草地/远山/花边/路 也往雪色靠, 不然雪层边缘会跟绿草地接得生硬
+  if (skyRefs.groundMat) envTriW(skyRefs.groundMat.color, P.ground, P.ground, P.groundSnow, d, u, n, rk, sk * ck);
+  if (skyRefs.hillMat) envTriW(skyRefs.hillMat.color, P.hill, P.hill, P.hillSnow, d, u, n, rk, sk * ck);
+  if (skyRefs.puffsMat) envTriW(skyRefs.puffsMat.color, P.puff, P.puff, P.puffSnow, d, u, n, rk, sk * ck);
+  if (skyRefs.roadMat) envTriW(skyRefs.roadMat.color, P.road, P.road, P.roadSnow, d, u, n, rk, sk * ck);
+  if (skyRefs.snowMat) {
+    envTriW(skyRefs.snowMat.color, P.snowCap, P.snowCap, P.snowCap, d, u, n, rk, 0);
+    skyRefs.snowMat.opacity = 0.93 * ck;
+    skyRefs.snowCap.visible = ck > 0.004;      // ⚠️ 要设网格的 visible, 材质上那个 renderer 不看
+  }
+  for (const m of plaqueFaceMats) envTriW(m.color, P.plaque, P.plaque, P.plaque, d, u, n, rk, sk);
+  for (const a of actors) envTriW(a.sprite.material.color, P.actor, P.actor, P.actor, d, u, n, rk, sk);
+
+  // 窗面: 入夜亮暖灯
+  bakedMats.glow.emissiveIntensity = P.glow[0] * d + P.glow[1] * u + P.glow[2] * n;
+
+  // 天体: 太阳 (白天 / 黄昏, 雨雪天被云挡住) / 月亮 (夜里) / 星星 (夜里才出来)
+  if (R.sunSprite) {
+    const vis = d + u * 0.9;
+    R.sunSprite.material.opacity = Math.min(1, vis) * (1 - 0.85 * rk) * (1 - 0.8 * sk);
+    R.sunSprite.visible = R.sunSprite.material.opacity > 0.02;
+  }
+  if (R.moonSprite) {
+    const vis = n + u * 0.35;
+    R.moonSprite.material.opacity = Math.min(1, vis) * (1 - 0.8 * rk) * (1 - 0.6 * sk);
+    R.moonSprite.visible = R.moonSprite.material.opacity > 0.02;
+  }
+  if (R.stars) {
+    R.stars.material.opacity = n * (1 - 0.82 * rk) * (1 - 0.62 * sk) + u * 0.12;
+    R.stars.visible = R.stars.material.opacity > 0.02;
+  }
+
+  // 雨 / 雪 粒子开关 (晴天两边都 visible=false → 一个 draw call 都不花)
+  if (R.rain) { R.rain.pts.visible = rk > 0.01; R.rain.pts.material.opacity = 0.5 * rk; }
+  if (R.snow) { R.snow.pts.visible = sk > 0.01; R.snow.pts.material.opacity = 0.95 * sk; }
+}
+
+function envSnap() {
+  env.dayK = env.targetDay;
+  env.rainK = env.targetWeather === 'rain' ? 1 : 0;
+  env.snowK = env.targetWeather === 'snow' ? 1 : 0;
+  env.coverK = env.snowK;
+  env.weather = env.targetWeather;
+  env.sig = '';
+  envApply();
+}
+
+function envUpdate(dt) {
+  const now = performance.now();
+  if (env.lastCheck < 0 || now - env.lastCheck > 5000) { env.lastCheck = now; envRead(); }
+  const k = 1 - Math.exp(-dt * 0.42);       // 雨 / 雪 / 昼夜过渡大约 5~9 秒走完
+  env.dayK += (env.targetDay - env.dayK) * k;
+  env.rainK += ((env.targetWeather === 'rain' ? 1 : 0) - env.rainK) * k;
+  env.snowK += ((env.targetWeather === 'snow' ? 1 : 0) - env.snowK) * k;
+  if (Math.abs(env.dayK - env.targetDay) < 0.0015) env.dayK = env.targetDay;
+  if (Math.abs(env.rainK - (env.targetWeather === 'rain' ? 1 : 0)) < 0.0015) env.rainK = env.targetWeather === 'rain' ? 1 : 0;
+  if (Math.abs(env.snowK - (env.targetWeather === 'snow' ? 1 : 0)) < 0.0015) env.snowK = env.targetWeather === 'snow' ? 1 : 0;
+  // 地面积雪: 下着雪时慢慢铺 (约 25 秒铺到 9 成), 雪停后化得更慢 (约 70 秒) —— 不会雪一停地立刻就绿回来
+  const ckTarget = env.targetWeather === 'snow' ? 1 : 0;
+  env.coverK += (ckTarget - env.coverK) * (1 - Math.exp(-dt * (ckTarget > env.coverK ? 0.14 : 0.05)));
+  if (Math.abs(env.coverK - ckTarget) < 0.0015) env.coverK = ckTarget;
+  env.weather = env.rainK > 0.5 ? 'rain' : env.snowK > 0.5 ? 'snow' : 'sunny';
+  envApply();
+}
+
+// ---- 天空里的太阳 / 月亮 / 星星 (各 1 个 draw call; 晴天白天只有太阳这 1 个, 夜里是月亮 + 星星)
+function envRadialTex(size, stops, streak) {
+  const c = document.createElement('canvas');
+  const t2 = new THREE.CanvasTexture(c);
+  t2.colorSpace = THREE.SRGBColorSpace;
+  if (streak) {
+    // 0.2.18: 雨丝贴图固定 64×256 高分辨率 —— 之前 16px 宽的贴图里 2~3px 的线被拉大就糊成一指宽的白条;
+    //   现在中间一条只有画面宽 ~7% 的细亮线 (64px 里约 4.5px), 两侧几乎没有晕, 上下两头淡出 → 细长雨丝
+    const W = 64, H = 256, cx = W / 2, half = W * 0.035;
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const gx = g.createLinearGradient(cx - half, 0, cx + half, 0);
+    gx.addColorStop(0, 'rgba(214,232,255,0)'); gx.addColorStop(0.5, 'rgba(228,240,255,1)'); gx.addColorStop(1, 'rgba(214,232,255,0)');
+    g.fillStyle = gx; g.fillRect(cx - half, 0, half * 2, H);
+    const gy = g.createLinearGradient(0, 0, 0, H);
+    gy.addColorStop(0, 'rgba(0,0,0,1)'); gy.addColorStop(0.12, 'rgba(0,0,0,0.1)'); gy.addColorStop(0.88, 'rgba(0,0,0,0.1)'); gy.addColorStop(1, 'rgba(0,0,0,1)');
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = gy; g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'source-over';
+    t2.needsUpdate = true;
+    return t2;
+  }
+  c.width = size; c.height = size;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  for (const [o, col] of stops) gr.addColorStop(o, col);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, size, size);
+  t2.needsUpdate = true;
+  return t2;
+}
+
+/** 0.2.18: 经典六角雪花贴图 (128×128) —— 6 根主枝 + 每根两对 60° 分叉 + 中心小六边形;
+ *  先画一圈柔光再画清晰的枝 (远处缩成白点, 近处能看出 ❄ 的样子) */
+function envSnowflakeTex() {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  const R = S * 0.44;
+  const draw = (lw, blur, alpha) => {
+    g.save();
+    g.translate(S / 2, S / 2);
+    g.strokeStyle = 'rgba(255,255,255,' + alpha + ')';
+    g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.shadowColor = 'rgba(222,236,255,' + alpha + ')'; g.shadowBlur = blur;
+    for (let i = 0; i < 6; i++) {
+      g.save();
+      g.rotate((i * Math.PI) / 3);
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -R); g.stroke();                       // 主枝
+      for (const [t, l] of [[0.5, 0.34], [0.76, 0.22]]) {                              // 两对分叉
+        const by = -R * t, dx = Math.sin(Math.PI / 3) * R * l, dy = Math.cos(Math.PI / 3) * R * l;
+        g.beginPath(); g.moveTo(0, by); g.lineTo(dx, by - dy); g.stroke();
+        g.beginPath(); g.moveTo(0, by); g.lineTo(-dx, by - dy); g.stroke();
+      }
+      g.restore();
+    }
+    g.beginPath();                                                                     // 中心小六边形
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3, x = Math.cos(a) * R * 0.15, y = Math.sin(a) * R * 0.15;
+      if (i) g.lineTo(x, y); else g.moveTo(x, y);
+    }
+    g.closePath(); g.stroke();
+    g.restore();
+  };
+  draw(8, 9, 0.4);     // 柔光 (像化开一点的雪)
+  draw(4.5, 0, 1);     // 清晰的六角雪花
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function envMakeSky() {
+  const R = env.refs = { sunSprite: null, moonSprite: null, stars: null, rain: null, snow: null };
+  const mkSprite = (scale, stops, tint) => {
+    const m = new THREE.SpriteMaterial({
+      map: envRadialTex(128, stops, false), transparent: true, depthWrite: false, fog: false, color: tint,
+    });
+    const s = new THREE.Sprite(m);
+    s.scale.setScalar(scale);
+    s.renderOrder = -5;
+    return s;
+  };
+  // 太阳: 亮黄白 + 两圈光晕 (白天挂在西南方天上, 跟 sun 灯的方向大致一致)
+  R.sunSprite = mkSprite(46, [[0, 'rgba(255,255,240,1)'], [0.16, 'rgba(255,246,200,1)'], [0.3, 'rgba(255,226,150,0.55)'], [0.62, 'rgba(255,214,140,0.14)'], [1, 'rgba(255,214,140,0)']], 0xffffff);
+  R.sunSprite.position.set(120, 132, 92);
+  scene.add(R.sunSprite);
+  // 月亮: 淡蓝白的圆盘 + 冷晕 (夜里挂在东北方)
+  R.moonSprite = mkSprite(30, [[0, 'rgba(250,252,255,1)'], [0.19, 'rgba(240,246,255,1)'], [0.23, 'rgba(190,210,255,0.42)'], [0.55, 'rgba(150,180,255,0.12)'], [1, 'rgba(150,180,255,0)']], 0xffffff);
+  R.moonSprite.position.set(-96, 118, -128);
+  scene.add(R.moonSprite);
+
+  // 星星: 220 颗小点撒在上半球 (半径 200 的球壳上) —— 1 个 Points
+  const NS = 220;
+  const sp = new Float32Array(NS * 3);
+  let ss = 987654321;
+  const sr = () => (ss = (ss * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  for (let i = 0; i < NS; i++) {
+    const az = sr() * Math.PI * 2, el = 0.08 + sr() * 1.35, rr = 200;
+    sp[i * 3] = Math.cos(el) * Math.cos(az) * rr;
+    sp[i * 3 + 1] = Math.sin(el) * rr;
+    sp[i * 3 + 2] = Math.cos(el) * Math.sin(az) * rr;
+  }
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  R.stars = new THREE.Points(sg, new THREE.PointsMaterial({
+    map: envRadialTex(32, [[0, 'rgba(255,255,255,1)'], [0.4, 'rgba(230,240,255,0.75)'], [1, 'rgba(200,220,255,0)']], false),
+    size: 2.0, sizeAttenuation: true, transparent: true, depthWrite: false, fog: false, opacity: 0, color: 0xffffff,
+  }));
+  R.stars.renderOrder = -6;
+  R.stars.visible = false;
+  scene.add(R.stars);
+}
+
+// ---- 雨 / 雪 粒子 (只在雨 / 雪时显示; 局部坐标绕着自己转, 跟着人走)
+const ENV_FALL_N = 900, ENV_FALL_R = 26, ENV_FALL_H = 24;     // 0.2.19: 640→900 (雨丝收细后补一点密度)
+function envMakeFall(kind) {
+  const pos = new Float32Array(ENV_FALL_N * 3);
+  const seed = new Float32Array(ENV_FALL_N * 3);       // x0, y0, speed(或相位)
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  let s = kind === 'rain' ? 24681357 : 13579246;
+  const fr = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  for (let i = 0; i < ENV_FALL_N; i++) {
+    seed[i * 3] = (fr() * 2 - 1) * ENV_FALL_R;
+    seed[i * 3 + 1] = fr() * ENV_FALL_H;
+    seed[i * 3 + 2] = fr();
+  }
+  const mat = kind === 'rain'
+    ? new THREE.PointsMaterial({
+        map: envRadialTex(16, [], true),
+        size: 0.62, sizeAttenuation: true, transparent: true, depthWrite: false, opacity: 0, color: 0xcfe4ff,
+      })
+    : new THREE.PointsMaterial({
+        map: envSnowflakeTex(),
+        size: 0.36, sizeAttenuation: true, transparent: true, depthWrite: false, opacity: 0, color: 0xffffff,
+      });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+  pts.visible = false;
+  pts.renderOrder = 5;
+  scene.add(pts);
+  return { pts, pos, seed, kind, geometry: geo };
+}
+
+function envInit() {
+  envMakeSky();
+  env.refs.rain = envMakeFall('rain');
+  env.refs.snow = envMakeFall('snow');
+  env.lastCheck = -1e9;
+  envRead();
+  envSnap();
+}
+
+/** 每帧: 雨丝 / 雪花往下落 (只更新正在显示的那种; 晴天这一步直接跳过) */
+function envUpdateFall(dt, t) {
+  const R = env.refs;
+  if (!R) return;
+  const cx = owner ? owner.pos.x : 0, cz = owner ? owner.pos.z : 0;
+  for (const F of [R.rain, R.snow]) {
+    if (!F || !F.pts.visible) continue;
+    const isRain = F.kind === 'rain';
+    const fall = isRain ? 19 : 1.7, drift = isRain ? 2.2 : 0.55, W = ENV_FALL_R * 2, N = ENV_FALL_N;
+    F.pts.position.set(cx, 0, cz);
+    const p = F.pos, sd = F.seed;
+    for (let i = 0; i < N; i++) {
+      const ph = sd[i * 3 + 2];
+      let y = sd[i * 3 + 1] - ((t * (0.8 + ph * 0.4) * fall) % ENV_FALL_H);
+      if (y < 0) y += ENV_FALL_H;
+      let x = sd[i * 3] + (isRain ? t * drift : Math.sin(t * drift + ph * 6.283) * 1.4);
+      x = ((x % W) + W * 1.5) % W - ENV_FALL_R;
+      let z = sd[i * 3 + 1] * 0.37 + (isRain ? 0 : Math.cos(t * drift * 0.8 + ph * 9.1) * 1.1);
+      z = ((z % W) + W * 1.5) % W - ENV_FALL_R;
+      p[i * 3] = x; p[i * 3 + 1] = y; p[i * 3 + 2] = z;
+    }
+    F.geometry.attributes.position.needsUpdate = true;
+  }
+}
+
+/** 调试 / 探针: 固定小时或天气; 传 null / 不传 = 恢复自动 (跟花园小屋同一个时钟 + 自动排班) */
+function envSet(o = {}) {
+  // 传空对象 / null / 不传 = 两项都恢复自动; 只传 hour 就只固定小时, 天气恢复自动 (反过来也一样)
+  if (!o || typeof o !== 'object') o = {};
+  env.hourOverride = (typeof o.hour === 'number' && isFinite(o.hour)) ? ((o.hour % 24) + 24) % 24 : null;
+  env.weatherOverride = (o.weather === 'sunny' || o.weather === 'rain' || o.weather === 'snow') ? o.weather : null;
+  env.lastCheck = -1e9;
+  envRead();
+  if (o.instant) envSnap();
+  return envState();
+}
+
+/** 调试 / 验证: 查某一天 (按本地 21:00 起算) 的降雪 / 下雨排班 —— plan 是 144 个字符 (. 晴 / r 雨 / n 雪) */
+function envPlanAt(ms) {
+  const t = typeof ms === 'number' ? ms : Date.now();
+  const dayStart = envDayStartOf(t), dayNo = envDayNoOf(dayStart);
+  return {
+    ymd: envYmdOf(dayStart),
+    winter: envIsWinterMs(dayStart),
+    spellLeft: envSnowSpellLeft(dayNo, dayStart),
+    plan: envPlanForDay(dayNo, dayStart).map((w) => (w === 'sunny' ? '.' : w === 'rain' ? 'r' : 'n')).join(''),
+  };
+}
+
+function envState() {
+  return {
+    hour: +env.hour.toFixed(2),
+    day: +env.dayK.toFixed(3),
+    night: env.dayK < 0.5,
+    weather: env.weather,
+    targetWeather: env.targetWeather,
+    rain: +env.rainK.toFixed(2),
+    snow: +env.snowK.toFixed(2),
+    cover: +env.coverK.toFixed(2),
+    hourOverride: env.hourOverride,
+    weatherOverride: env.weatherOverride,
+    sky: '#' + scene.background.getHexString(),
+    sunIntensity: +sun.intensity.toFixed(2),
+    hemiIntensity: +hemi.intensity.toFixed(2),
+    fog: [Math.round(scene.fog.near), Math.round(scene.fog.far)],
+  };
+}
+
 // ---------------------------------------------------------------- 启动
 
 const clock = new THREE.Clock();
@@ -3025,6 +3613,8 @@ function frame() {
   for (const a of actors) stepActor(a, dt);
   for (const a of actors) animateActor(a, dt);
   updateFlow(dt, elapsed);
+  // 0.2.18: 昼夜 + 天气 (收起来只跑逻辑时跳过 —— 看不到, 省 CPU; 摆回用户面前第一帧再追上)
+  if (!hostHidden) { envUpdate(dt); envUpdateFall(dt, elapsed); }
   updateCamera(dt);
   updateBubbles();
   updatePetZone();
@@ -3056,8 +3646,10 @@ async function start() {
   buildFountain();
   buildProps();
   bakeAll();
+  envInit();                      // 0.2.18: 昼夜 + 天气 —— 先摆到"现在"该有的样子 (跟花园小屋同一个钟)
 
   await loadCharacters();
+  env.sig = ''; envApply();       // 人物 sprite 不吃灯光, 也要跟着入夜压暗
   buildPetZone();                 // 点猫 = 跟它说话 (2026-12-28)
   for (const a of actors) animateActor(a, 0);
   updateCamera(0.016);
@@ -3089,6 +3681,8 @@ window.__town = {
   focusPetChat,
   /** 探针用: 手动停 / 恢复渲染循环 (跟「被沙盒盖住」走的是同一对函数) */
   suspend, resume,
+  /** 0.2.18: 昼夜 + 天气 (只读状态 / 调试固定时间或天气) */
+  env: envState, setEnv: envSet, envPlanAt,
   /** 探针用: 现在算不算被别的 iframe 盖住 */
   coveredByOtherFrame,
   /** 探针 / 调试: 走一遍命令通道 (跟宿主转发进来的是同一条路) */
@@ -3144,6 +3738,8 @@ window.__town = {
       overrides: overrideUrls.size,
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
+      /** 0.2.18: 当前昼夜 / 天气 (hour 小时, day 1=白天 0=夜, weather sunny/rain/snow) */
+      env: envState(),
       /** 渲染了多少帧 (探针用: 停了就冻结) */
       frames: frameCount,
       /** 猫在哪儿 + 点猫热点的位置 (探针用) */
