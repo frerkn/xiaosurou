@@ -140,8 +140,40 @@
     turnReject: null,
     turnTimer: null,
     idleTimer: null,
-    createdPrompt: ''
+    createdPrompt: '',
+    // 🔴 2026-12-30: 影院 (iframe) 正占着 Live 连接位?
+    //   影院跑在 cinema-sandbox iframe 里, 跟宿主不是同一个 window ——
+    //   宿主这边的 window.CinemaLive 是另一份实例 (主聊天页面自己也加载了
+    //   cinema-live.js), 读它永远读不到 iframe 那边的状态。
+    //   → 影院连上/断开时 postMessage 告诉宿主, 这里记下来。
+    cinemaLiveBusy: false
   };
+
+  // ---------- 跟影院 iframe 对话 (Live 连接位) ----------
+  // 影院连 Live 之前会发 cinema:needLiveSlot → 宿主把主聊天这条关掉, 把名额让出来。
+  // 影院连上/断开会发 cinema:liveBusy → 宿主知道该不该让路。
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('message', function (e) {
+      var d = (e && e.data) || {};
+      if (!d || typeof d.type !== 'string') return;
+      if (d.type === 'cinema:liveBusy') {
+        S.cinemaLiveBusy = !!d.busy;
+        log('影院' + (d.busy ? '正占着' : '不占着') + ' Live 连接位');
+        return;
+      }
+      if (d.type === 'cinema:needLiveSlot') {
+        if (S.client && S.client.isReady && S.client.isReady()) {
+          log('影院要连接位 → 把主聊天这条 Live 关掉');
+          closeSession('影院要连接位');
+        }
+        try {
+          if (e.source && e.source.postMessage) {
+            e.source.postMessage({ type: 'cinema:liveSlotFreed' }, '*');
+          }
+        } catch (err) { /* 回不回无所谓 */ }
+      }
+    });
+  }
 
   function promptSignature(prompt) {
     var s = String(prompt || '');
@@ -173,6 +205,7 @@
 
   function closeSession(reason) {
     if (S.turnTimer) { clearTimeout(S.turnTimer); S.turnTimer = null; }
+    if (S.firstByteTimer) { clearTimeout(S.firstByteTimer); S.firstByteTimer = null; }
     if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = null; }
     if (S.turnReject) {
       var rej = S.turnReject;
@@ -214,6 +247,15 @@
     client.onModelText = function (text, isFinal) {
       var t = String(text == null ? '' : text);
       if (!t) return;
+      // 🔴 2026-12-30 (用户实测「Live 一点都连不上」的真凶之二):
+      //   第一个字到了 → 记下时间, 并把「首字超时」那个计时器撤掉。
+      //   以前 S._firstAt 从来没被赋值过 → 30 秒到了必定 reject,
+      //   哪怕模型已经一个字一个字在吐了 (慢一点的模型必中)。
+      //   → 表现就是"每一轮都在 30 秒处被掐掉", 用户看着像连不上。
+      if (!S._firstAt) {
+        S._firstAt = Date.now();
+        if (S.firstByteTimer) { clearTimeout(S.firstByteTimer); S.firstByteTimer = null; }
+      }
       // Live 的 outputTranscription 有时给增量, 有时给"到目前为止的全文"。
       // 判据: 新文本以上一次为准的前缀且更长 = 全文 → 替换; 否则 = 增量 → 追加。
       if (S.lastChunk && t.length >= S.lastChunk.length && t.slice(0, S.lastChunk.length) === S.lastChunk) {
@@ -332,11 +374,12 @@
 
   async function ensureSession(chatId, systemPrompt, keys, signal) {
     // 影院正连着 Live 就别去抢 —— 同一把 Key 同时只能一条连接, 抢了是两边都连不上。
-    // (只读它一个 isReady(), 不碰影院那套代码)
-    var cinemaBusy = false;
+    // (① 宿主自己这份 window.CinemaLive —— 主聊天页面也加载了 cinema-live.js)
+    // (② 影院 iframe 那边 postMessage 报过来的状态 —— 真正连着的是 iframe 那份)
+    var cinemaBusy = !!S.cinemaLiveBusy;
     try {
       if (window.CinemaLive && typeof window.CinemaLive.isReady === 'function') {
-        cinemaBusy = !!window.CinemaLive.isReady();
+        cinemaBusy = cinemaBusy || !!window.CinemaLive.isReady();
       }
     } catch (e) { /* 读不到就当没占用 */ }
     if (cinemaBusy) throw new Error('影院正连着 Live (同一把 Key 只能挂一条连接)');
@@ -510,6 +553,17 @@
    *   onDelta      function      每收到一段字就调 (已经累计好的全文)
    * @returns {Promise<string>}
    */
+  /**
+   * 记一次结果 (成功/失败), 并刷新设置页那行「当前状态」。
+   * 以前这个记账散在 streamTurn 的两行里, 其中一行用了没定义的 t0 (见下面注释)。
+   */
+  function recordResult(okFlag, err, t0, text) {
+    S.lastResult = okFlag
+      ? { ok: true, ms: Math.max(0, Date.now() - t0), chars: String(text || '').length }
+      : { ok: false, error: (err && err.message) || '未知错误', ms: Math.max(0, Date.now() - t0) };
+    try { syncUI(); } catch (e) { /* noop */ }
+  }
+
   async function streamTurn(p) {
     p = p || {};
     var chatId = String(p.chatId || '');
@@ -517,6 +571,14 @@
     var messages = Array.isArray(p.messages) ? p.messages : [];
     var signal = p.signal || null;
     var imageDataUrl = String(p.image || '');   // data:image/jpeg;base64,.... (小屋那一轮才有)
+    // 🔴 2026-12-30 (用户实测「Live 一点都连不上」的真凶之一):
+    //   这个 t0 以前【只】在 testConnection() 里有声明, streamTurn() 里根本没定义 ——
+    //   而本文件是 'use strict' → 读到未声明的 t0 直接抛 ReferenceError。
+    //   于是【每一轮】跑到最后记账那行都会炸:
+    //     · 成功的那轮 → ReferenceError 冒到 ai-response.js → 被当成失败 → 回退老路
+    //       → 用户看着像"Live 一次都没成功过"(其实连上了、也回话了, 只是最后被扔了)
+    //     · 失败的那轮 → 真原因被 "t0 is not defined" 吃掉, 设置页也显示不出原因
+    var t0 = Date.now();
     S.onDelta = typeof p.onDelta === 'function' ? p.onDelta : null;
 
     if (!isEnabled()) throw new Error('Live 开关没开');
@@ -527,8 +589,6 @@
     if (!keys.length) {
       throw new Error('没有可用的谷歌 Key —— 在设置里「实时聊天」那一栏填一把 AIza 开头的谷歌 Key');
     }
-
-    var client = await ensureSession(chatId, systemPrompt, keys, signal);
 
     // 顺序很重要 (官方保证按序处理): 画面 → 新设定 → 本轮发言
     var last = messages[messages.length - 1] || {};
@@ -549,7 +609,7 @@
       return [{ role: 'user', parts: [{ text: lastText || '(继续)' }] }];
     }
 
-    function sendTurn() {
+    function sendTurn(c) {
       S.acc = '';
       S.lastChunk = '';
       S._firstAt = 0;
@@ -557,12 +617,12 @@
 
       // ⚠️ 顺序很关键: 先把"等回复"的回调登记好, 再去发图/推设定/发本轮。
       //    否则 contextUpdate 如果让服务端立刻掐连接, 那个错误会抢在登记之前到,
-      //    没人接 → 这一轮就干等到 150 秒超时。
-      return waitForTurn(client, function () {
-        if (imageDataUrl) sendImage(client, imageDataUrl);
+      //    没人接 → 这一轮就干等到 60 秒超时。
+      return waitForTurn(c, function () {
+        if (imageDataUrl) sendImage(c, imageDataUrl);
         usedCtx = false;
         if (S.needCtxUpdate && !S.ctxUpdateBroken) {
-          sendContextUpdate(client, systemPrompt);
+          sendContextUpdate(c, systemPrompt);
           S.needCtxUpdate = false;
           usedCtx = true;
         }
@@ -570,28 +630,37 @@
       }, signal);
     }
 
-    return sendTurn().catch(function (err) {
-      // 🔴 推完 contextUpdate 紧接着这一轮就挂 —— 高度怀疑是 contextUpdate 把连接弄断了。
-      //    处理: 这个页面里不再推它(重连时 setup 里就带着最新设定, 不需要推), 重连重试这一轮。
-      if (usedCtx && attempt === 0) {
-        attempt = 1;
-        S.ctxUpdateBroken = true;
-        logWarn('推了 contextUpdate 之后这轮失败 (' + (err && err.message) + ') → 停用它, 重连重试');
-        try { closeSession('contextUpdate 失败'); } catch (e) { /* noop */ }
-        return ensureSession(chatId, systemPrompt, keys, signal).then(function (c2) {
-          client = c2;
-          return sendTurn();
-        });
-      }
-      // 连接级别的问题 → 下次重开, 别留着半死不活的会话
-      if (/断开|超时|连接|setup|goAway/i.test(String(err && err.message))) closeSession('出错过');
-      S.lastResult = { ok: false, error: (err && err.message) || '未知错误', ms: Date.now() - t0 };
-      throw err;
-    }).then(function (text) {
+    try {
+      var client = await ensureSession(chatId, systemPrompt, keys, signal);
+
+      var text = await sendTurn(client).catch(function (err) {
+        // 🔴 推完 contextUpdate 紧接着这一轮就挂 —— 高度怀疑是 contextUpdate 把连接弄断了。
+        //    处理: 这个页面里不再推它(重连时 setup 里就带着最新设定, 不需要推), 重连重试这一轮。
+        if (usedCtx && attempt === 0) {
+          attempt = 1;
+          S.ctxUpdateBroken = true;
+          logWarn('推了 contextUpdate 之后这轮失败 (' + (err && err.message) + ') → 停用它, 重连重试');
+          try { closeSession('contextUpdate 失败'); } catch (e) { /* noop */ }
+          return ensureSession(chatId, systemPrompt, keys, signal).then(function (c2) {
+            return sendTurn(c2);
+          });
+        }
+        throw err;
+      });
+
       touchIdle();
-      S.lastResult = { ok: true, ms: Date.now() - t0, chars: String(text || '').length };
+      recordResult(true, null, t0, text);
       return text;
-    });
+    } catch (err) {
+      // 🔴 2026-12-30 (用户实测「影院播放也连不上了」的真凶):
+      //   以前只有错误文案命中 /断开|超时|连接|setup|goAway/ 才关会话,
+      //   像"这一轮一个字都没吐"这种不命中 → 会话一直挂着,
+      //   【占着这把 Key 的并发名额】→ 影院那边就再也连不上 (两边抢同一个位置)。
+      //   现在: 任何失败都关掉。存档点 (resumeHandle) 留着, 下一轮重连还能接着聊。
+      recordResult(false, err, t0);
+      try { closeSession('这一轮失败'); } catch (e) { /* noop */ }
+      throw err;
+    }
   }
 
   /**
@@ -627,7 +696,9 @@
       }, TURN_TIMEOUT_MS);
 
       // 2026-12-30: 首字超时 —— Live 卡住时 30 秒就回退，别让用户干等。
-      //   第一个字到了会由 wireClient 清掉这个计时器。
+      //   第一个字到了会由 wireClient.onModelText 记下时间并把这个计时器撤掉
+      //   (以前 S._firstAt 从来没被赋值 → 这个计时器必定在 30 秒处 reject,
+      //    哪怕模型已经在慢慢吐字 → 每一轮都被误判成"卡住")。
       S.firstByteTimer = setTimeout(function () {
         if (!S._firstAt) {
           done(reject, new Error('Live ' + Math.round(FIRST_BYTE_TIMEOUT_MS / 1000) + ' 秒没出第一个字'));
@@ -673,6 +744,7 @@
       var hasKey = !!String(config.apiKey || '').trim();
       if (!config.enabled) desc.textContent = '当前: 关着，主聊天走原来的路。';
       else if (!hasKey) desc.textContent = '当前: 开着，但没填 Live 专用 Key —— 只能用主 API / 谷歌池里的；你的主 API 是中转站、池也关着的话会一直回老路。';
+      else if (S.cinemaLiveBusy) desc.textContent = '当前: 开着，但影院正占着 Live 连接位（同一把 Key 一次只能挂一条）—— 主聊天这会儿会直接回老路。';
       else desc.textContent = '当前: 开着，用你填的那把谷歌 Key 连 Live。';
 
       // 最近一次真实对话的结果（成功/失败都记），方便直接看卡在哪

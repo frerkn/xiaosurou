@@ -6478,7 +6478,29 @@
 //     相机比画布小只映射到相机那块 / 头在脚上方。
 //   ?v= bump: room-speech-dom.js 1.0.2→1.0.3。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.419.0';
+// v0.2.420.0 (2026-12-30): 主聊天 Live「一点都连不上」+ 设置区排版竖排（用户:「还有这个live 也一点都连不上了，
+//   关键是这个排版啊，竖起的，整得稀碎，话说你昨天改我影院那个live没？怎么现在影院播放也连不上了？网是通的啊」）。
+//   · 🔴 真凶 ①: modules/live-chat.js 的 streamTurn() 里 t0 【根本没声明】(只在 testConnection() 里有),
+//     而文件是 'use strict' → 每轮跑到最后记账那行都抛 ReferenceError:
+//       成功的那轮 → 冒到 ai-response.js 被当成失败 → 自动回老路 → 用户看着像"Live 从没成功过"
+//       (其实连上了、也回话了, 只是最后被扔了); 失败的那轮 → 真原因被 "t0 is not defined" 吃掉。
+//     → 补上 `var t0 = Date.now();`。
+//   · 🔴 真凶 ②: S._firstAt 从来没被赋值 → 30 秒首字超时必定误杀 (哪怕模型已经在吐字)。
+//     → onModelText 里第一次收到字就记时间 + 撤掉那个计时器。
+//   · 🔴 真凶 ③: 一轮失败后只有错误文案命中 /断开|超时|连接|setup|goAway/ 才关会话,
+//     "这一轮一个字都没吐"这种不命中 → 会话一直挂着【占着这把 Key 的并发名额】→ 影院再也连不上。
+//     → 任何失败都关掉会话 (存档点留着, 下一轮重连还能接着聊)。
+//   · 🔴 影院那边: 影院跑在 iframe 里, 跟宿主不是一个 window, 原来两边谁都不知道对方占没占位。
+//     → 加 postMessage 双向通道: 影院要连之前发 cinema:needLiveSlot (宿主把主聊天那条关掉, 影院优先),
+//       影院连上/断开发 cinema:liveBusy (宿主知道该不该让路)。
+//   · 设置区排版: features-1.css 的 .settings-item 带 flex-direction:row !important (行内 style 干不过它),
+//     Live 那几行有 2~4 个子元素 → 被挤成一行 → 文字块压到一字宽 → 中文一行一个字 = 用户说的"竖着的、稀碎"。
+//     → #live-chat-section 定向: 开关那行保持左右两列, 其余竖排; 说明文字 word-break 正常。
+//   · ?v= bump: live-chat 1.0.5→1.0.6、cinema-live 2.5.3→2.5.4、features-1.css 0.0.45→0.0.46。
+//   · 新探针: tests/live-chat-turn.test.cjs 26/26。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 不带 ?v= (cache-first)。
+//
+const CACHE_VERSION = 'v0.2.420.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -3937,8 +3937,52 @@
   // 启用 / 停用
   // 迁移自旧文件 :917-1080
   // ============================================================
+  // ============================================================
+  // 跟宿主 (主聊天页面) 同步 Live 连接位 (2026-12-30)
+  //
+  // 背景: 影院跑在 iframe (cinema-sandbox) 里, 跟宿主不是同一个 window。
+  //   同一把 Google Key 同一时间只能挂一条 Live 连接, 两边撞上时:
+  //     · 浏览器只给一句 "WebSocket 连接错误" (不给原因) → 用户完全看不懂
+  //     · 主聊天那边根本不知道影院正连着 → 白白去抢, 抢不到就超时
+  //   所以两个方向都要说一声:
+  //     ① 影院要连之前 → 跟宿主要连接位 (宿主把主聊天那条关掉)
+  //     ② 影院连上/断开 → 告诉宿主"我占着 / 我不占着"
+  // ============================================================
+
+  /** 跟宿主要 Live 连接位。@returns {boolean} true = 宿主那边占着, 要等它让出来 */
+  function requestHostLiveSlot() {
+    try {
+      var host = window.parent;
+      if (!host || host === window) return false;     // 不是 iframe (单独开的那页)
+      var live = host.LiveChat;
+      if (live && typeof live.isConnected === 'function' && live.isConnected()) {
+        log('主聊天正占着 Live 连接位 —— 先把它断开');
+        appendSystemLine('ℹ 主聊天正占着 Live 连接位, 已先把它断开 (同一把 Key 一次只能挂一条连接)');
+        try { live.closeSession('影院要连接位'); } catch (e) { /* noop */ }
+        return true;
+      }
+      // 拿不到对象就问一声 (宿主那边会处理 cinema:needLiveSlot)
+      try { host.postMessage({ type: 'cinema:needLiveSlot' }, '*'); } catch (e2) { /* noop */ }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** 告诉宿主: 影院这边现在占着 / 不占着 Live 连接位 */
+  function notifyHostLiveBusy(busy) {
+    try {
+      var host = window.parent;
+      if (!host || host === window) return;
+      host.postMessage({ type: 'cinema:liveBusy', busy: !!busy }, '*');
+    } catch (e) { /* noop */ }
+  }
+
   function onClientState(state, detail) {
     renderStatus(state, detail);
+    // 🔴 2026-12-30: 把连接位状态同步给宿主, 主聊天才知道该不该让路。
+    if (state === 'ready') notifyHostLiveBusy(true);
+    else if (state === 'closed' || state === 'error') notifyHostLiveBusy(false);
     if (state === 'connected' || state === 'ready') S.connectedAt = Date.now();
     if (state === 'ready') {
       if (!flapLast) clearRetry();
@@ -4020,6 +4064,16 @@
     var chatForPrompt = getCurrentChat();
     if (chatForPrompt && !watchSession.chatId) newWatchSession(chatForPrompt.id);
 
+    // 🔴 2026-12-30 (用户实测「现在影院播放也连不上了」):
+    //   主聊天那套 Live (modules/live-chat.js) 跟影院用的是同一把 Key 时,
+    //   同一时间只能挂一条 Live 连接。主聊天那条还挂着 → 影院这次握手直接被拒,
+    //   而浏览器的 WebSocket error 事件【不给任何原因】→ 用户只看到
+    //   "WebSocket 连接错误", 完全不知道是被谁挤掉的。
+    //   → 影院优先: 连之前先把主聊天那条 Live 关掉, 把连接位要回来。
+    //   影院跑在 iframe 里, 跟宿主不是一个 window → 靠 postMessage 说话
+    //   (同源时也能直接拿到 host.LiveChat, 两条路都留着)。
+    var needWait = requestHostLiveSlot();
+
     S.client = new window.LiveClient({
       apiKey: apiKey,
       systemPrompt: buildSystemPrompt(chatForPrompt),
@@ -4063,62 +4117,74 @@
 
     log('开始连接 Gemini Live');
 
-    return S.client.connect()
-      .then(function () {
-        return new Promise(function (resolve) {
-          var waited = 0;
-          var iv = setInterval(function () {
-            waited += 200;
-            if (S.client && S.client.isReady()) {
-              clearInterval(iv);
-              startFrameLoop();
-              resolve(true);
-            } else if (waited > 20000) {
-              clearInterval(iv);
-              log('等 setupComplete 超时 20s');
-              // 拿旧存档点续不上 → 把它扔掉, 下次从全新会话开始。
-              // 废掉的 handle 会让服务端一收到 setup 就关连接, 症状是"连上秒断"。
-              if (savedHandle) {
-                saveHandle(null);
-                // ⚠️ 2026-10-16: 光删 localStorage 没用 —— 客户端对象里那个
-                //   _resumeHandle 还留着, 下次重连照样拿废的去续。一起清。
-                try { S.client.setResumeHandle(null); } catch (e) { /* noop */ }
-                log('⚠️ 存档点续不上, 已清除, 下次用全新会话');
+    // 从主聊天那边把连接位要过来了 → 等一下再连。
+    //   服务端释放名额要一点时间, 立刻连回来会再撞一次并发 (跟 borrowMainSlot
+    //   里那个 800ms 是同一个原因)。
+    var startConnect = function () {
+      return S.client.connect()
+        .then(function () {
+          return new Promise(function (resolve) {
+            var waited = 0;
+            var iv = setInterval(function () {
+              waited += 200;
+              if (S.client && S.client.isReady()) {
+                clearInterval(iv);
+                startFrameLoop();
+                resolve(true);
+              } else if (waited > 20000) {
+                clearInterval(iv);
+                log('等 setupComplete 超时 20s');
+                // 拿旧存档点续不上 → 把它扔掉, 下次从全新会话开始。
+                // 废掉的 handle 会让服务端一收到 setup 就关连接, 症状是"连上秒断"。
+                if (savedHandle) {
+                  saveHandle(null);
+                  // ⚠️ 2026-10-16: 光删 localStorage 没用 —— 客户端对象里那个
+                  //   _resumeHandle 还留着, 下次重连照样拿废的去续。一起清。
+                  try { S.client.setResumeHandle(null); } catch (e) { /* noop */ }
+                  log('⚠️ 存档点续不上, 已清除, 下次用全新会话');
+                }
+                appendSystemLine('⚠️ 等待 Gemini 初始化超时（20s）。已重置存档点，正在重连…');
+                // 🔴 原来这里只 resolve(false) 就结束了 —— 而调用方 autoConnect 根本不看
+                //   返回值, 于是"把废 handle 清干净"做完了, 却【没有任何人再发起下一次连接】,
+                //   连接就死在这儿了 (用户实测"整死连不上模型")。这里主动排一次重连。
+                scheduleReconnect('等待 Gemini 初始化超时');
+                resolve(false);
+              } else if (S.client && (S.client.state === 'error' || S.client.state === 'closed')) {
+                clearInterval(iv);
+                if (savedHandle) {
+                  saveHandle(null);
+                  try { S.client.setResumeHandle(null); } catch (e) { /* noop */ }
+                  log('⚠️ 带着旧存档点连不上, 已清除');
+                }
+                appendSystemLine('⚠️ 连接被服务端关闭（code ' + (S.client.state || '?') + '）。已重置存档点，正在重连…');
+                scheduleReconnect('连接被服务端关闭');
+                resolve(false);
               }
-              appendSystemLine('⚠️ 等待 Gemini 初始化超时（20s）。已重置存档点，正在重连…');
-              // 🔴 原来这里只 resolve(false) 就结束了 —— 而调用方 autoConnect 根本不看
-              //   返回值, 于是"把废 handle 清干净"做完了, 却【没有任何人再发起下一次连接】,
-              //   连接就死在这儿了 (用户实测"整死连不上模型")。这里主动排一次重连。
-              scheduleReconnect('等待 Gemini 初始化超时');
-              resolve(false);
-            } else if (S.client && (S.client.state === 'error' || S.client.state === 'closed')) {
-              clearInterval(iv);
-              if (savedHandle) {
-                saveHandle(null);
-                try { S.client.setResumeHandle(null); } catch (e) { /* noop */ }
-                log('⚠️ 带着旧存档点连不上, 已清除');
-              }
-              appendSystemLine('⚠️ 连接被服务端关闭（code ' + (S.client.state || '?') + '）。已重置存档点，正在重连…');
-              scheduleReconnect('连接被服务端关闭');
-              resolve(false);
-            }
-          }, 200);
+            }, 200);
+          });
+        })
+        .catch(function (err) {
+          log('连接失败:', err.message);
+          // 🔴 2026-10-29 (用户实测「live 断了就再也不总结」):
+          //   原来这里 S.enabled = false —— 于是摘要那条路每次都早退,
+          //   而且再也没人安排重连 → live 永远回不来 → 剧情一句都不写。
+          //   现在: 保持 enabled, 把重连交给 scheduleReconnect (指数退避);
+          //   实在重连不上 (MAX_RETRY 用完) 才由它自己停。
+          renderStatus('error', err.message);
+          appendSystemLine('❌ Gemini Live 连接失败: ' + err.message + ' —— 正在重试…');
+          if (S.autoMode && !S._userDisabled && !S._leaving) {
+            scheduleReconnect('连接失败: ' + err.message);
+          }
+          return false;
         });
-      })
-      .catch(function (err) {
-        log('连接失败:', err.message);
-        // 🔴 2026-10-29 (用户实测「live 断了就再也不总结」):
-        //   原来这里 S.enabled = false —— 于是摘要那条路每次都早退,
-        //   而且再也没人安排重连 → live 永远回不来 → 剧情一句都不写。
-        //   现在: 保持 enabled, 把重连交给 scheduleReconnect (指数退避);
-        //   实在重连不上 (MAX_RETRY 用完) 才由它自己停。
-        renderStatus('error', err.message);
-        appendSystemLine('❌ Gemini Live 连接失败: ' + err.message + ' —— 正在重试…');
-        if (S.autoMode && !S._userDisabled && !S._leaving) {
-          scheduleReconnect('连接失败: ' + err.message);
-        }
-        return false;
-      });
+    };
+
+    if (!needWait) return startConnect();
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        Promise.resolve(startConnect()).then(resolve, resolve);
+      }, 800);
+    });
   }
 
   function disable(reason) {

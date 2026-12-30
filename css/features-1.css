@@ -5036,3 +5036,63 @@
 #phone-screen.dark-mode .char-bg-feat + .char-bg-feat {
     border-top-color: #3a3a3c;
 }
+/* ══════════════════════════════════════════════════════════════════════
+   [2026-12-30] Live 实时聊天设置区 (index.html → #live-chat-section)
+   为什么必须单独写一段:
+     上面第 2194 行那条 .settings-item 规则带着 !important, 把 flex-direction
+     强制成了 row (!important 赢过行内 style)。Live 这几行有 2~4 个子元素,
+     被挤成一行之后, 文字块被压到一字宽 → 中文一行一个字 → 用户说的
+     "竖着的、整得稀碎"(用户 2026-12-30 实测截图)。
+   这里只给 #live-chat-section 定向, 不动别的设置页。
+   ══════════════════════════════════════════════════════════════════════ */
+#live-chat-section .settings-item {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 8px;
+}
+#live-chat-section .settings-item > * {
+    min-width: 0;
+}
+/* 开关那一行保持左右两列 (文字 | 开关) */
+#live-chat-section .settings-item.live-chat-row {
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 12px;
+}
+#live-chat-section .settings-item.live-chat-row > .live-chat-row-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+#live-chat-section .settings-item.live-chat-row > .toggle-switch {
+    flex: 0 0 auto;
+}
+/* 说明文字正常成段 (别让中文被挤成一字一行) */
+#live-chat-section .settings-desc {
+    word-break: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+    margin-top: 2px;
+}
+#live-chat-section .settings-item.live-chat-stack > label {
+    font-size: 14px;
+}
+#live-chat-section input[type="password"] {
+    width: 100%;
+    box-sizing: border-box;
+}
+#live-chat-section .live-chat-test-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+#live-chat-section .live-chat-test-row > .settings-desc {
+    flex: 1 1 180px;
+    min-width: 180px;
+}
+#live-chat-section #live-chat-state {
+    width: 100%;
+}
