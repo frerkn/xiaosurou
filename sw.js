@@ -6608,7 +6608,14 @@
 //   · 顺手修两个旧 bug: homePathGeo 三角形朝下被背面剔除 (石板路从没画出来过) / addArchWindow 窗面 z 0.034→0.042
 //     (矩形窗面被窗套底板挡住, 夜里只有半圆拱亮)。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.432.0';
+// v0.2.435.0 (2026-12-30): 蘑菇小镇 糖果树屋挪开让出门口小路 + 删掉石板路两侧等距花排 (town.js 0.2.26→0.2.27, index.html ?v=0.2.27)。
+//   · 用户:「房子门口那条直通主路的小路很难顺利走出来, 路口挤着树屋和占卜屋…能不能把树屋往远离游乐场那个方向挪开一点」
+//     「小路两边整整齐齐的那一排等间距摆放的花也太扯淡了先删掉, 我以后做院子再想怎么安排花草」。
+//   · PLACES candytree (-8.8, 21.4) → (-9.4, 25.0) (南移 3.6m, 远离游乐场): 树冠离石板路边约 1.2→4.8m,
+//     点击热区离石板路边约 0.2→3.8m, 离占卜屋 9.1→12.7m; 滑梯/邮箱障碍跟着房子走, CANDYTREE_OBSTACLES 不用改。
+//   · buildHomeEntrance 删掉石板路两侧 16 丛等距 homeFlower (无尽夏/朱丽叶); 墙脚花丛 / 花箱 / 藤蔓不动。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.435.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

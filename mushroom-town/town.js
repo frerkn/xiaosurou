@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.26';
+const VERSION = '0.2.27';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -138,10 +138,13 @@ const PLACES = [
     closedText: '糖果屋还在布置 —— 以后再来' },
   // 糖果树屋 (2026-12-29, 用户给的参考图): 小路左边、占卜屋(第一间蘑菇房)前面那块草地后面。
   //   rot 不是「歪一点点」而是 -0.62: 门朝小路和花园出口(Spawn)那一侧, 从花园出来第一眼就能看到门脸和滑梯。
-  //   0.2.14 用户「离旁边的蘑菇小屋再拉开一点距离」: (-8.6, 19.0) → (-8.8, 21.4) —— 离占卜屋 (-6.6, 12.6) 中心
-  //   6.7 → 9.1 米 (两顶树冠 / 蘑菇顶之间空出约 3.5 米草地); 离 Spawn (0, 25) 约 6.1 米, 走两步就能看清。
+  //   0.2.14 用户「离旁边的蘑菇小屋再拉开一点距离」: (-8.6, 19.0) → (-8.8, 21.4) —— 离占卜屋 (-6.6, 12.6) 中心 6.7 → 9.1 米。
+  //   0.2.27 用户「新家门口直通主路的小路很难顺利走出来, 路口挤着树屋和占卜屋; 把树屋往远离游乐场那个方向挪开一点」:
+  //     (-8.8, 21.4) → (-9.4, 25.0) (南移 3.6m, 远离游乐场 / 北边那排店) —— 树冠 (CAN_R 3.9 × 0.78 ≈ 3.1) 离石板路边约 1.2 → 4.8 米,
+  //     点击热区 (clickR 5.2 × 0.78) 离石板路边约 0.2 → 3.8 米, 离占卜屋 9.1 → 12.7 米; 离 Spawn (0, 25) 仍约 6.7 米。
+  //     滑梯 / 邮箱障碍 (CANDYTREE_OBSTACLES) 是本地坐标, 跟着房子自动走, 不用改。
   { id: 'candytree', kind: 'house', style: 'candytree', name: '糖果屋',
-    x: -8.8, z: 21.4, rot: -0.62, scale: 0.78, target: 'candytree', ready: false,
+    x: -9.4, z: 25.0, rot: -0.62, scale: 0.78, target: 'candytree', ready: false,
     closedText: '糖果屋还在布置 —— 以后再来' },
   { id: 'playground', kind: 'castle', name: '游乐场',
     x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: false,
@@ -2418,7 +2421,7 @@ function buildHomeHouse(g) {
 
   homeFlush(g);        // 墙 / 屋顶 / 石材 / 木作 / 门 / 花 → 各合并成 1 个贴图网格
 }
-// ---- 入口: 门前石板路 + 饼干围栏 + 奶油顶灯柱 + 花丛 (全部世界坐标, 直接挂在 site 组下)
+// ---- 入口: 门前石板路 + 饼干围栏 + 奶油顶灯柱 (全部世界坐标, 直接挂在 site 组下)
 /** 一段饼干围栏 (世界坐标线段): 按长度平分 panels 块板, 每块板 = 1 格 fence-cookie 贴图 (0.77m × 0.86m) */
 function homeFenceLine(parent, x1, z1, x2, z2, fenceM, postM, capM, ballM, panels = 3) {
   const dx = x2 - x1, dz = z2 - z1, L = Math.hypot(dx, dz), ux = dx / L, uz = dz / L;
@@ -2473,22 +2476,10 @@ function buildHomeEntrance(site) {
   homeAdd(site, flagM, homePathGeo(HOME.path, HOME.pathW, 0.06, 1.15));
   for (const [x1, z1, x2, z2] of HOME.fences) homeFenceLine(site, x1, z1, x2, z2, fenceM, postM, capM, ballM, 3);
   for (const [lx, lz] of HOME.lampPosts) homeLampPost(site, lx, lz, postM, capM, ballM, stoneM, stoneLM, glowM);
-  // 入口 / 石板路两侧的花丛 (无尽夏 / 朱丽叶): 都在路两侧草地上 (walk 通道里), 不挡路
-  homeFlower(site, 'hydrangea', -4.55, 0, 14.6, 0.86, 2, 0.3);
-  homeFlower(site, 'juliet', -4.6, 0, 18.0, 0.82, 2, 0.9);
-  homeFlower(site, 'hydrangea', -8.2, 0, 15.0, 0.8, 2, 0.6);
-  homeFlower(site, 'juliet', -8.15, 0, 17.58, 0.8, 2, 0.2);
-  homeFlower(site, 'hydrangea', -11.4, 0, 14.7, 0.78, 2, 0.5);
-  homeFlower(site, 'juliet', -11.4, 0, 17.9, 0.74, 2, 1.0);
-  homeFlower(site, 'hydrangea', -15.4, 0, 14.75, 0.78, 2, 0.7);
-  homeFlower(site, 'juliet', -15.45, 0, 17.9, 0.74, 2, 0.4);
-  // 0.2.25: 房子后退 9.4 米, 石板路跟着加长到台阶前 (x = -26.9) → 花丛也跟到台阶前 2 米
-  homeFlower(site, 'juliet', -19.0, 0, 14.72, 0.76, 2, 0.15);
-  homeFlower(site, 'hydrangea', -18.95, 0, 17.88, 0.76, 2, 0.85);
-  homeFlower(site, 'hydrangea', -22.0, 0, 14.7, 0.74, 2, 0.55);
-  homeFlower(site, 'juliet', -22.05, 0, 17.9, 0.72, 2, 1.05);
-  homeFlower(site, 'juliet', -24.8, 0, 14.75, 0.72, 2, 0.35);
-  homeFlower(site, 'hydrangea', -24.8, 0, 17.85, 0.72, 2, 0.65);
+  // 0.2.27: 删掉石板路两侧等间距的两排花丛 (用户: 「小路两边整整齐齐的那一排等间距摆放的花也太扯淡了先删掉,
+  //   我以后做院子再想怎么安排花草」)。门前通道 / 院子预留地里镇上的随机花草本来就被 inHomeClear 挡掉 → 路两边现在是纯草地;
+  //   以后做院子时在这里重新摆: homeFlower(site, 'hydrangea' | 'juliet', x, 0, z, 高度, 2, 朝向弧度)。
+  //   ⚠️ 墙脚花丛 / 花箱 / 藤蔓在家里 (buildHomeHouse) 那边, 跟这排无关, 没动。
 }
 
 const HOME_PLACE = {
