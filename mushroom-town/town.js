@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.27';
+const VERSION = '0.2.28';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -123,18 +123,27 @@ const ACTOR_STARTS = [
 const PLACES = [
   // doorZ (2026-12-28): 门在房子本地坐标里的 z (跟 buildMushroomHouse/buildTowerHouse 里 addDoor 的 z 一致)
   //   —— 写了 doorZ 的才有「房门点击热点」(点门直接跳沙盒), 目前只有开了张的占卜屋 / 旅行社。
+  // 0.2.28 用户「每次走到烘焙坊、旅行社和前面糖果屋那一坨就卡住…明明点的是地面, 总被算成点烘焙坊 / 旁边那间房;
+  //   把这些房子退后一点, 占卜屋和旅行社一起往游乐场那个方向挪一点, 给家的出门小路留点开阔空间, 房屋之间都留一点距离」:
+  //   · 5 间店铺统一从路边【后退】0.4~1.4 米 (|x| 变大); 门口奶油垫 / 近景机位 / 障碍圈 / 热区都按 p.x/z 自动跟随, 不用另改;
+  //   · 占卜屋 (-6.6, 12.6) → (-7.7, 10.4): 往游乐场 (北, −z) 2.2 米 + 后退 1.1 米 —— 蘑菇顶从「压到石板路北沿 0.35 米」
+  //     变成离路边留 1.85 米草地, 门口立牌也退到路外 2.3 米;
+  //   · 旅行社 (-7.6, 5.4) → (-9.0, 2.2): 往游乐场方向 3.2 米 + 后退 1.4 米, 广场西侧让出来 (塔顶离广场圆边 0.23 米);
+  //   · 糖果屋 (-8.0, -3.8) → (-8.4, -6.0): 后退 0.4 + 往北 2.2 米 (离城堡围墙还有 1.5 米), 跟旅行社之间空出 2.2 米草地 (原来 0.5 米);
+  //   · 烘焙坊 (7.1, 9.4) → (7.9, 9.4)、冒险馆 (7.4, 1.4) → (8.4, 1.4): 各后退 0.8 / 1.0 米。
+  //   · 屋顶之间: 占卜屋↔旅行社 2.1 米, 旅行社↔糖果屋 2.2 米, 烘焙坊↔冒险馆 3.4 米 (原来 1.0 / 0.5 / 3.3);
   { id: 'tarot', kind: 'house', style: 'mushroom', name: '占卜屋',
-    x: -6.6, z: 12.6, rot: 0.10, scale: 0.84, target: 'tarot', ready: true, doorZ: 2.55 },
+    x: -7.7, z: 10.4, rot: 0.10, scale: 0.84, target: 'tarot', ready: true, doorZ: 2.55 },
   { id: 'bakery', kind: 'house', style: 'cake', name: '烘焙坊',
-    x: 7.1, z: 9.4, rot: -0.12, scale: 0.82, target: 'bakery', ready: false,
+    x: 7.9, z: 9.4, rot: -0.12, scale: 0.82, target: 'bakery', ready: false,
     closedText: '烘焙坊还没开张 —— 以后再来买蛋糕' },
   { id: 'travel', kind: 'house', style: 'tower', name: '旅行社',
-    x: -7.6, z: 5.4, rot: -0.08, scale: 0.78, target: 'cove', ready: true, doorZ: 2.35 },
+    x: -9.0, z: 2.2, rot: -0.08, scale: 0.78, target: 'cove', ready: true, doorZ: 2.35 },
   { id: 'adventure', kind: 'house', style: 'cupcake', name: '冒险馆',
-    x: 7.4, z: 1.4, rot: 0.12, scale: 0.84, target: 'adventure', ready: false,
+    x: 8.4, z: 1.4, rot: 0.12, scale: 0.84, target: 'adventure', ready: false,
     closedText: '冒险馆还没开张 —— 以后这里会开剧本杀 / 视觉小说' },
   { id: 'candy', kind: 'house', style: 'candy', name: '糖果屋',
-    x: -8.0, z: -3.8, rot: 0.06, scale: 0.78, target: 'candy', ready: false,
+    x: -8.4, z: -6.0, rot: 0.06, scale: 0.78, target: 'candy', ready: false,
     closedText: '糖果屋还在布置 —— 以后再来' },
   // 糖果树屋 (2026-12-29, 用户给的参考图): 小路左边、占卜屋(第一间蘑菇房)前面那块草地后面。
   //   rot 不是「歪一点点」而是 -0.62: 门朝小路和花园出口(Spawn)那一侧, 从花园出来第一眼就能看到门脸和滑梯。
@@ -205,6 +214,12 @@ function bucketOf(material) {
   return 'matte';
 }
 
+/** 0.2.28: 往上找所属房子 (buildPlace 给每间房的 group 打了 userData.placeId) */
+function ancestorPlaceId(o) {
+  for (let q = o; q; q = q.parent) if (q.userData && q.userData.placeId) return q.userData.placeId;
+  return null;
+}
+
 function collectItems(root) {
   root.updateMatrixWorld(true);
   const items = [];
@@ -212,7 +227,7 @@ function collectItems(root) {
     if (!o.isMesh || o.userData.noBake) return;
     items.push({
       geo: o.geometry, color: o.material.color, matrix: o.matrixWorld.clone(),
-      bucket: bucketOf(o.material),
+      bucket: bucketOf(o.material), placeId: ancestorPlaceId(o),     // 0.2.28: 这块面属于哪间房 (点房子按真几何命中用)
     });
   });
   return items;
@@ -228,7 +243,9 @@ function mergeGeos(items) {
   const idx = vCount > 65535 ? new Uint32Array(iCount) : new Uint16Array(iCount);
   const v = new THREE.Vector3(), nm = new THREE.Matrix3(), c = new THREE.Color();
   let vo = 0, io = 0;
+  const placeRanges = [];      // 0.2.28: [顶点起, 顶点止, placeId] —— 顶点按 items 顺序连续排, 天然有序, 命中时二分
   for (const it of items) {
+    const vStart = vo;
     const g = it.geo, p = g.attributes.position, n = g.attributes.normal;
     nm.getNormalMatrix(it.matrix);
     c.set(it.color);
@@ -248,12 +265,14 @@ function mergeGeos(items) {
       io += p.count;
     }
     vo += p.count;
+    if (it.placeId) placeRanges.push([vStart, vo, it.placeId]);
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
   out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.userData.placeRanges = placeRanges;
   return out;
 }
 
@@ -266,6 +285,8 @@ const bakedMats = {
 };
 /** 烘出来的静态布景 (房子 / 城堡 / 喷泉) —— 门热点判遮挡用 (findDoorHit) */
 const bakedMeshes = [];
+/** 0.2.28: 不烘焙的实物网格 (招牌字面 / 新家贴图墙 …) —— 点选时跟 bakedMeshes 一起算「看得见的东西」 */
+const solidExtras = [];
 
 function bakeAll() {
   const items = collectItems(bakeRoot);
@@ -279,7 +300,12 @@ function bakeAll() {
     scene.add(m);
     bakedMeshes.push(m);
   }
-  for (const o of keep) scene.attach(o);     // 招牌面 (带贴图) 保持原来的世界位置
+  // 0.2.28: 不烘焙的实物 (招牌字面 / 新家贴图墙 / 糖果树屋贴图件) 也记下所属房子 → 点中它们同样算点房子
+  for (const o of keep) {
+    const pid = ancestorPlaceId(o);
+    if (pid) { o.userData.pickPlace = pid; solidExtras.push(o); }
+    scene.attach(o);                         // 招牌面 (带贴图) 保持原来的世界位置
+  }
   scene.remove(bakeRoot);
 }
 
@@ -2464,7 +2490,9 @@ function homeLampPost(parent, x, z, postM, capM, ballM, stoneM, stoneLM, glowM) 
 }
 
 function buildHomeEntrance(site) {
-  const flagM = homeMat('path-flagstone', { rough: 0.88, normal: 0.55, color: 0xfff7ee });
+  // 0.2.28 用户「不是有石板纹理吗? 家门口的小路用上没呢」: 用的就是 房屋素材/石板纹理.png (转成 ./tex/path-flagstone.webp);
+  //   以前 1.15 米铺满整张 1024 贴图 → 一块石板只有 0.3 米, 看着发白像细砖; 改成 2.0 米一格 (石板约 0.5 米) + 底色微暖, 石板缝更清楚
+  const flagM = homeMat('path-flagstone', { rough: 0.88, normal: 0.55, color: 0xf3e7d5 });
   const fenceM = homeMat('fence-cookie', { rough: 0.62, normal: 0.65 });
   const postM = homeMat('wood-plank', { rough: 0.84, normal: 0.3, color: 0xf8e6cf });
   const stoneM = homeMat('stone-masonry', { rough: 0.88, normal: 0.55 });
@@ -2473,7 +2501,7 @@ function buildHomeEntrance(site) {
   const ballM = mat(0xfff1dc, { roughness: 0.72 });                // 奶油球
   const glowM = mat(0xffd98a, { roughness: 0.3, glow: true });     // 灯罩 → 夜里亮
   // 门前石板路: 主路西沿 → 门廊台阶前 (带状网格, UV 按真实米数平铺)
-  homeAdd(site, flagM, homePathGeo(HOME.path, HOME.pathW, 0.06, 1.15));
+  homeAdd(site, flagM, homePathGeo(HOME.path, HOME.pathW, 0.06, 2.0));
   for (const [x1, z1, x2, z2] of HOME.fences) homeFenceLine(site, x1, z1, x2, z2, fenceM, postM, capM, ballM, 3);
   for (const [lx, lz] of HOME.lampPosts) homeLampPost(site, lx, lz, postM, capM, ballM, stoneM, stoneLM, glowM);
   // 0.2.27: 删掉石板路两侧等间距的两排花丛 (用户: 「小路两边整整齐齐的那一排等间距摆放的花也太扯淡了先删掉,
@@ -2503,12 +2531,13 @@ function buildHomeSite(lollies) {
   keep(flowerList); keep(tuftList); keep(pearlList); keep(petSpots); keep(lollies); keep(obstacles);
   for (const list of propBatches.values()) keep(list);   // 草莓 / 蛋糕 / 拐杖糖 / 棒棒糖树: 预留地里的一律撤掉
   const site = new THREE.Group();
+  site.userData.placeId = 'home';            // 0.2.28: 新家 (贴图网格) 整个算 home 的实物
   bakeRoot.add(site);
   buildHomeEntrance(site);
   homeFlush(site);
   const hp = { ...HOME_PLACE };
-  const { approach, look } = buildPlace(hp);
-  places.push({ ...hp, approach, look });
+  const { approach, look, zoneR } = buildPlace(hp);
+  places.push({ ...hp, approach, look, zoneR });
 }
 let padMat = null;
 /** 门口那块小奶油垫 (让「路 → 门」看着是连上的) */
@@ -2566,6 +2595,7 @@ function buildPlace(p) {
   g.position.set(p.x, 0, p.z);
   g.rotation.y = yaw;                                   // 本地 +z (门) 朝路, 再歪一点点
   g.scale.setScalar(scale);
+  g.userData.placeId = p.id;                            // 0.2.28: 烘焙时按顶点区间记下「这块面属于哪间房」
   bakeRoot.add(g);
 
   obstacles.push({ x: p.x, z: p.z, r: obstacleR * scale });
@@ -2637,7 +2667,7 @@ function buildPlace(p) {
             yaw: yaw, pitch: 0.08, dist: 20 }           // 0.2.25 新家: 从主路正对着看 (斜着看会被南边占卜屋 / 北边糖果树屋的树冠挡住镜头); 焦点按主体中心居中 (门偏右 1.25m), 竖屏水平视野 38° 下 20 米把 11.3 米宽的披檐框进去还留一圈边
         : { x: p.x + f.x * 0.9 * scale, y: 2.0, z: p.z + f.z * 0.9 * scale,
             yaw, pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
-  return { approach, look };
+  return { approach, look, zoneR: clickR * scale };     // 0.2.28: zoneR = 地面落点算不算点中这间房的半径
 }
 
 // ---------------------------------------------------------------- 喷泉 (带流动的巧克力)
@@ -3692,8 +3722,8 @@ function findDoorHit(hits) {
       + (camera.position.z - spot.z) * Math.cos(spot.yaw);
     if (facing <= 0) continue;
     if (bakedMeshes.length && firstZonePlace !== null && firstZonePlace !== ud.placeId) {
-      const occ = raycaster.intersectObjects(bakedMeshes, false);
-      if (occ.length && occ[0].distance < h.distance - 0.05) continue;   // 真被前面的房子挡住了
+      const occ = solidHit();
+      if (occ && occ.distance < h.distance - 0.05) continue;             // 真被前面的房子挡住了
     }
     const place = places.find((p) => p.id === ud.placeId);
     if (place) return { place, spot };
@@ -3701,21 +3731,99 @@ function findDoorHit(hits) {
   return null;
 }
 
-function onTap(clientX, clientY) {
+/** 0.2.28: 射线打到的最近一块「看得见的实物」(烘好的房子 / 城堡 / 喷泉 + 招牌字面 / 贴图墙) */
+function solidHit() {
+  let best = null;
+  if (bakedMeshes.length) {
+    const occ = raycaster.intersectObjects(bakedMeshes, false);
+    if (occ.length) best = occ[0];
+  }
+  if (solidExtras.length) {
+    const occ = raycaster.intersectObjects(solidExtras, false);
+    if (occ.length && (!best || occ[0].distance < best.distance)) best = occ[0];
+  }
+  return best;
+}
+
+/** 0.2.28: 命中的实物面属于哪间房 (顶点区间二分; 喷泉 / 布景 → null) */
+function placeOfHit(h) {
+  const o = h.object;
+  if (o.userData && o.userData.pickPlace) return o.userData.pickPlace;
+  const g = o.geometry;
+  const ranges = g && g.userData && g.userData.placeRanges;
+  if (!ranges || !ranges.length) return null;
+  const idx = g.index;
+  const v = idx ? idx.getX((h.faceIndex || 0) * 3) : (h.faceIndex || 0) * 3;
+  let lo = 0, hi = ranges.length - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (v < ranges[m][0]) hi = m - 1;
+    else if (v >= ranges[m][1]) lo = m + 1;
+    else return ranges[m][2];
+  }
+  return null;
+}
+
+/**
+ * 0.2.28: 点屏幕一下到底算点中什么 —— onTap 和探针 hitTest 共用这一份判定。
+ *   ⚠️ 旧做法只拿隐形圆柱热区 (clickR × clickH) 按射线距离取最近: 圆柱又高又胖, 镜头在身后时
+ *      屏幕下方「看着是地面」的射线会先穿过圆柱侧面 → 点广场 / 路上的地面却算成点烘焙坊,
+ *      还会把女娃支到门口奶油垫上 + 镜头锁死在近景 (用户 0.2.27 反馈: 站到圆圈上怎么拖都走不出去)。
+ *   现在的顺序:
+ *     ① 猫 → ② 正面的门热点 (点门直接跳) →
+ *     ③ 射线穿过了某个隐形圆柱热区时, 再看它有没有先打中看得见的实物 (烘好的房子面 / 招牌 / 贴图墙) →
+ *        按那块面属于哪间房算点房子 (热点圆柱只在判「要不要去射实物」时当粗筛, 不再直接决定点中谁);
+ *     ④ 射线落到地面: 落点在房子脚下一圈内 (≤ zoneR) 才算点房子, 否则就是走地面 (哪怕之后隔着房子) →
+ *        再也不会「点地面变成点房子」;
+ *     ⑤ 点到天上 (没落地面): 圆柱热区内仍按点房子算 (点屋顶上方那一小块空处也算它)。
+ */
+function pickAt(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const hits = raycaster.intersectObjects(clickables, false);
   // 点猫优先: 点它 = 想跟它说话, 不是「走到它那儿去」(2026-12-28)
-  if (hits.length && hits[0].object.userData.pet) { focusPetChat(); return; }
+  if (hits.length && hits[0].object.userData.pet) return { kind: 'pet', n: hits.length };
   const door = findDoorHit(hits);
-  if (door) { jumpIntoPlace(door.place); return; }      // 点门 = 直接跳沙盒
+  if (door) return { kind: 'door', place: door.place, spot: door.spot, n: hits.length };
+  // 0.2.28: 隐形圆柱一个都没穿过 (hits 空) → 地面落点必然在所有 zoneR 圈外, 不用再射整片烘焙网格
+  //   (省掉每次点地面 ~15ms, 手机上 ~50ms 的迟滞); 穿过圆柱才拿真几何确认到底点在哪儿。
   if (hits.length) {
-    const place = places.find((p) => p.id === hits[0].object.userData.placeId);
-    if (place) { goPlace(place); return; }
+    const solid = solidHit();
+    if (solid) {
+      const pid = placeOfHit(solid);
+      const place = pid ? places.find((p) => p.id === pid) : null;
+      if (place) return { kind: 'place', place, n: hits.length };
+    }
   }
   const pt = new THREE.Vector3();
-  if (raycaster.ray.intersectPlane(groundPlane, pt)) walkTo(pt.x, pt.z);
+  if (raycaster.ray.intersectPlane(groundPlane, pt)) {
+    let bestP = null, bestD = Infinity;
+    for (const p of places) {
+      const r = p.zoneR || 0;
+      const d = Math.hypot(pt.x - p.x, pt.z - p.z);
+      if (d <= r && d < bestD) { bestD = d; bestP = p; }
+    }
+    if (bestP) return { kind: 'place', place: bestP, n: hits.length };
+    return { kind: 'ground', x: pt.x, z: pt.z, place: null, n: hits.length };
+  }
+  if (hits.length) {
+    const place = places.find((p) => p.id === hits[0].object.userData.placeId);
+    if (place) return { kind: 'place', place, n: hits.length };
+  }
+  return { kind: 'none' };
+}
+
+function onTap(clientX, clientY) {
+  const r = pickAt(clientX, clientY);
+  if (r.kind === 'pet') { focusPetChat(); return; }
+  if (r.kind === 'door') { jumpIntoPlace(r.place); return; }      // 点门 = 直接跳沙盒
+  if (r.kind === 'place') {
+    // 0.2.28: 已经在看这间房的近景 → 再点它一次 = 退回「跟着人」的视角 (以前会重新 goPlace + 重新锁定近景, 像走不出去)
+    if (look && look.placeId === r.place.id) { exitLook(); return; }
+    goPlace(r.place); return;
+  }
+  if (r.kind === 'ground') walkTo(r.x, r.z);
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -4940,8 +5048,8 @@ async function start() {
   buildGround();
   buildRoads();
   for (const p of PLACES) {
-    const { approach, look } = buildPlace(p);
-    places.push({ ...p, approach, look });
+    const { approach, look, zoneR } = buildPlace(p);
+    places.push({ ...p, approach, look, zoneR });
   }
   buildFountain();
   buildProps();
@@ -5058,17 +5166,11 @@ window.__town = {
   },
   /** 探针用: 这一下点在屏幕上会命中什么 (房门热点 / 房子圆柱热区 / 地面 / 什么都没有) —— 不改状态 */
   hitTest(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
-    raycaster.setFromCamera(ndc, camera);
-    const hits = raycaster.intersectObjects(clickables, false);
-    if (hits.length && hits[0].object.userData.pet) return { kind: 'pet', n: hits.length };
-    const door = findDoorHit(hits);
-    if (door) return { kind: 'door', placeId: door.place.id, n: hits.length };
-    if (hits.length) return { kind: 'place', placeId: hits[0].object.userData.placeId, n: hits.length };
-    const pt = new THREE.Vector3();
-    if (raycaster.ray.intersectPlane(groundPlane, pt)) return { kind: 'ground', x: pt.x, z: pt.z };
-    return { kind: 'none' };
+    const r = pickAt(clientX, clientY);
+    if (r.kind === 'pet' || r.kind === 'none') return { kind: r.kind, n: r.n || 0 };
+    if (r.kind === 'door') return { kind: 'door', placeId: r.place.id, n: r.n };
+    if (r.kind === 'place') return { kind: 'place', placeId: r.place.id, n: r.n };
+    return { kind: 'ground', x: r.x, z: r.z };
   },
   /** 把世界坐标投到屏幕, 探针用它算「点哪儿」 */
   project(x, y, z) {
