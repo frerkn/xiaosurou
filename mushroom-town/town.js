@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.25';
+const VERSION = '0.2.26';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -376,7 +376,7 @@ function makeGrassTexture() {
         g.beginPath(); g.arc(px, py, r, 0, Math.PI * 2); g.fill();
       });
     }
-  }, { repeat: [30, 30] });
+  }, { repeat: [35, 35] });      // 0.2.25: 草地圆 100 → 116 米, repeat 30 → 35 (草纹大小不变)
 }
 
 function makeCreamTexture() {
@@ -598,9 +598,11 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe9c4, 2.3);
 sun.position.set(22, 40, 26);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
-sun.shadow.camera.left = -32; sun.shadow.camera.right = 32;
-sun.shadow.camera.top = 32; sun.shadow.camera.bottom = -32;
+// 0.2.25: 房子退到 x = -32、走路半径放到 50 → 阴影相机 ±32 → ±48 (不放大就会把新家切在阴影图外面, 影子没了);
+//   mapSize 1024 → 2048: 原来 16 像素/米 → 现在 21 像素/米, 范围变大反而更细
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -48; sun.shadow.camera.right = 48;
+sun.shadow.camera.top = 48; sun.shadow.camera.bottom = -48;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 130;
 sun.shadow.bias = -0.0006;
 scene.add(sun);
@@ -638,7 +640,8 @@ const skyRefs = { groundMat: null, hillMat: null, cloudsMat: null, puffsMat: nul
 function buildGround() {
   const groundMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(), roughness: 0.95 });
   skyRefs.groundMat = groundMat;
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(TOWN_RADIUS + 18, 96), groundMat);
+  // 0.2.25: 草地圆跟着走路半径铺到 58 (50 + 8 米余量; 远山脚下在 51~61, 草地要盖进山脚里)
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(WALK_RADIUS + 8, 96), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -693,7 +696,7 @@ function buildGround() {
     map: makeSnowTexture(), roughness: 1, transparent: true, opacity: 0, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
-  const snowCap = new THREE.Mesh(new THREE.CircleGeometry(TOWN_RADIUS + 16, 96), snowMat);
+  const snowCap = new THREE.Mesh(new THREE.CircleGeometry(WALK_RADIUS + 6, 96), snowMat);
   snowCap.rotation.x = -Math.PI / 2;
   snowCap.position.y = 0.02;
   snowCap.receiveShadow = true;
@@ -1652,6 +1655,7 @@ function buildCastle(g) {
 //     院子预留地 + 门前通道里不摆镇上的随机花草 / 棒棒糖 (见 buildHomeSite)。
 const HOME = {
   x: -32, z: 16.3, rot: 0, scale: 1.0, approachDist: 6.4,
+  bodyCx: -1.25,                                               // 主体中心在本地 x (门 / 前山墙中线 = 0; 主体面宽 9.4 → XL = -5.95, XR = 3.45) —— 近景机位按它居中
   yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 24.2 },        // 院子预留地 (世界坐标 25.5m × 13.2m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 秋千 / 长桌
   walk: { x0: -28.0, x1: -1.5, z0: 14.35, z1: 18.25 },      // 门前通道: 石板路 + 入口围栏 + 灯柱 (主路西沿 → 台阶前); 也让路边的奶油花边让开
   // 石板路中线 (世界坐标): 主路西沿 → 台阶前 (路尾压到台阶下面, 台阶前缘 x ≈ -26.7)
@@ -1673,7 +1677,7 @@ function inHomeClear(x, z) {
 /** 新家障碍圆: [本地 x, 本地 z, 世界半径] —— 主体 (9.4×5.0, 中心在本地 x = -1.25) 用网格铺满, 门廊 / 台阶另补 */
 const HOME_OBSTACLES = [];
 for (let lx = -5.0; lx <= 3.01; lx += 1.6) for (const lz of [-1.45, 0, 1.45]) HOME_OBSTACLES.push([lx, lz, 1.6]);
-for (const lx of [-1.9, -0.65, 0.65, 1.9]) HOME_OBSTACLES.push([lx, 3.55, 1.1]);
+for (const lx of [-1.9, -0.65, 0.65, 1.9]) HOME_OBSTACLES.push([lx, 3.55, 1.1]);     // 门廊平台 (x ±2.9, z 2.5~4.4)。试过 3.4 / 1.3 想把平台堵死, 实测反而把「目标点设在房子肚子里」时的落点从墙外 0.12m 推进墙里 0.39m → 退回原值
 for (const lx of [-1.3, 0, 1.3]) HOME_OBSTACLES.push([lx, 4.8, 0.72]);
 
 // ---- 贴图 / 材质 (贴图只加载一次; 法线图等贴图到了再挂上)
@@ -1911,7 +1915,9 @@ function homePathGeo(points, width, y, tile = 1.15) {
       nor.push(0, 1, 0);
       uv.push(len / tile, (s * width / 2) / tile + 0.5);
     }
-    if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    // ⚠️ 0.2.25: 原来 (a, a+2, a+1, a+1, a+2, a+3) 的三角形是【朝下】的 → 整条石板路被背面剔除, 从来没画出来过
+    //   (只在地上留了一条 1.5 米宽的影子)。反过来才是朝上。
+    if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -1943,9 +1949,10 @@ function addArchWindow(parent, x, y, z, ry, o = {}) {
   // 窗套底板 (比窗洞大一圈): 下方矩形 + 上方半圆
   wg.add(mesh(new THREE.BoxGeometry(w + 0.2, hr + 0.02, 0.05), fr2, 0, hr / 2, 0.012));
   wg.add(mesh(new THREE.CircleGeometry(r + 0.1, 22), fr2, 0, hr, 0.012));
-  // 窗面 (矩形 + 半圆拱)
-  wg.add(mesh(new THREE.PlaneGeometry(w, hr), glow, 0, hr / 2, 0.034));
-  wg.add(mesh(new THREE.CircleGeometry(r, 22, 0, Math.PI), glow, 0, hr, 0.034));
+  // 窗面 (矩形 + 半圆拱) —— ⚠️ 0.2.25: 原来在 z = 0.034, 被窗套底板 (盒厚 0.05, 正面在 0.037) 挡在里面 →
+  //   矩形那半边从来没亮过 (夜里只有半圆拱发光, 白天是底板的深奶油色)。挪到 0.042 才在底板前面。
+  wg.add(mesh(new THREE.PlaneGeometry(w, hr), glow, 0, hr / 2, 0.042));
+  wg.add(mesh(new THREE.CircleGeometry(r, 22, 0, Math.PI), glow, 0, hr, 0.042));
   // 窗棂: 中挺 + 横档 + 拱内两根斜棂
   wg.add(mesh(new THREE.BoxGeometry(0.07, hr + r * 0.96, 0.07), fr, 0, (hr + r * 0.96) / 2, 0.07));
   wg.add(mesh(new THREE.BoxGeometry(w, 0.065, 0.07), fr, 0, hr * 0.56, 0.07));
@@ -2388,6 +2395,27 @@ function buildHomeHouse(g) {
   homeFlower(g, 'hydrangea', -2.6, 0, HB - 0.55, 0.8, 2, 0.9);
   homeFlower(g, 'juliet', 0.4, 0, HB - 0.5, 0.76, 2, 0.4);
 
+  // ================= 15. 铜色落水管 (效果图正面 / 背面四角各一根: 檐角 → 贴着斜脊下面折回墙角 → 顺墙角往下 → 斜着让开石基 → 落地拐弯排出去)
+  {
+    const copper = mat(0xb8743a, { roughness: 0.46 });
+    const pipe = (a, b, r = 0.07) => {
+      const va = new THREE.Vector3(a[0], a[1], a[2]), vb = new THREE.Vector3(b[0], b[1], b[2]), dir = vb.clone().sub(va), len = dir.length();
+      const m = S(new THREE.CylinderGeometry(r, r, len, 12), copper, (va.x + vb.x) / 2, (va.y + vb.y) / 2, (va.z + vb.z) / 2);
+      m.quaternion.setFromUnitVectors(UP, dir.normalize());
+    };
+    for (const [cx0, cz0, dx, dz] of [[XL, HD, -1, 1], [XR, HD, 1, 1], [XL, HB, -1, -1], [XR, HB, 1, -1]]) {
+      const a = [cx0 + dx * 0.11, 0, cz0 + dz * 0.11];                        // 贴墙角 (隅石外面)
+      const b = [cx0 + dx * 0.45, 0, cz0 + dz * 0.45];                        // 让开石基 (石基 + 压顶出挑 0.37)
+      pipe([a[0], 3.85, a[2]], [a[0], 1.15, a[2]]);                           // 顺墙角往下
+      pipe([a[0], 1.15, a[2]], [b[0], 0.72, b[2]]);                           // 斜着让开石基
+      pipe([b[0], 0.72, b[2]], [b[0], 0.16, b[2]]);                           // 石基外面落地
+      pipe([b[0], 0.16, b[2]], [b[0] + dx * 0.2, 0.07, b[2] + dz * 0.2]);     // 底下拐弯排出去
+      pipe([a[0], 3.85, a[2]], [cx0 + dx * (PT_OV + 0.05), PT_Y - 0.26, cz0 + dz * (PT_OV + 0.05)]);   // 折回檐角 (躲在斜脊 / 屋面板下面, 正面看不到)
+      for (const [p, y] of [[a, 3.85], [a, 1.15], [b, 0.72], [b, 0.16]]) S(new THREE.SphereGeometry(0.088, 10, 8), copper, p[0], y, p[2]);
+      for (const y of [1.6, 2.9]) S(new THREE.CylinderGeometry(0.088, 0.088, 0.05, 12), copper, a[0], y, a[2]);   // 两道管箍
+    }
+  }
+
   homeFlush(g);        // 墙 / 屋顶 / 石材 / 木作 / 门 / 花 → 各合并成 1 个贴图网格
 }
 // ---- 入口: 门前石板路 + 饼干围栏 + 奶油顶灯柱 + 花丛 (全部世界坐标, 直接挂在 site 组下)
@@ -2433,11 +2461,11 @@ function homeLampPost(parent, x, z, postM, capM, ballM, stoneM, stoneLM, glowM) 
 }
 
 function buildHomeEntrance(site) {
-  const flagM = homeMat('path-flagstone', { rough: 0.88, bump: 0.55, color: 0xfff7ee });
-  const fenceM = homeMat('fence-cookie', { rough: 0.62, bump: 0.65 });
-  const postM = homeMat('wood-plank', { rough: 0.84, bump: 0.3, color: 0xf8e6cf });
-  const stoneM = homeMat('stone-masonry', { rough: 0.88, bump: 0.55 });
-  const stoneLM = homeMat('stone-masonry', { rough: 0.82, bump: 0.5, color: 0xfff7ec });
+  const flagM = homeMat('path-flagstone', { rough: 0.88, normal: 0.55, color: 0xfff7ee });
+  const fenceM = homeMat('fence-cookie', { rough: 0.62, normal: 0.65 });
+  const postM = homeMat('wood-plank', { rough: 0.84, normal: 0.3, color: 0xf8e6cf });
+  const stoneM = homeMat('stone-masonry', { rough: 0.88, normal: 0.55 });
+  const stoneLM = homeMat('stone-masonry', { rough: 0.82, normal: 0.5, color: 0xfff7ec });
   const capM = mat(0xdfa046, { roughness: 0.32 });                 // 蜂蜜色圆顶 / 灯架
   const ballM = mat(0xfff1dc, { roughness: 0.72 });                // 奶油球
   const glowM = mat(0xffd98a, { roughness: 0.3, glow: true });     // 灯罩 → 夜里亮
@@ -2454,6 +2482,13 @@ function buildHomeEntrance(site) {
   homeFlower(site, 'juliet', -11.4, 0, 17.9, 0.74, 2, 1.0);
   homeFlower(site, 'hydrangea', -15.4, 0, 14.75, 0.78, 2, 0.7);
   homeFlower(site, 'juliet', -15.45, 0, 17.9, 0.74, 2, 0.4);
+  // 0.2.25: 房子后退 9.4 米, 石板路跟着加长到台阶前 (x = -26.9) → 花丛也跟到台阶前 2 米
+  homeFlower(site, 'juliet', -19.0, 0, 14.72, 0.76, 2, 0.15);
+  homeFlower(site, 'hydrangea', -18.95, 0, 17.88, 0.76, 2, 0.85);
+  homeFlower(site, 'hydrangea', -22.0, 0, 14.7, 0.74, 2, 0.55);
+  homeFlower(site, 'juliet', -22.05, 0, 17.9, 0.72, 2, 1.05);
+  homeFlower(site, 'juliet', -24.8, 0, 14.75, 0.72, 2, 0.35);
+  homeFlower(site, 'hydrangea', -24.8, 0, 17.85, 0.72, 2, 0.65);
 }
 
 const HOME_PLACE = {
@@ -2527,7 +2562,7 @@ function buildPlace(p) {
     obstacleR = 2.0; clickR = 5.2; clickH = 10.4;      // 树屋又高又大: 热区/障碍圈按它自己的尺寸来
   } else if (p.style === 'home') {
     buildHomeHouse(g);
-    approachDist = HOME.approachDist; obstacleR = 3.7; clickR = 5.2; clickH = 12.4;      // 0.2.21 新家: 面宽 6.9 / 主屋脊 9.05 / 山尖 9.7, 障碍圈和点击热区按它自己的尺寸来
+    approachDist = HOME.approachDist; obstacleR = 3.2; clickR = 6.8; clickH = 10.6;      // 0.2.25 新家: 面宽 9.4 / 主屋脊 8.85 / 山尖 9.74 → 主体由 HOME_OBSTACLES 网格铺满, 这圈只兜住门廊一带; 热区要盖住左翼 (本地 x 到 -6.25)
   } else {
     buildCakeHouse(g);
     clickH = 7.6;
@@ -2606,8 +2641,9 @@ function buildPlace(p) {
       ? { x: p.x + f.x * 0.9 * scale, y: 3.0, z: p.z + f.z * 0.9 * scale,
           yaw, pitch: 0.16, dist: 10.6 }
       : p.style === 'home'
-        ? { x: p.x + f.x * 1.4 * scale, y: 5.3, z: p.z + f.z * 1.4 * scale,
-            yaw: yaw, pitch: 0.08, dist: 13.2 }           // 0.2.21 新家: 从主路正对着看 (斜着看会被南边占卜屋 / 北边糖果树屋的树冠挡住镜头), 整栋房子 + 前山墙 + 老虎窗 + 阳台都在画面里
+        ? { x: p.x + f.x * 1.4 * scale + Math.cos(yaw) * HOME.bodyCx * scale, y: 4.9,
+            z: p.z + f.z * 1.4 * scale - Math.sin(yaw) * HOME.bodyCx * scale,
+            yaw: yaw, pitch: 0.08, dist: 20 }           // 0.2.25 新家: 从主路正对着看 (斜着看会被南边占卜屋 / 北边糖果树屋的树冠挡住镜头); 焦点按主体中心居中 (门偏右 1.25m), 竖屏水平视野 38° 下 20 米把 11.3 米宽的披檐框进去还留一圈边
         : { x: p.x + f.x * 0.9 * scale, y: 2.0, z: p.z + f.z * 0.9 * scale,
             yaw, pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
   return { approach, look };
@@ -3180,7 +3216,7 @@ function pushOutOfObstacles(v) {
     }
   }
   const d = Math.hypot(v.x, v.z);
-  if (d > TOWN_RADIUS) { v.x *= TOWN_RADIUS / d; v.z *= TOWN_RADIUS / d; }
+  if (d > WALK_RADIUS) { v.x *= WALK_RADIUS / d; v.z *= WALK_RADIUS / d; }      // 0.2.25: 走路半径 32 → 50 (能走到后方整片草坪)
 }
 
 function walkTo(x, z) {

@@ -6598,7 +6598,17 @@
 //   · envPlaceSky() 按真实小时算世界坐标日轨: 太阳 05:30 右(东)升 → 正午中天最高 → 18:00 左(西)落; 月亮 18:00→06:00 东升西落;
 //     默认俯角 0.36→0.27 多露天空 (地平线离顶 ~10%→~21%), 正午太阳挂在城堡上方; 只在 envUpdate/envSnap/resize 更新, 绝不跟镜头。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.431.0';
+// v0.2.432.0 (2026-12-30): 蘑菇小镇 新家按效果图重做 (town.js 0.2.25→0.2.26, index.html ?v=0.2.26)。
+//   · 用户:「放开当前视野可见范围的圆形移动边界」「整栋新洋楼向后方绿地大幅后退、朝向转正」
+//     「主体横向拉宽 1.3~1.5 倍」「华夫格屋顶增大 repeat 平铺密度、roughness 约 0.75」
+//     「移除窗户下方机械等间距排列的月季阵列, 改为贴合栏杆的自然藤蔓」。
+//   · 走路半径 32→50 (草地圆 58 / 积雪 56 / 阴影相机 ±48 + mapSize 2048); 房子 x -22.6→-32 后退 9.4m、
+//     朝向转正、门前留 25.5×13.2m 院坝; 面宽 6.9→9.4 (×1.36); 屋顶 repeat ×1.5 + normal 1.5;
+//     门廊两根奶油石柱承重; 窗下月季阵列换贴栏杆藤蔓; 四角铜落水管。
+//   · 顺手修两个旧 bug: homePathGeo 三角形朝下被背面剔除 (石板路从没画出来过) / addArchWindow 窗面 z 0.034→0.042
+//     (矩形窗面被窗套底板挡住, 夜里只有半圆拱亮)。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.432.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
