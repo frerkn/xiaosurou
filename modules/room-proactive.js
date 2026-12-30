@@ -56,6 +56,15 @@
   /** 上一轮巡视实际用的 API (给日志看) */
   let lastApiInfo = null;
 
+  /**
+   * 2026-12-30: 防重复 + 上一轮结果 —— 治「巡视每轮原样重复同一句话 / 原地打转」。
+   *   · recentOwnTexts: 他自己最近说过的心里话 (messageStore 读不到时的兜底 + 跨轮记忆), 最多 8 条
+   *   · lastTickInfo:   上一轮真正做成了什么 / 没做成什么 (喂给下一轮, 让它换件事做)
+   */
+  const MAX_RECENT_OWN = 8;
+  let recentOwnTexts = [];
+  let lastTickInfo = null;
+
   // ---------------------------------------------------------------- 配置
 
   function getConfig() {
@@ -244,16 +253,29 @@
    *   gardenRoomContext() 只有**当前这间房**的家具 (小屋一次只装一间房),
    *   AI 看不见别的房间有什么 —— 「你自己挑一个房间做点什么」就无从谈起。
    */
-  function formatHouseMap(houseMap) {
+  function formatHouseMap(houseMap, onlyRoomId) {
     const lines = [];
     const farmLines = [];
-    lines.push('# 这屋都有啥 (所有房间 · 能用的东西)');
+    const scope = String(onlyRoomId || '');
+    // 2026-12-30 (第二轮): 用户正好在这间屋里看着时, 只列【这间房】的家具。
+    //   ⚠️ 这是兜底, 不是主因: 巡视要停聊满 5 分钟才跑, 正常时用户早已退出小屋
+    //   (visible=false → 照旧给全屋清单)。只有用户一直待在小屋里没走、又刚好
+    //   停聊 5 分钟 (或激活首跑) 才走这里 —— 那时跨房会被 user_watching 跳过,
+    //   把清单缩到这间房, 免得它每轮挑别屋的东西白挑。
     if (!Array.isArray(houseMap) || !houseMap.length) {
+      lines.push('# 这屋都有啥 (所有房间 · 能用的东西)');
       lines.push('（暂时读不到屋里的家具清单 —— 这一轮就在原地待着。）');
       return lines.join('\n');
     }
-    lines.push('下面是每一间房, 以及那间房里**能交互**的东西 (括号里是它能做的事)。');
-    for (const room of houseMap) {
+    // 认不出这间房 (房间 id 对不上 / 空着) → 退回全屋清单, 别把清单列空
+    const only = scope ? houseMap.filter(r => r && r.roomId === scope) : [];
+    const scoped = only.length > 0;
+    const rooms = scoped ? only : houseMap;
+    lines.push(scoped ? '# 这屋都有啥 (你现在这间房里能用的东西)' : '# 这屋都有啥 (所有房间 · 能用的东西)');
+    lines.push(scoped
+      ? '（用户正看着这间屋 —— 这一轮只能在这间屋里做, 所以只列这间房的东西；别的房间这轮去不了。）'
+      : '下面是每一间房, 以及那间房里**能交互**的东西 (括号里是它能做的事)。');
+    for (const room of rooms) {
       lines.push('- ' + roomLabel(room.roomId) + '（' + room.roomId + '）');
       const items = room.furniture || [];
       if (!items.length) {
@@ -273,6 +295,9 @@
         lines.push('  · ' + item.label + '（' + item.id + '）—— 可以：' + acts.join(' / ')
           + (statusLine ? ' —— ' + statusLine : ''));
       }
+    }
+    if (scoped && !rooms.some(r => r && (r.furniture || []).length)) {
+      lines.push('（你现在这间房里没有能交互的东西。）');
     }
     // 单独拎一段放到最前面: 状态信息要够显眼, 不然 AI 会埋在家具清单里看不见。
     // ⚠️ 只是【告诉他现状】—— 浇不浇、收不收由他你自己定, 这里不给他下指标
@@ -600,6 +625,10 @@
       if (msg.role === 'system') {
         if (msg.type === 'room_autonomy') {
           out.push({ role: 'user', content: pre + '你' + content });
+        } else if (msg.type === 'room_say') {
+          // 2026-12-30: 跟主聊天 (ai-response.js) 对齐 —— 他自己说过的心里话是「你心里嘀咕：…」。
+          //   以前没处理 → 落进通用分支变成裸的 user 消息「…」, 像用户说的话被回灌, 助长复读。
+          out.push({ role: 'user', content: pre + '你心里嘀咕：' + content });
         } else if (msg.type === 'pet_say') {
           const who = msg.petName || msg.senderName || '宠物';
           out.push({ role: 'user', content: pre + '[宠物 ' + who + '] ' + content });
@@ -642,7 +671,7 @@
   }
 
   /**
-   * 「宠物最近说了什么」—— 2026-12-26 新增。
+   * 「宠物刚说了什么」—— 2026-12-26 新增; 2026-12-30 改成只取上一轮之后的新话 (见下面新实现)。
    *
    * 【用户原话】
    *   「都在巡视的时候, 宠物能看见AI男娃的行动和语言, 在那爸爸爸爸的喊个不停,
@@ -655,29 +684,184 @@
    *
    * ⚠️ 消息真源是 messageStore (chat.history 已经被拆表了, 只剩个窗口缓存)。
    */
-  async function formatRecentPetSpeech(chat, limit) {
-    if (!chat) return '';
-    let msgs = [];
+  // ---------------------------------------------------------------- 防重复 (2026-12-30)
+  //
+  // 【用户原话】「巡视的时候从不播报行动、每一轮原样重复同一句话、不怎么回应宠物或者只是复述宠物的话」。
+  //   → 巡视以前【完全没有内容去重】: 没有废稿清单、没有相似度判断、没有重掷;
+  //     formatRecentPetSpeech 还无条件把最近 6 条 pet_say 原样塞进提示词 (不管是不是
+  //     AI 上一轮之后的新话) → 每轮输入几乎一样 → 输出必然雷同, 还会照抄宠物的话。
+  //   对照宠物那条线 (pet-speech.js 的 recentPetLines + 「# 别说过的废话」) 补齐:
+  //     ① 把「自己前几轮说过的话」当废稿清单写进提示词
+  //     ② 只把【上一轮之后】宠物新说的话给它, 并明令用自己的话回、别复述
+  //     ③ 模型还是重复 → 带重试说明再问一次, 还重复就把那句重复的台词丢掉不播
+
+  /** 去掉空白和标点、转小写 —— 只留「说了什么内容」用来比对。 */
+  function normalizeSayText(text) {
+    return String(text == null ? '' : text)
+      .replace(/[“”‘’「」『』（）()【】\[\]《》<>]/g, '')
+      .replace(/[\s\u3000，。、！？!?,.;；:：…~～\-—－_'"|]/g, '')
+      .toLowerCase();
+  }
+
+  /**
+   * 两句话算不算「重复」:
+   *   · 去掉标点空白后一模一样 → 重复
+   *   · 一句包含另一句, 且短的那句 ≥ 6 个字 → 重复 (「换个说法说同一句」也拦掉)
+   */
+  function isTooSimilar(a, b) {
+    const x = normalizeSayText(a);
+    const y = normalizeSayText(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    const shorter = x.length <= y.length ? x : y;
+    const longer = x.length <= y.length ? y : x;
+    return shorter.length >= 6 && longer.indexOf(shorter) >= 0;
+  }
+
+  /** 把新说的这句话记进模块级记忆 (messageStore 不可用时也能防重复)。 */
+  function rememberOwnText(text) {
+    const t = cleanThought(text);
+    if (!t) return;
+    recentOwnTexts = recentOwnTexts.filter(x => !isTooSimilar(x, t));
+    recentOwnTexts.push(t);
+    if (recentOwnTexts.length > MAX_RECENT_OWN) recentOwnTexts = recentOwnTexts.slice(-MAX_RECENT_OWN);
+  }
+
+  /** 合并「聊天记录里自己的心里话」+「本次会话内存里的」→ 去重、最多 8 条 (旧→新)。 */
+  function mergeOwnTexts(fromChat) {
+    const merged = [];
+    const all = (Array.isArray(fromChat) ? fromChat : []).concat(recentOwnTexts);
+    for (const raw of all) {
+      const t = cleanThought(raw);
+      if (!t) continue;
+      if (merged.some(x => isTooSimilar(x, t))) continue;
+      merged.push(t);
+    }
+    return merged.slice(-MAX_RECENT_OWN);
+  }
+
+  /** 读最近 N 条聊天消息 (messageStore 优先, 读不到/为空时兜底 chat.history)。 */
+  async function readRecentChatMessages(chat, limit) {
+    const n = Math.max(1, Number(limit) || 200);
+    let rows = [];
     try {
-      if (window.messageStore && typeof window.messageStore.loadRecentMessages === 'function') {
-        msgs = await window.messageStore.loadRecentMessages(chat.id, limit || 40) || [];
-      } else if (Array.isArray(chat.history)) {
-        msgs = chat.history.slice(-(limit || 40));
+      if (chat && window.messageStore && typeof window.messageStore.getRecentMessages === 'function') {
+        rows = await window.messageStore.getRecentMessages(chat.id, n) || [];
       }
-    } catch (e) { return ''; }
-    if (!Array.isArray(msgs) || !msgs.length) return '';
+    } catch (e) { rows = []; }
+    if (!Array.isArray(rows) || !rows.length) {
+      rows = (chat && Array.isArray(chat.history)) ? chat.history.slice(-n) : [];
+    }
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  /**
+   * 巡视要用的「最近记录」:
+   *   · own      —— 他自己最近说过的心里话 (room_say), 最多 8 条 (旧→新), 当废稿清单
+   *   · petLines —— 只取【他上一轮巡视/说话之后】宠物新说的话 (pet_say), 最多 6 条
+   *   · lastAiTs —— 他上一条 room_say / room_autonomy 的时间戳
+   *
+   * ⚠️ 以前不分新旧, 每轮都把最近 6 条 pet_say 原样塞进提示词 → 宠物那几句每轮都在,
+   *    模型当然只会复述它的话。
+   */
+  async function loadRecentPatrol(chat, limit) {
+    const out = { own: [], petLines: [], lastAiTs: 0 };
+    if (!chat) { out.own = mergeOwnTexts([]); return out; }
+    const rows = await readRecentChatMessages(chat, limit || 200);
+    let lastAiTs = 0;
+    for (const m of rows) {
+      if (!m || m.isHidden) continue;
+      if (m.type !== 'room_say' && m.type !== 'room_autonomy') continue;
+      const ts = Number(m.timestamp) || 0;
+      if (ts > lastAiTs) lastAiTs = ts;
+    }
+    const own = [];
+    const petLines = [];
+    for (const m of rows) {
+      if (!m || m.isHidden) continue;
+      const ts = Number(m.timestamp) || 0;
+      if (m.type === 'room_say') {
+        const t = cleanThought(m.content);
+        if (t) own.push(t);
+      } else if (m.type === 'pet_say') {
+        // fresh = 在他上一轮之后说的 (还没有上一轮 → 全算)
+        if (ts > lastAiTs) {
+          const t = String(m.content || '').trim();
+          if (t) petLines.push({ who: m.petName || m.senderName || '宠物', text: t, patrol: !!m.patrol });
+        }
+      }
+    }
+    out.own = mergeOwnTexts(own);
+    out.petLines = petLines.slice(-6);
+    out.lastAiTs = lastAiTs;
+    return out;
+  }
+
+  /**
+   * 这句话是不是在重复 (跟自己以前说过的太像 / 只是在复述宠物刚说的话)。
+   * @returns {string} 撞上的那句原文; 没撞上返回 ''
+   */
+  function findEcho(text, patrol) {
+    const t = cleanThought(text);
+    if (!t) return '';
+    const own = (patrol && Array.isArray(patrol.own)) ? patrol.own : [];
+    for (const prev of own) {
+      if (isTooSimilar(t, prev)) return prev;
+    }
+    const pets = (patrol && Array.isArray(patrol.petLines)) ? patrol.petLines : [];
+    for (const q of pets) {
+      if (q && q.text && isTooSimilar(t, q.text)) return q.text;
+    }
+    return '';
+  }
+
+  /** 上一轮巡视的结果 → 给下一轮看的一段 (让它知道什么做成了、什么没做成, 别原样重来)。 */
+  function formatLastTickBlock(t) {
+    if (!t) return '';
+    const lines = ['【你上一轮做了什么 —— 这一轮别重来一遍, 也别原样重复那句话】'];
+    const acts = Array.isArray(t.actions) ? t.actions : [];
+    if (!acts.length) {
+      lines.push('- 上一轮你只说了话, 没做任何动作。');
+    } else {
+      for (const a of acts) {
+        if (a && a.ok) {
+          lines.push('- 做成了：' + (a.label || '做了件事'));
+        } else if (a && a.skipped === 'user_watching') {
+          lines.push('- 没做成：' + (a.intent || a.label || '那件事') + '（用户正看着这间屋，这轮不能换房间）');
+        } else {
+          lines.push('- 没做成：' + ((a && (a.intent || a.label)) || '那件事')
+            + '（' + ((a && (a.error || a.reason || a.skipped)) || '没成功') + '）'
+            + (a && a.fid ? ' —— 这件做不成, 别再挑它 (' + a.fid + (a.inter ? ' / ' + a.inter : '') + ')' : ''));
+        }
+      }
+    }
+    if (t.text) lines.push('- 上一轮你说过：「' + t.text + '」');
+    lines.push('→ 这一轮换一件【能做成】的事做（上一轮没做成的、或刚做成的那件，别再原样挑一遍），说的话也要跟上一轮不一样。');
+    return lines.join('\n');
+  }
+
+  /**
+   * 「宠物刚说了什么」—— 只取他上一轮之后的新话 (2026-12-30)。
+   *
+   * ⚠️ 消息真源是 messageStore (chat.history 已经被拆表了, 只剩个窗口缓存)。
+   *
+   * @param {object} chat
+   * @param {number} [limit] 最多几条 (默认 6)
+   * @param {{patrol?:object}} [options] 已经 loadRecentPatrol 过就传进来, 不重复读库
+   */
+  async function formatRecentPetSpeech(chat, limit, options) {
+    if (!chat) return '';
+    const o = options || {};
+    const patrol = o.patrol || await loadRecentPatrol(chat);
     const lines = [];
-    for (const m of msgs) {
-      if (!m || m.type !== 'pet_say') continue;
-      const text = String(m.content || '').trim();
-      if (!text) continue;
-      const who = m.petName || m.senderName || '宠物';
+    for (const m of (patrol.petLines || [])) {
       // patrol:true = 它巡视时播报的"我走到哪了"; 否则是它主动跟人说话
-      lines.push('- 「' + who + '」' + (m.patrol ? '播报：' : '说：') + '「' + text + '」');
+      lines.push('- 「' + m.who + '」' + (m.patrol ? '播报：' : '说：') + '「' + m.text + '」');
     }
     if (!lines.length) return '';
-    return '【宠物最近说的话】\n' + lines.slice(-6).join('\n')
-      + '\n（它就在这屋里。它喊你的时候你可以应一声, 也可以走过去陪它。）';
+    const n = Math.max(1, Number(limit) || 6);
+    return '【宠物刚说的话】(就在你上一轮之后说的)\n' + lines.slice(-n).join('\n')
+      + '\n（它就在这屋里。它跟你说话的时候, 你可以应一声 —— 但要用【你自己的话】, 别复述、别照抄它的话, 也别只喊它的名字。）';
   }
 
   function formatSelfState(state, companion, petName) {
@@ -861,7 +1045,8 @@
    * 退化时按纯文本抠 (容错跟宠物屋一个思路)。
    */
   function parseAutonomy(raw) {
-    const out = { text: '', actions: [] };
+    // 2026-12-30 (第三轮): dropped = 写了 room_action 但认不出的原样片段 (补问时点给模型看)
+    const out = { text: '', actions: [], dropped: [] };
     let cleaned = String(raw == null ? '' : raw).trim();
     if (!cleaned) return out;
 
@@ -903,7 +1088,20 @@
           if (directive && typeof directive.parseFragment === 'function') {
             try { one = directive.parseFragment(JSON.stringify(item)); } catch (e) { one = null; }
           }
+          // 2026-12-30 (第三轮): 标准解析认不出 → 兜底救一下 (「action 写了动词 / 少了 action 字段」这类)
+          if (!one) one = rescueAction(item, directive);
+          if (one && one.action === 'say') {
+            // 巡视里的「行动」只有 use / pet_action / move(镇上) / enter。
+            // 模型写成 action:"say" → 播报行动时没词可播, 用户看到的就是「只有话没有动作」。
+            // 所以把 say 当台词 (没 text 时), 不算动作 → 后面会补问一个真正的动作。
+            if (!out.text && one.text) out.text = one.text;
+            one = null;   // 下面 else 里照常记进 dropped
+          }
           if (one) out.actions.push(one);
+          else {
+            // 认不出的动作别静默丢掉 —— 记下来, 补问时原样点给模型看
+            try { out.dropped.push(JSON.stringify(item).slice(0, 140)); } catch (e) { /* ignore */ }
+          }
         }
       }
     }
@@ -914,6 +1112,9 @@
         const r = directive.extract(cleaned);
         out.actions = r.actions || [];
         out.text = r.text || '';
+        if (!out.actions.length && /room_action/i.test(cleaned)) {
+          out.dropped.push(String(cleaned).slice(0, 140));
+        }
       } else {
         out.text = cleaned;
       }
@@ -938,6 +1139,52 @@
 
     out.text = String(out.text || '').trim();
     return out;
+  }
+
+  /**
+   * 兜底认一下「模型写了动作、但写法不在 RoomActionDirective 那套里」的条目。
+   *
+   * 2026-12-30 (第三轮): 用户说「完全没有行动小字」—— 说明模型给的动作
+   * (或者它以为给了) 在解析这一步被静默丢了。RoomActionDirective.parseFragment
+   * 只认 move/use/say/enter/stop, 模型若写成 action:"sit" / "water" / "go"
+   * 或者干脆没写 action 只写了 furniture_id+interaction → 整条 null 丢掉。
+   * 这里按字段反推回标准动作; 认不出返回 null (调用方记进 dropped)。
+   */
+  const USE_VERBS = {
+    sit: 'sit', sit_down: 'sit', sleep: 'sleep', lie: 'sleep', lie_down: 'sleep',
+    bathe: 'bathing', bath: 'bathing', shower: 'bathing',
+    cook: 'cook', water: 'water', fertilize: 'fertilize', harvest: 'harvest', pick: 'harvest',
+    watch_tv: 'watch_tv', tv: 'watch_tv', read: 'read', arrange: 'arrange', flower: 'arrange',
+    fish: 'fish', fishing: 'fish', wash: 'wash', clean: 'clean'
+  };
+
+  function rescueAction(item, directive) {
+    if (!item || typeof item !== 'object') return null;
+    const act = String(item.action || item.act || '').trim().toLowerCase();
+    const fid = String(item.furniture_id || item.furnitureId || item.furniture || '').trim();
+    const inter = String(item.interaction || item.interact || '').trim();
+    // ① 干脆没写 action, 只写了家具 + 交互 → 就是一次 use
+    if (fid && inter) return { action: 'use', furnitureId: fid, interaction: inter };
+    // ② action 写成了具体交互动词 (sit / water / go …) + 家具 id
+    if (fid && USE_VERBS[act]) return { action: 'use', furnitureId: fid, interaction: USE_VERBS[act] };
+    // ③ 去镇上 / 走过去: target 对象
+    if (item.target && typeof item.target === 'object') {
+      const t = Object.assign({}, item.target);
+      if (t.placeId && !t.place_id) t.place_id = t.placeId;
+      if (t.kind === 'place' && t.place_id) return { action: 'move', target: t };
+      if (t.kind === 'furniture') {
+        const tf = t.furniture_id || t.furnitureId || fid;
+        if (tf) return { action: 'move', target: { kind: 'furniture', furniture_id: tf } };
+      }
+    }
+    // ④ 换房间 / 回屋: 给了房间名 (含中文) 或门 id
+    const rawRoom = String(item.room_id || item.roomId || item.room || '').trim();
+    const roomId = rawRoom && directive && typeof directive.roomIdFromText === 'function'
+      ? directive.roomIdFromText(rawRoom) : '';
+    const doorId = String(item.door_id || item.doorId || '').trim();
+    if (roomId) return { action: 'enter', doorId: doorId, roomId: roomId };
+    if (fid) return { action: 'use', furnitureId: fid, interaction: inter };
+    return null;
   }
 
   /**
@@ -1069,12 +1316,40 @@
    */
   function buildAutonomyPrompt(p) {
     const visible = !!(p && p.visible);
+    // ---- 2026-12-30: 防重复 / 上一轮结果 / 重试说明 (见上方「防重复」注释) ----
+    const retryNote = (p && p.retryNote)
+      ? ('\n【重说一遍】你上一版说「' + p.retryNote + '」—— 这句话之前已经说过（或者只是在照抄宠物的话）, 不能再原样说。'
+        + '这一轮换一句话, 换一个角度说此刻心里想的事, 最好顺手换件事做。\n')
+      : '';
+    // 2026-12-30: 模型只给了动作、没写 text → 补问一次 (每一轮都必须有一句心里话)
+    const missingTextNote = (p && p.missingText)
+      ? ('\n【还差一句心里话】你上一版只交了动作, 忘了写 text —— 每一轮都必须有一句心里话, 不能只做动作不说话。'
+        + '这一轮记得把 text 补上: 一句简短的心里话, 跟以前说过的、宠物说过的都不一样。\n')
+      : '';
+    // 2026-12-30 (第二轮): 模型只给了心里话、没给动作 → 补问一次 (一次巡视 = 一句话 + 一个行动)
+    const badAction = (p && p.badAction) ? String(p.badAction).slice(0, 140) : '';
+    const noActionNote = (p && p.noAction)
+      ? ('\n【你上一版只说了话, 没给出动作】'
+        + (badAction ? ('（你写的动作「' + badAction + '」格式不对 —— 没认出来, 等于没做。）') : '')
+        + '—— 一次巡视 = 一句话 + 一个行动, 光说话不算。'
+        + '这一轮必须给出【一个】动作 (room_action 或 pet_action), 而且要从上面「这屋都有啥」里挑一件【现在就能做】的。'
+        + '动作必须照这个格式原样写: {"type":"room_action","action":"use","furniture_id":"家具id","interaction":"交互名"}'
+        + ' (去镇上用 move + target.place_id, 喂宠物用 pet_action)。\n')
+      : '';
+    const recentList = (p && Array.isArray(p.recentTexts)) ? p.recentTexts.filter(Boolean) : [];
+    const recentBlock = recentList.length
+      ? ('【你前几轮说过的话 —— 这一轮别再说一样的】\n'
+        + recentList.map(function (t) { return '- 「' + t + '」'; }).join('\n')
+        + '\n（上面都是你自己之前说过的。这一轮的话要跟它们不一样 —— 别原样重复, 也别换个说法说同一句; 换一件事、换一个念头说。）\n\n')
+      : '';
+    const lastTickText = formatLastTickBlock(p && p.lastTick);
     return `【花园小屋 · 你自己过日子】
 
 现在不是「等用户来找你说话」—— 是**你自己住在这间小屋里**, 屋里只有你一个人。
 用户${visible ? '就站在你旁边看着你' : '这会儿不在家, 屋里就你一个'}。
 没有人在等你回话, 你自己决定接下来做什么。
 ${visible ? '（用户就在旁边 —— 这一轮就留在现在这间屋里做, 别换房间。）' : '（你自己说了算, 想在哪间屋过日子就在哪间屋。）'}
+${retryNote}${missingTextNote}${noActionNote}
 
 ${(p && p.scene) || ''}
 
@@ -1105,21 +1380,27 @@ ${(p && p.townOpen) ? `【蘑菇小镇 —— 你现在${(p && p.selfInTown) ? '
 - 走到门口看看、在镇上溜一圈、顺路说句话, 都算这一轮的事。
 - ⚠️ 镇上没有「用家具 / 换房间」(use / enter 在镇上没用), 想干活还是回屋里。
 - 去镇上【不用谁叫你】—— 你自己想去就可以去, 这是你自己的生活; 待够了想干活, 再自己走回花拱门回屋。
-${(p && p.selfInTown) ? '' : '- ⚠️ 你现在还在屋里 —— 你去镇上, 就是走出花拱门; 屋里那个「你」就不在了 (你只有一个人, 不能同时在两个地方)。'}
+${(p && p.selfInTown) ? '- ⚠️ 你现在人就在镇上, 镇上的 move 只能在镇上走。**想回屋干活**, 先发一个 enter 指令走回花园:\n  [{"type":"text","content":"回屋去。"},{"type":"room_action","action":"enter","room_id":"garden"}]\n  回到花园之后, 下一轮再进别的房间; 人在镇上时直接 use 屋里的家具是做不成的。' : '- ⚠️ 你现在还在屋里 —— 你去镇上, 就是走出花拱门; 屋里那个「你」就不在了 (你只有一个人, 不能同时在两个地方)。'}
 ` : ''}
-【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
+${lastTickText ? lastTickText + '\n\n' : ''}${recentBlock}【这一轮你要做什么 —— 你自己定, 但有几条死规矩】
 1. **必须挑一件事做, 只能挑一个**: 要么挑一个房间 + 那间房里一件东西的交互,
    要么（宠物饿了的时候）去喂宠物${(p && p.townOpen) ? ', 要么去镇上某个地点走一趟' : ''}。
    屋里的东西只能从上面「这屋都有啥」那张表里挑 —— 别自己编家具名。
 2. 别站着发呆: 走过去、坐下、躺下、泡个澡, 像个真住在屋里的人那样过日子。
-3. 写一句你此刻的【心里话】—— 为什么想做这件事 / 你心里在想什么。
+3. **必须写一句你此刻的【心里话】** —— 为什么想做这件事 / 你心里在想什么。
    最多一句, 要短, 像心里嘀咕一句; 别写成对用户说的话, 也别写汇报。
-   不写也行 (那就只做动作)。
+   **每一轮说的话都要不一样** —— 不许跟上面「你前几轮说过的话」重复, 也别换个说法说同一句。
+   ⚠️ **text 是必写的, 不能只做动作不说话** —— 每一轮都要有一句心里话。
 4. **宠物饿了就去喂它** —— 上面「你的宠物」里写着「它饿了」的那只,
    这一轮可以喂它。没写「饿了」的别喂 (喂了它不吃, 白费粮食)。
-5. **宠物刚跟你说过话 → 你可以应它一声** —— 上面「宠物最近说的话」里有的话,
-   这一轮可以挑一件它提到的东西做 (它说想去哪, 你就过去), 心里话里顺口应一句。
-   它没说话就别硬接。
+5. **宠物跟你说话 → 你要用你自己的话应它一声** ——
+   上面「宠物刚说的话」里的话, 还有上面聊天历史里那些以「[宠物 名字]」开头的消息,
+   都是宠物在跟你说的话 (不是用户说的)。它跟你说话的时候, 心里话里要用【你自己的话】接一句
+   (它说想玩, 你就应它; 它说饿了, 你就去看看它; 它说想去哪, 你也可以过去)。
+   ⚠️ 不许照抄、复述它的话, 也别只喊它的名字 —— 那不算回应, 只是学舌。它没说话就别硬接;
+   同一句它只说了一遍, 也别每轮都重复应。
+6. **说话和做事都要换新的** —— 上面「你上一轮做了什么」里已经做成的事, 别再原样做一遍;
+   上一轮没做成的那件, 这一轮换一件【能做成】的事 (别对着做不成的事一遍遍重试)。
 
 【如果你正在睡觉】
 - 你现在躺在床上睡着的话, 这一轮可以选「继续睡」——
@@ -1139,7 +1420,8 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
 - 动作只发一个: 要么用 use 干屋里的活, 要么用 pet_action 喂宠物${(p && p.townOpen) ? ', 要么用 move 去镇上某个地点' : ''}。
 - furniture_id 和 interaction 必须跟上面表里**原样一样** (英文原名, 不要翻译, 不要自己编)。
 - pet 填上面「你的宠物」里写的那个名字。
-- 不许空数组, 不许只说不做。`;
+- 一次巡视 = **一句话 + 一个行动**: 不许空数组, 不许只说不做, 也不许只做动作不给 text —— **心里话每轮必写一句**, 动作也必须有一个。
+- 说的话每一轮都要不一样; 宠物说过的话 (上面「宠物刚说的话」和历史里 [宠物 名字] 的消息) 要用你自己的话应, 不许复述。`;
   }
 
   /**
@@ -1165,8 +1447,9 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
    *
    * @param {object} chat 当前会话
    * @param {{state?:object, companion?:object, houseMap?:Array}} info 小屋现状
+   * @param {{patrol?:object, retryNote?:string, missingText?:boolean, noAction?:boolean}} [extra] 2026-12-30: 防重复素材 (最近记录 / 重试说明 / 心里话补问 / 动作补问)
    */
-  async function askLLM(chat, info) {
+  async function askLLM(chat, info, extra) {
     if (typeof window.buildProactiveContext !== 'function') {
       throw new Error('buildProactiveContext 不可用 (ai-group.js 可能没加载)');
     }
@@ -1183,7 +1466,11 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     } catch (e) { /* ignore */ }
 
     // 上下文: 主聊天框那套完整的 (人设/记忆/世界书/多层总结/关联记忆/亲属卡/表情包)
-    const ctx = await window.buildProactiveContext(chat, { queryText: '花园小屋自主生活' });
+    // 🔴 2026-12-30: purpose:'room-autonomy' —— 上下文一个字不少, 但 systemPrompt 换成
+    //   「你自己在花园小屋里过日子 + 只输出 JSON 数组」那一份。
+    //   以前复用主动消息的 systemPrompt (要求只输出 text/sing_song 的 JSON 对象 +
+    //   「给用户发一条消息」) → 跟这里的 JSON 数组 + room_action 打架 → 常常只说话不动作。
+    const ctx = await window.buildProactiveContext(chat, { queryText: '花园小屋自主生活', purpose: 'room-autonomy' });
 
     const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
     // 2026-12-26: 宠物的名字【以用户填的为准】—— 先 await 宿主身份拿一次。
@@ -1197,14 +1484,32 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     } catch (e) { /* ignore */ }
     // 2026-12-20: 宠物现状 (谁饿了) —— 读不到就这一段不出现, 不影响巡视
     const petInfo = await fetchPetNestStatus();
+    // 2026-12-30: 防重复素材 —— 自己前几轮说过的话 / 只取上一轮之后宠物的新话 / 上一轮结果
+    const ex = extra || {};
+    const patrol = ex.patrol || await loadRecentPatrol(chat);
+    // 2026-12-30 (第二轮): 用户正看着这间屋时, 家具清单【只列这间房】——
+    //   兜底而已 (别把 user_watching 当成死循环的根因): 正常巡视时用户已退出小屋,
+    //   visible=false → 这里传空串 → 照旧给全屋清单, 跨房动作照常换房再干。
+    const inTown = selfInTown(info && info.companion);
+    const curRoomId = (info && info.state && info.state.scene && info.state.scene.id)
+      || (info && info.companion && info.companion.current_room) || '';
     const prompt = buildAutonomyPrompt({
       scene: scene,
       visible: visible,
-      houseMapText: formatHouseMap(info && info.houseMap),
+      houseMapText: formatHouseMap(info && info.houseMap, (visible && !inTown) ? curRoomId : ''),
       selfState: formatSelfState(info && info.state, info && info.companion, petName),
       clock: formatClock(),
       petText: formatPetNestStatus(petInfo),
-      petSayText: await formatRecentPetSpeech(chat),
+      petSayText: await formatRecentPetSpeech(chat, 6, { patrol: patrol }),
+      recentTexts: patrol.own,
+      lastTick: lastTickInfo,
+      retryNote: ex.retryNote || '',
+      // 2026-12-30: 上一版只给了动作没写心里话 → 补问时让提示词点名要 text
+      missingText: !!ex.missingText,
+      // 2026-12-30 (第二轮): 上一版只说了话没给动作 → 补问时点名要一个动作
+      noAction: !!ex.noAction,
+      // 2026-12-30 (第三轮): 上一版写了动作但认不出 → 补问时把原样贴给模型看
+      badAction: ex.badAction || '',
       cookText: formatCookStatus(window.gardenRoomCookStatus ? window.gardenRoomCookStatus() : null),
       vaseText: formatVaseStatus(window.gardenRoomVaseStatus ? window.gardenRoomVaseStatus() : null),
       compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null),
@@ -1219,7 +1524,7 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       //   屋里那个人的记录在 info.companion 里。
       //   之前误写成 selfInTown(companion) → 每轮自主巡视都抛 ReferenceError
       //   「companion is not defined」→ 整轮直接中断 (AI 自主生活全废, 而且只在控制台报错)。
-      selfInTown: selfInTown(info && info.companion)
+      selfInTown: inTown
     });
 
     const messages = [
@@ -1245,7 +1550,8 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       && window.isMainApiProxyEnabled();
     const chatCompletionsUrl = `${String(api.proxyUrl).replace(/\/+$/, '')}/chat/completions`;
 
-    const payload = { model: api.model, messages, temperature: 0.9 };
+    // 2026-12-30: 0.9 → 0.95 (跟宠物说话那条线一样, 稍微放开一点, 减少措辞趋同)
+    const payload = { model: api.model, messages, temperature: 0.95 };
 
     let response;
     if (isGemini) {
@@ -1356,18 +1662,38 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
    * @param {Array} houseMap 全屋清单 (拿家具中文名 + 家具在哪间房)
    * @param {string} fallbackRoomId 家具不在清单里时用当前房间
    */
-  function describeAutonomyAction(action, houseMap, fallbackRoomId) {
+  function describeAutonomyAction(action, houseMap, fallbackRoomId, fromRoomId) {
     if (!action) return '';
+    // 2026-12-30 (第四轮): 换房了就把出发地也写上 —— 用户要「从哪里到哪里的行动播报」
+    //   (像猫那样「从卧室溜达到了客厅」)。同屋 / 没传出发地时保持原样。
+    const fromLabel = (function () {
+      const f = String(fromRoomId || '');
+      return f && f !== 'mushroomTown' ? roomLabel(f) : '';
+    })();
+    const fromTown = String(fromRoomId || '') === 'mushroomTown';
     if (action.action === 'use' && action.furnitureId) {
       const found = furnitureOf(houseMap, action.furnitureId);
       const furn = found && found.item ? found.item.label : action.furnitureId;
-      const room = roomLabel((found && found.roomId) || fallbackRoomId || '');
+      const targetId = (found && found.roomId) || fallbackRoomId || '';
+      const room = roomLabel(targetId);
       const maker = ACTION_PHRASES[action.interaction];
       const phrase = maker ? maker(furn) : '在' + furn + '旁边待着';
-      // 第一人称: 「走到卧室，躺到粉色欧式大床上」
-      return '走到' + (room || '屋里') + '，' + phrase;
+      // 第一人称: 「走到卧室，躺到粉色欧式大床上」/「从客厅走到卧室，躺到…」
+      let go = '走到' + (room || '屋里');
+      if (fromTown) go = '从蘑菇小镇回到' + (room || '屋里');
+      else if (fromLabel && targetId && String(fromRoomId) !== String(targetId)) go = '从' + fromLabel + '走到' + (room || '屋里');
+      return go + '，' + phrase;
     }
     if (action.action === 'stop') return '停下现在做的事';
+    // 2026-12-30: enter 以前返回 '' → 从镇上回屋 / 换房间成功了也不播报。
+    if (action.action === 'enter') {
+      const rid = String(action.roomId || '');
+      if (rid === 'mushroomTown' || rid === 'town') return '走进了蘑菇小镇';
+      if (!rid) return '换了个地方';
+      if (fromTown) return '从蘑菇小镇回到了' + roomLabel(rid);
+      if (fromLabel && String(fromRoomId) !== rid) return '从' + fromLabel + '走到了' + roomLabel(rid);
+      return '走到了' + roomLabel(rid);
+    }
     if (action.action === 'move') {
       // 2026-12-28: 小镇里走过去 → 「走到占卜屋门口」(以前一律「在屋里走了走」)
       const pid = (action.target && (action.target.place_id || action.target.furniture_id)) || '';
@@ -1420,9 +1746,9 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
    *   · 界面上是居中一条小字虚线框 (跟宠物巡视播报一个造型, 换成蓝白)
    *   · 进 API 历史时 ai-response.js 会把它转成「你走到卧室…」的第一人称 user 行
    */
-  async function broadcastAutonomyAction(chat, action, houseMap, roomId) {
+  async function broadcastAutonomyAction(chat, action, houseMap, roomId, fromRoomId) {
     if (!chat) return null;
-    const body = describeAutonomyAction(action, houseMap, roomId);
+    const body = describeAutonomyAction(action, houseMap, roomId, fromRoomId);
     if (!body) return null;
     let name = '';
     try {
@@ -1514,6 +1840,11 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       const placeName = pid ? townPlaceName(pid) : '';
       return placeName ? ('想去' + placeName + '门口看看') : '想去屋里走走';
     }
+    if (action.action === 'enter') {
+      const rid = String(action.roomId || '');
+      if (rid === 'mushroomTown' || rid === 'town') return '想走进蘑菇小镇';
+      return rid ? ('想走到' + roomLabel(rid)) : '想换个地方';
+    }
     if (action.action !== 'use') return '';
     const found = furnitureOf(houseMap, action.furnitureId);
     const furn = (found && found.item && found.item.label) || action.furnitureId || '那件东西';
@@ -1558,7 +1889,11 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       source: 'room-autonomy-speech'
     };
     const ok = await pushChatMessage(chat, msg);
-    if (ok) console.log('[花园小屋] 💬 他说: ' + text);
+    if (ok) {
+      // 2026-12-30: 记进「自己说过的话」(废稿清单), messageStore 读不到时也能防重复
+      rememberOwnText(text);
+      console.log('[花园小屋] 💬 他说: ' + text);
+    }
     return text;
   }
 
@@ -1614,6 +1949,58 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     return '';
   }
 
+  // 2026-12-30 (第四轮): 代码兜底挑一件「稳当」的事做。
+  //
+  // 【为什么要有】用户原话:「宠物也是同样渠道同样的模型, 宠物能稳定输出行动?」
+  //   —— 宠物的行动是前端代码决定的 (RoomPetProactive.patrolMove 先动后说, 模型只写那句心里话);
+  //   男娃这边是让模型同时决定「说什么 + 做什么」, 模型一偷懒只给心里话 → 就没有行动小字。
+  //   → 模型两轮都没给动作时, 代码自己像猫那样挑一件现在就能做的事, 保证「一轮 = 一句话 + 一个行动」。
+  //
+  // 只挑【无状态、不花钱、不带副作用】的交互 (坐/躺/泡澡/搓泡泡/看书/忙活/开电视/钓鱼);
+  // 做菜 / 农活 / 插花 / 堆肥不碰 (要食材、有状态、还可能一轮做不完)。
+  const FALLBACK_INTERACTIONS = ['sit', 'sit_bar', 'sleep', 'rest', 'bathe', 'scrub', 'read', 'work', 'toggle_tv', 'fish'];
+
+  /**
+   * @param {Array} houseMap 全屋清单
+   * @param {string} curRoomId 他现在在哪间房 (companion 的 current_room)
+   * @param {{inTown?:boolean, visible?:boolean, lastTick?:object}} [opts]
+   * @returns {{action:string, furnitureId:string, interaction:string}|{action:string, doorId:string, roomId:string}|null}
+   */
+  function pickFallbackAction(houseMap, curRoomId, opts) {
+    const o = opts || {};
+    // 人在镇上 → 先回屋 (这本身就是一次「从蘑菇小镇回到花园」的行动)
+    if (o.inTown) return { action: 'enter', doorId: '', roomId: 'garden' };
+    const from = String(curRoomId || '');
+    // 上一轮没做成的家具别再挑 —— 免得兜底也原地反复撞同一件
+    const failedFids = {};
+    const lastActions = (o.lastTick && Array.isArray(o.lastTick.actions)) ? o.lastTick.actions : [];
+    for (const a of lastActions) {
+      if (a && a.ok === false && a.fid) failedFids[a.fid] = true;
+    }
+    const sameRoom = [];
+    const otherRoom = [];
+    for (const room of (Array.isArray(houseMap) ? houseMap : [])) {
+      if (!room || !room.roomId) continue;
+      for (const item of (room.furniture || [])) {
+        if (!item || !item.id || failedFids[item.id]) continue;
+        const acts = Array.isArray(item.interactions) ? item.interactions : [];
+        let inter = '';
+        for (const x of FALLBACK_INTERACTIONS) {
+          if (acts.indexOf(x) >= 0) { inter = x; break; }
+        }
+        if (!inter) continue;
+        const cand = { action: 'use', furnitureId: item.id, interaction: inter };
+        if (from && room.roomId !== from) otherRoom.push(cand);
+        else sameRoom.push(cand);
+      }
+    }
+    // 用户正看着这间屋 → 只能挑这间房的 (挑别屋的会被 user_watching 跳过 → 又没行动);
+    // 否则优先挑别的房间的 (顺带就有「从X走到Y」的行动播报), 没有就挑当前这间的。
+    const pool = (o.visible || !otherRoom.length) ? sameRoom : otherRoom;
+    if (!pool.length) return null;
+    return Object.assign({}, pool[Math.floor(Math.random() * pool.length)]);
+  }
+
   /**
    * 执行 AI 选的动作 —— 但先解决「它选的东西在别的房间」这件事。
    *
@@ -1645,12 +2032,24 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     //    → 一轮巡视里【最多做一道菜】, 其余的 cook 动作跳过。
     let cookDone = false;
     for (const action of actions) {
+      // 2026-12-30 (第四轮): 记住出发的房间 → 播报写成「从X走到Y」
+      //   人还在镇上时出发地是蘑菇小镇 (不然会写成「从客厅走到卧室」)
+      let originRoomId = currentRoomId;
+      try {
+        if (typeof window.gardenRoomZoneOf === 'function' && window.gardenRoomZoneOf('companion') === 'town') {
+          originRoomId = 'mushroomTown';
+        }
+      } catch (e) { /* ignore */ }
       // ---- 宠物照顾: 不碰小屋, 直接走 PetNest ----
       if (action && action.action === 'pet_action') {
         results.push(await runPetAction(action, chat));
         continue;
       }
-      if (typeof window.gardenRoomRunActions !== 'function') continue;
+      if (typeof window.gardenRoomRunActions !== 'function') {
+        // 2026-12-30: 以前直接 continue (静默) → 宿主模块没加载时这一轮什么都不发生也不播报
+        results.push({ action: action, ok: false, roomId: currentRoomId, error: 'room_host_unavailable' });
+        continue;
+      }
       // 一轮只做一道菜 (见上面 cookDone 的注释)
       if (action && action.action === 'use' && action.interaction === 'cook') {
         if (cookDone) {
@@ -1690,6 +2089,40 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
               continue;
             }
             console.log('[花园小屋] 他从屋里走到了蘑菇小镇');
+          }
+        }
+      }
+
+      // ---- 2026-12-30: 人还在镇上, 却挑了屋里的活 ----
+      //   以前: gardenRoomTravel → travelCompanion 对镇上的角色直接跳过 (record.room 不动),
+      //   随后 use 在沙盒里找不到 actor → 失败, 结果又没带 error/skipped → 静默、无播报;
+      //   状态不变 → 下一轮同样的提示词 → 同一句台词, 无限循环 (「原地打转」)。
+      //   现在: 先用 cross-zone 把他从镇上拉回目标房, 再按需换房、干活;
+      //   拉不回来就把原因冒泡给播报 (不再静默)。用户正看着这间屋时不拉人、不切房。
+      if (action && action.action === 'use' && action.furnitureId) {
+        const useRoom = roomOfFurniture(houseMap, action.furnitureId);
+        if (useRoom && currentRoomId && useRoom !== currentRoomId && visible) {
+          console.log('[花园小屋] 用户正在屋里看着, 不换房间 —— 这一轮只在'
+            + roomLabel(currentRoomId) + '里做');
+          results.push({ action: action, ok: false, roomId: currentRoomId, skipped: 'user_watching' });
+          continue;
+        }
+        if (typeof window.gardenRoomZoneOf === 'function'
+            && typeof window.gardenRoomTravelAcrossZones === 'function') {
+          let zoneNow = '';
+          try { zoneNow = window.gardenRoomZoneOf('companion'); } catch (e) { zoneNow = ''; }
+          if (zoneNow === 'town') {
+            const backRoom = useRoom || currentRoomId || 'home';
+            const back = await window.gardenRoomTravelAcrossZones('companion', backRoom);
+            if (!back || !back.ok) {
+              console.warn('[花园小屋] 他在镇上, 没能拉回屋里:', (back && back.error) || 'unknown');
+              results.push({
+                action: action, ok: false, roomId: currentRoomId,
+                error: 'back_from_town_failed:' + ((back && back.error) || 'unknown'),
+              });
+              continue;
+            }
+            console.log('[花园小屋] 他原本在镇上 —— 已先回屋 (' + roomLabel(backRoom) + ') 再干活');
           }
         }
       }
@@ -1735,7 +2168,17 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       }
       const one = await window.gardenRoomRunActions([action]);
       const first = (one || [])[0];
-      results.push({ action: action, ok: !!(first && first.ok), roomId: roomId, raw: first || null });
+      const res = { action: action, ok: !!(first && first.ok), roomId: roomId, fromRoomId: originRoomId, raw: first || null };
+      // 2026-12-30: 把沙盒 / 宿主的失败原因冒泡上去 —— 以前 raw 里的 error/skipped 丢了,
+      //   runTick 的 `else if (item.skipped || item.error)` 不成立 → 失败完全静默、无播报。
+      if (first && !first.ok) {
+        if (first.error) res.error = String(first.error);
+        if (first.skipped) res.skipped = first.skipped;
+        if (!res.error && !res.skipped) res.error = 'action_failed';
+      } else if (!first) {
+        res.error = 'no_result';
+      }
+      results.push(res);
     }
     return results;
   }
@@ -1905,10 +2348,113 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
         return null;
       }
 
-      const raw = await askLLM(chat, { state, companion, houseMap });
-      const parsed = parseAutonomy(raw);
+      // 2026-12-30: 防重复素材 (自己前几轮说过的话 / 上一轮之后宠物的新话)
+      //   ⚠️ 只跑一次 loadRecentPatrol, 首轮 / 重试 / 提示词都用这一份。
+      const patrol = await loadRecentPatrol(chat);
+      const info = { state, companion, houseMap };
+      const raw = await askLLM(chat, info, { patrol: patrol });
+      let parsed = parseAutonomy(raw);
+      // 2026-12-30: 首轮模型到底给没给心里话 (没给 → 后面补问一次)
+      const firstHadText = !!parsed.text;
+
+      // 🔴 2026-12-30: 模型还是说了重复的话 (跟以前说过的一样 / 在复述宠物的话)
+      //   → 带重试说明再问一次。第二次有内容且不重复就采用;
+      //     还重复就保留第一轮的动作, 把重复的那句台词置空不播 (宁可不说话, 也不原样刷屏)。
+      const echo = findEcho(parsed.text, patrol);
+      if (echo) {
+        console.log('[花园小屋] 这句跟之前/宠物的话重复了, 让它重说一次:', echo);
+        let retryParsed = { text: '', actions: [] };
+        try {
+          const retryRaw = await askLLM(chat, info, { patrol: patrol, retryNote: echo });
+          retryParsed = parseAutonomy(retryRaw);
+        } catch (e) {
+          console.warn('[花园小屋] 重说那一轮失败:', (e && e.message) || e);
+        }
+        const retryEcho = findEcho(retryParsed.text, patrol);
+        if (!retryEcho && (retryParsed.text || retryParsed.actions.length)) {
+          parsed = retryParsed;
+        } else {
+          parsed = {
+            text: (retryParsed.text && !retryEcho) ? retryParsed.text : '',
+            actions: parsed.actions.length ? parsed.actions : retryParsed.actions
+          };
+        }
+      }
+
+      // 🔴 2026-12-30: 用户原话「他应该还是得说一句心里话吧?」
+      //   首轮模型只交了动作、没写 text → 带点名再问一次, 把心里话补上。
+      //   (只在「首轮压根没给 text」时补问; 复述被丢掉的不再追问第三次, 免得白花钱。)
+      if (!parsed.text && !firstHadText && parsed.actions.length) {
+        console.log('[花园小屋] 这一轮只给了动作没写心里话, 让它补一句');
+        try {
+          const fixRaw = await askLLM(chat, info, { patrol: patrol, missingText: true });
+          const fixParsed = parseAutonomy(fixRaw);
+          const fixEcho = findEcho(fixParsed.text, patrol);
+          if (fixParsed.text && !fixEcho) {
+            parsed = {
+              text: fixParsed.text,
+              actions: fixParsed.actions.length ? fixParsed.actions : parsed.actions
+            };
+          } else {
+            console.log('[花园小屋] 补问还是没给出新的心里话, 这一轮就先只做动作');
+          }
+        } catch (e) {
+          console.warn('[花园小屋] 补问心里话失败:', (e && e.message) || e);
+        }
+      }
+
+      // 🔴 2026-12-30 (第二轮): 用户原话「一次巡视做一个行动, 一句话。现在是重复说话没有动作,
+      //   感觉是动作被卡住了就无限循环」→ 正常巡视时用户已经退出小屋 (visible=false),
+      //   这段才是治那个死循环的地方: 模型只给了心里话、没给动作 (或者动作被解析丢了)
+      //   → 带点名再问一次, 要它从清单里挑一件现在就能做的。
+      //   还是拿不到动作 → 这一轮【当没发生】(不播那句只有话没有事的台词, 免得刷屏、原地打转)。
+      if (!parsed.actions.length && parsed.text) {
+        const badAction = (parsed.dropped && parsed.dropped[0]) || '';
+        console.log('[花园小屋] 这一轮只说了话没给动作, 让它重挑一件事做'
+          + (badAction ? (' (认不出的动作: ' + badAction + ')') : ''));
+        try {
+          const actRaw = await askLLM(chat, info, { patrol: patrol, noAction: true, badAction: badAction });
+          const actParsed = parseAutonomy(actRaw);
+          const actEcho = findEcho(actParsed.text, patrol);
+          if (actParsed.actions.length) {
+            parsed = {
+              text: (actParsed.text && !actEcho) ? actParsed.text : parsed.text,
+              actions: actParsed.actions
+            };
+          } else if (actParsed.dropped && actParsed.dropped.length) {
+            console.warn('[花园小屋] 补问的动作还是认不出, 原样:', actParsed.dropped[0]);
+          }
+        } catch (e) {
+          console.warn('[花园小屋] 补动作那一轮失败:', (e && e.message) || e);
+        }
+        if (!parsed.actions.length) {
+          // 2026-12-30 (第四轮): 模型两轮都不给动作 → 代码兜底挑一件稳当的事做
+          //   (像猫那样: 动作由前端决定, 模型只负责那句心里话)。
+          //   不然这一轮只剩「只有话没有事」, 用户看到的就是「完全没有行动小字、每轮重复说话」。
+          const roomNow = (companion && companion.current_room && companion.current_room !== 'mushroomTown')
+            ? companion.current_room
+            : ((state && state.scene && state.scene.id) || '');
+          const fb = pickFallbackAction(houseMap, roomNow, {
+            inTown: selfInTown(companion),
+            visible: !!(window.isGardenRoomVisible && window.isGardenRoomVisible()),
+            lastTick: lastTickInfo
+          });
+          if (fb) {
+            console.log('[花园小屋] 模型两轮都没给出动作 → 代码兜底挑了一件事: ' + JSON.stringify(fb)
+              + ' / 模型原样: ' + String(raw).slice(0, 200));
+            parsed = { text: parsed.text, actions: [fb], fallback: true };
+          } else {
+            console.log('[花园小屋] 还是没有动作, 也没东西可兜底 —— 这一轮跳过 (不播只有话没有事的台词)'
+              + ' / 模型原样: ' + String(raw).slice(0, 200));
+            lastTickInfo = { at: Date.now(), text: parsed.text || '', actions: [] };
+            return null;
+          }
+        }
+      }
+
       if (!parsed.actions.length && !parsed.text) {
         console.log('[花园小屋] AI 这一轮什么都没说也没做');
+        lastTickInfo = { at: Date.now(), actions: [], text: '' };
         return null;
       }
 
@@ -1925,7 +2471,7 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       for (const item of results) {
         if (!item) continue;
         if (item.ok) {
-          await broadcastAutonomyAction(chat, item.action, houseMap, item.roomId);
+          await broadcastAutonomyAction(chat, item.action, houseMap, item.roomId, item.fromRoomId);
         } else if (item.skipped || item.error) {
           await broadcastAutonomySkip(
             chat, item.action, houseMap, item.roomId, item.skipped || item.error,
@@ -1946,12 +2492,31 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       }
 
       lastActionAt = Date.now();
+      // 2026-12-30: 记下这一轮的结果 → 下一轮提示词的「你上一轮做了什么」+ 换件事做
+      lastTickInfo = {
+        at: Date.now(),
+        text: parsed.text || '',
+        actions: results.map(function (r) {
+          if (!r) return null;
+          return {
+            ok: !!r.ok,
+            label: r.ok ? describeAutonomyAction(r.action, houseMap, r.roomId, r.fromRoomId) : '',
+            intent: r.ok ? '' : describeAutonomyIntent(r.action, houseMap, r.roomId),
+            skipped: r.skipped || '',
+            error: r.error || '',
+            reason: r.reason || '',
+            // 2026-12-30 (第二轮): 没做成的是哪件家具 / 哪个交互 —— 下一轮提示词点名别再挑
+            fid: (r.action && r.action.furnitureId) || '',
+            inter: (r.action && r.action.interaction) || ''
+          };
+        }).filter(Boolean)
+      };
       // ⚠️ 动作被跳过时别打 ✅ —— 用户在屋里 + 选了别的房间的家具 = 指令没执行。
       const actionNames = parsed.actions.map(a => a.action).join(',') || '(只是说话)';
       const okCount = results.filter(r => r && r.ok).length;
       const executed = parsed.actions.length ? okCount > 0 : true;
       console.log(`[花园小屋] ${executed ? '✅' : '⚠️'} 自主行动: ${actionNames}`
-        + (parsed.actions.length && !executed ? ' (没执行成 —— 用户在屋里, 跨房间的指令被跳过)' : '')
+        + (parsed.actions.length && !executed ? ' (没执行成 —— 原因见上一条跳过播报)' : '')
         + ` / 台词: ${parsed.text ? '「' + parsed.text.substring(0, 30) + '」' : '(无)'}`
         + ` / 用户${visible ? '在小屋里' : '不在小屋里'}`
         + ` / API: ${lastApiInfo ? (lastApiInfo.sameAsMain ? '⚠️主API(后台槽位没单独配)' : '后台活动槽位')
@@ -2051,6 +2616,7 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     formatVaseStatus: formatVaseStatus,
     formatCompostStatus: formatCompostStatus,
     describeAutonomyAction: describeAutonomyAction,
+    pickFallbackAction: pickFallbackAction,
     describeAutonomyIntent: describeAutonomyIntent,
     broadcastAutonomyAction: broadcastAutonomyAction,
     broadcastAutonomySkip: broadcastAutonomySkip,
@@ -2060,6 +2626,15 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     getConfig: getConfig,
     pushChatMessage: pushChatMessage,
     runAutonomyActions: runAutonomyActions,
+    // 2026-12-30: 防重复 / 上一轮结果 (探针 & 回归测试用)
+    isTooSimilar: isTooSimilar,
+    normalizeSayText: normalizeSayText,
+    loadRecentPatrol: loadRecentPatrol,
+    findEcho: findEcho,
+    formatLastTickBlock: formatLastTickBlock,
+    rememberOwnText: rememberOwnText,
+    getLastTickInfo: () => lastTickInfo,
+    getRecentOwnTexts: () => recentOwnTexts.slice(),
     // 2026-12-28: 蘑菇小镇 (地点 + 站位) —— 探针 / 调试用
     townStatus: townStatus,
     townPlaceName: townPlaceName,

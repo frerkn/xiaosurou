@@ -1297,9 +1297,92 @@ ${qzoneStickerGuide}
   // 返回 { systemPrompt, history, proxyUrl, apiKey, model, ... }
   // 调用方: triggerProactiveMessage (老功能) + proactive-wake.generateProactiveMessage (新通道)
   // ============================================================
+  /**
+   * 花园小屋「自主生活」巡视用的 systemPrompt (2026-12-30)。
+   *
+   * 【为什么单独拼一份】
+   *   巡视以前直接复用「主动给用户发消息」那份 systemPrompt:
+   *     · 身份写的是「你在用户沉默时主动给他/她发一条消息」
+   *     · 格式要求「必须是一个 JSON 对象 (text 或 sing_song), 只输出 JSON」
+   *   跟巡视自己那句「只输出 JSON 数组 + room_action」打架 →
+   *   模型常常只吐一条 text、不动作 (于是没有行动播报), 措辞也越来越像主动消息。
+   *   → 这里【上下文一个字不少】(人设/世界书/长期记忆/多层总结/关联记忆/亲属卡/表情包/历史),
+   *     只把身份头和输出格式换成自主生活那一套。默认 (发消息) 分支一个字没动。
+   */
+  function buildRoomAutonomySystemPrompt(p) {
+    const o = p || {};
+    const name = (o.chat && o.chat.originalName) || '角色';
+    const userNickname = o.userNickname || '用户';
+    const settings = (o.chat && o.chat.settings) || {};
+    const L = [];
+    L.push('# 你的任务');
+    L.push('你正在扮演角色"' + name + '"（本名）。你现在【独自住在花园小屋里过日子】——');
+    L.push('这是你自己住的地方，不是等用户来找你说话的聊天窗口。用户（' + userNickname + '）这会儿不在你身边（或者只是在旁边看着你），没有人在等你回话。');
+    L.push('下面那条【花园小屋 · 你自己过日子】的消息写的是你此刻的处境和这一轮要做的事 —— 那不是用户发来的话，照着它自己决定就好。');
+    L.push('');
+    if (o.timePerception) {
+      L.push('# 【情景感知】');
+      L.push('- **当前时间**: ' + (o.currentTime || '') + (o.timeOfDayGreeting ? ' (' + o.timeOfDayGreeting + ')' : ''));
+      if (o.silenceHint) L.push('- **对话状态**: ' + o.silenceHint);
+      L.push('');
+    }
+    L.push('# 你的角色与记忆（跟平时聊天时是同一套，必须严格遵守）');
+    L.push('- **你的角色设定**: ' + (settings.aiPersona || '(未设置)'));
+    L.push('- **' + userNickname + '的人设**: ' + (settings.myPersona || '(未设置)'));
+    L.push('');
+    if (o.worldBookContent) L.push(o.worldBookContent);
+    if (o.longTermMemoryContext) L.push(o.longTermMemoryContext);
+    if (o.multiLayeredSummaryContext) L.push(o.multiLayeredSummaryContext);
+    if (o.linkedMemoryContext) L.push(o.linkedMemoryContext);
+    if (o.kinshipContext) L.push(o.kinshipContext);
+    if (o.stickerContext) {
+      L.push('# 可用表情包');
+      L.push('- 你在这里【不发表情包】，下面列表只帮你理解平时聊天里的表情含义。');
+      L.push(o.stickerContext);
+    }
+    L.push('（最近的对话已作为 messages 数组喂入 —— 怎么读它们：');
+    L.push('- 以「[宠物 名字]」开头的消息，是你屋里的宠物在跟你说话（不是用户说的）。它就在这屋里，你要在心里话里用【你自己的话】应它一声——别照抄、别复述它的话，也别只喊它的名字。');
+    L.push('- 「你心里嘀咕：…」是你自己前几轮说过的心里话，「你走到…」是你自己前几轮做过的事——这一轮别再原样重复。');
+    L.push('- 其余 user / assistant 行是你和用户平时的聊天，可以参考；但这一轮不是回复用户，也不是给用户发消息。）');
+    L.push('');
+    L.push('# 这一轮的输出格式（只看这一条）');
+    L.push('1. 【只输出一个 JSON 数组】，不要输出别的文字，不要 markdown 代码块，不要输出单个 JSON 对象，也不要 sing_song。');
+    L.push('2. 数组里第一项是 text：{"type":"text","content":"你此刻心里的一句嘀咕"}（短，第一人称，像自言自语，不是发给用户的消息）。【每轮必写】—— 不能只做动作不说话；也别跟上面「你心里嘀咕：…」说过的一样。');
+    L.push('   · 宠物最近跟你说过话（历史里 [宠物 名字] 的行，或下面那条消息里的「宠物刚说的话」）→ text 里用你自己的话接它一句，不许照抄。');
+    L.push('3. 后面必须跟【一个】动作，例如：');
+    L.push('   - 屋里的活：{"type":"room_action","action":"use","furniture_id":"…","interaction":"…"}');
+    L.push('   - 换地方：{"type":"room_action","action":"enter","room_id":"…"}');
+    L.push('   - 去镇上 / 喂宠物：{"type":"room_action","action":"move","target":{"kind":"place","place_id":"…"}} 或 {"type":"pet_action","action":"feed","pet":"…"}');
+    L.push('4. 这一轮具体能做什么、家具和地点怎么填，以【花园小屋 · 你自己过日子】里的清单为准。');
+    return L.join('\n');
+  }
+
+  /** 自主生活版 buildProactiveContext 的返回值 (字段跟默认分支保持一致)。 */
+  function buildRoomAutonomyProactiveContext(p) {
+    const o = p || {};
+    return {
+      systemPrompt: buildRoomAutonomySystemPrompt(o),
+      history: o.history || [],
+      proxyUrl: o.proxyUrl, apiKey: o.apiKey, model: o.model,
+      userNickname: o.userNickname, currentTime: o.currentTime, timeOfDayGreeting: o.timeOfDayGreeting,
+      silenceHint: o.silenceHint,
+      worldBookContent: o.worldBookContent,
+      longTermMemoryContext: o.longTermMemoryContext,
+      multiLayeredSummaryContext: o.multiLayeredSummaryContext,
+      linkedMemoryContext: o.linkedMemoryContext,
+      stickerContext: o.stickerContext,
+      kinshipContext: o.kinshipContext,
+      minutesSinceUser: o.minutesSinceUser,
+      purpose: 'room-autonomy'
+    };
+  }
+
   async function buildProactiveContext(chat, options = {}) {
     if (!chat) throw new Error('chat 不可用');
-    const { queryText = '' } = options;
+    const { queryText = '', purpose = '' } = options;
+    // 2026-12-30: 'room-autonomy' = 花园小屋自主生活巡视 (男娃后台过日子)。
+    //   上下文全套保留, 只换身份头 + 输出格式 (见 buildRoomAutonomySystemPrompt)。
+    const isRoomAutonomy = purpose === 'room-autonomy';
 
     // 1. LLM config
     const proxyUrl = state.apiConfig.proxyUrl;
@@ -1472,6 +1555,30 @@ ${qzoneStickerGuide}
     }
 
     // 11. 拼完整 systemPrompt (跟老功能一致)
+    // 2026-12-30: 花园小屋自主生活 → 同一套上下文 (人设/世界书/记忆/总结/关联记忆/亲属卡/表情包/历史全在),
+    //   只把「你在用户沉默时主动给他发消息 + 只输出 JSON 对象/sing_song」换成「你自己过日子 + 只输出 JSON 数组」。
+    //   ⚠️ 以前巡视直接拿默认那句 systemPrompt → 跟巡视正文的 JSON 数组 + room_action 打架 → 只说话不动作。
+    if (isRoomAutonomy) {
+      return buildRoomAutonomyProactiveContext({
+        chat: chat,
+        userNickname: userNickname,
+        currentTime: currentTime,
+        timeOfDayGreeting: timeOfDayGreeting,
+        silenceHint: silenceHint,
+        timePerception: !!chat.settings.enableTimePerception,
+        worldBookContent: worldBookContent,
+        longTermMemoryContext: longTermMemoryContext,
+        multiLayeredSummaryContext: multiLayeredSummaryContext,
+        linkedMemoryContext: linkedMemoryContext,
+        kinshipContext: kinshipContext,
+        stickerContext: stickerContext,
+        history: filteredHistory,
+        proxyUrl: proxyUrl,
+        apiKey: apiKey,
+        model: model,
+        minutesSinceUser: minutesSinceUser
+      });
+    }
     const systemPrompt = `# 你的任务
 你正在扮演角色"${chat.originalName}"（本名），正在和用户（${userNickname}）进行一对一的微信式聊天。
 现在你在用户沉默时主动给他/她发一条消息。这不是回复——是【你主动想起/想到/经历到什么】想找他/她聊。
@@ -1516,6 +1623,8 @@ ${stickerContext}
     };
   }
   window.buildProactiveContext = buildProactiveContext;
+  // 2026-12-30: 给回归测试 / 调试用 —— 巡视那份 systemPrompt 的纯函数部分
+  window.buildRoomAutonomySystemPrompt = buildRoomAutonomySystemPrompt;
 
   /**
    * 朋友圈评论闸门 (2026-12-10)

@@ -6634,7 +6634,19 @@
 //   · 用户看着这间屋时家具清单只列当前房 (封住「挑别屋家具 → 每轮被 user_watching 跳过 → 死循环」); 失败家具下一轮点名别再挑。
 //   · 行动播报改第一人称 room_autonomy (含 enter); 人在镇上做屋内 use 先跨区回屋, 失败原因向上冒泡不静默; 用户看着时绝不切房。
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
-const CACHE_VERSION = 'v0.2.437.0';
+// v0.2.438.0 (2026-12-30): 花园小屋巡视「完全没有行动小字」—— 认不出的动作不再静默丢掉 (room-proactive.js 0.3.18→0.3.19)。
+//   · parseAutonomy 兜底: action 写成动词 (fish/sit/water…) 但带 furniture_id、没写 action 只写家具+交互、
+//     action 写成 go 但带 target.place、给了中文房间名 → 都能救回成 use/move/enter; 真认不出的记进 dropped。
+//   · action:"say" 不算动作 (播报行动时没词可播 → 只有话没有行动小字), 当台词处理并触发补问。
+//   · 只说话没动作的补问里把认不出的动作原样贴给模型看 + 给出正确格式; 末了还不行把模型原样打进日志。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
+// v0.2.439.0 (2026-12-30): 花园小屋巡视「像猫那样」代码兜底动作 + 播报带出发地 (room-proactive.js 0.3.19→0.3.20)。
+//   · 行动播报写成「从客厅走到卧室，躺到…」/「从蘑菇小镇回到了花园」/「从客厅走到了花园」(同屋/没传出发地保持旧文本)。
+//   · 模型两轮都只给心里话、不给动作 → pickFallbackAction 代码兜底挑一件稳当的事做
+//     (坐/躺/泡澡/搓泡泡/看书/忙活/开电视/钓鱼; 不碰做菜/农活/插花/堆肥; 跳过上一轮失败的家具; 优先别的房间;
+//      人在镇上→先 enter 回花园; 用户看着→只挑当前这间房); 没东西可兜底才整轮跳过。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
+const CACHE_VERSION = 'v0.2.439.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
