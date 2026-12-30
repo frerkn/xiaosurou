@@ -872,8 +872,13 @@ button {
              基本上看不清说了什么, 要退出去主聊天框看」
    要求: 框加大 / 字号固定(不要缩小) / 字多了往上滑 / 不截断。
    ============================================================ */
+/* 气泡层: 贴在 .room-game-frame (position:relative) 上, 跟着画面框走。
+   ⚠️ 2026-12-30 从 fixed 改回 absolute: 外层 .room-card 有 backdrop-filter: blur(20px),
+      它会把所有 position:fixed 后代的包含块变成 .room-card 自己 —— 之前气泡的 left/top
+      是相对卡片左上角算的 (往下偏 ~51px、往右偏 ~11px), 正好压在角色脸上。
+      现在层和气泡都用 absolute, 坐标原点 = 气泡层自己的左上角 (JS 里按层的矩形换算)。 */
 .room-speech-layer {
-  position: fixed;
+  position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 60;
@@ -881,7 +886,7 @@ button {
 }
 
 .room-speech {
-  position: fixed;
+  position: absolute;
   transform: translate(-50%, 0);
   /* 2026-12-30: 用户「气泡框确实太大了，感觉已经超出说话的范畴了」→ 收窄 + 按内容自适应宽度 */
   width: max-content;

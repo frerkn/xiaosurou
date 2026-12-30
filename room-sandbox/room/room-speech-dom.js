@@ -39,12 +39,11 @@
   }
 
   /**
-   * 世界坐标 → 视口像素。
+   * 世界坐标 → 【窗口】像素 (getBoundingClientRect 坐标系, 含 canvas 在页面里的偏移)。
    *
-   * 2026-12-30 第二次修: 上次只做了「世界视野矩形 ↔ 画布矩形」的比例映射,
-   *   漏了【相机视口自己的偏移 cam.x / cam.y】—— 相机不是从画布 (0,0) 开始铺的,
-   *   所以整体往下偏了 ~77px, 气泡正好压在角色腰上（用户截图）。
-   *   现在: 先算出在【相机视口】里的位置 (cam.x + 比例), 再换算成 CSS 像素。
+   * 注意: 这里只负责投影。气泡的 left/top 并不是相对窗口的 (气泡层被 .room-card 的
+   * backdrop-filter 变成了 fixed 包含块) —— 原点换算在 tick() 里用气泡层自己的
+   * getBoundingClientRect() 做, 见 tick() 上面的说明。
    */
   function project(scene, wx, wy) {
     var cam = scene.cameras.main;
@@ -91,42 +90,107 @@
     return true;
   }
 
+  /**
+   * 每帧把气泡摆到角色头顶。
+   *
+   * 🔴 2026-12-30 第三次修 —— 这次是真因:
+   *   气泡层 .room-speech-layer 挂在 .room-game-frame 里, 而外层 .room-card 有
+   *   backdrop-filter: blur(20px)。按 CSS 规范, 带 filter / backdrop-filter 的元素
+   *   会成为【所有 position:fixed 后代的包含块】—— 所以气泡的 left/top 是相对
+   *   【.room-card 的左上角】算的, 不是相对窗口! 之前三次都在改"世界坐标 → 窗口像素"
+   *   的投影 (那部分本身没算错), 但气泡是被 CSS 往下挪了 ~51px、往右挪了 ~11px,
+   *   正好落在角色头上 → 用户看到的「精准挡脸」。
+   *
+   *   修法: 不再假设 left/top 的原点是窗口左上角 —— 每次 tick 量一次气泡层自己的
+   *   屏幕矩形 (layer().getBoundingClientRect()), 把投影结果换算成【相对气泡层】的
+   *   坐标再写 left/top; 边界也按气泡层的大小夹, 不按 window.innerWidth。
+   *   这样不管哪一层祖先带了 transform / filter / backdrop-filter, 原点永远对得上。
+   *   配套 (room.css): 气泡层和气泡改成 position:absolute (相对 .room-game-frame),
+   *   气泡只会出现在画面框里, 不会飘到卡片标题 / 输入条上面。
+   *
+   *   另外: 头顶上方真的放不下时 (角色贴着画面上沿), 气泡躲到角色【旁边】,
+   *   横向不压住角色贴图 —— 保证任何机位都不盖脸。
+   */
   function tick(scene) {
     if (!scene || !scene.cameras || !scene.actors) return;
+    var lay = layer();
+    var box = lay.getBoundingClientRect();      // 气泡层自己的屏幕矩形 = left/top 的定位基准
+    if (!box.width || !box.height) return;
+    var pad = 8;
+    var gap = 12;                               // 气泡底边 (尾巴根) 离头顶的距离; 尾巴本身 11px
+    var layerW = box.width;
+    var layerH = box.height;
+    var MIN_ABOVE = 72;                         // 上方至少留这么高才放头顶; 不够就挪到旁边
+
     items.forEach(function (it, id) {
       var actor = scene.actors.get(id);
       if (!actor || !actor.sprite) return;
+      var sprite = actor.sprite;
+      var el = it.el;
 
       var headY = (typeof scene.bubbleHeadY === 'function')
         ? scene.bubbleHeadY(actor, null)
-        : (actor.sprite.y - actor.sprite.displayHeight - 4);
+        : (sprite.y - sprite.displayHeight - 4);
 
-      var p = project(scene, actor.sprite.x, headY);
-      var pad = 10;
-      var gap = 12;                        // 气泡底边离头顶的距离
+      // 世界坐标 → 视口像素 → 相对气泡层的坐标
+      var p = project(scene, sprite.x, headY);
+      var hx = p.x - box.left;
+      var hy = p.y - box.top;
+      // 头顶上方在【层内】还剩多少空间 (空间不够时气泡自己变矮、里面滚, 见 CSS max-height/overflow)
+      var spaceAbove = hy - gap - pad;
 
-      // 🔴 2026-12-30: 气泡高度要按【头顶上方还剩多少空间】现算。
-      //   用户:「气泡还在挡脸…还是限制高度，字滚动显示算了」。
-      //   以前写死 42vh, 角色站得靠上时 top 会算成负数 → 被夹回 8px → 反而盖住脸。
-      //   现在: 上方空间够就正常显示; 不够就把气泡压扁(内部自己滚), 永远不盖住人。
-      var spaceAbove = p.y - gap - pad;
-      var maxH = Math.min(window.innerHeight * 0.34, Math.max(96, spaceAbove));
-      it.el.style.maxHeight = Math.round(maxH) + 'px';
+      if (spaceAbove >= MIN_ABOVE) {
+        // ── 正常: 气泡在头顶正上方, 底边离头顶 gap ──
+        el.style.maxWidth = '';
+        el.style.maxHeight = Math.round(Math.min(layerH * 0.42, spaceAbove)) + 'px';
+        var w = el.offsetWidth || 240;
+        if (w > layerW - pad * 2) {             // 比层还宽就再压一下 (短回复不受影响)
+          el.style.maxWidth = Math.round(layerW - pad * 2) + 'px';
+          w = el.offsetWidth || w;
+        }
+        var h = el.offsetHeight || 60;
+        var left = Math.min(Math.max(hx, w / 2 + pad), layerW - w / 2 - pad);
+        var top = Math.max(pad, hy - h - gap);  // maxHeight 已按 spaceAbove 封顶, 这里只会等于 pad 或更高
+        el.style.left = Math.round(left) + 'px';
+        el.style.top = Math.round(top) + 'px';
+        return;
+      }
 
-      var w = it.el.offsetWidth || 300;
-      var h = it.el.offsetHeight || 80;
+      // ── 角色贴着画面上沿: 上方放不下 → 躲到角色旁边 ──
+      // 角色贴图在层里占的横向范围 (取世界宽 → 层坐标)
+      var halfW = (sprite.displayWidth || 0) / 2;
+      var pl = project(scene, sprite.x - halfW, headY).x - box.left;
+      var pr = project(scene, sprite.x + halfW, headY).x - box.left;
+      var sideGap = 6;
+      var rightRoom = layerW - pad - (pr + sideGap);
+      var leftRoom = (pl - sideGap) - pad;
+      var room = Math.max(leftRoom, rightRoom);
+      if (room >= 84) {
+        var toRight = rightRoom >= leftRoom;
+        el.style.maxWidth = Math.round(Math.min(layerW - pad * 2, room)) + 'px';
+        el.style.maxHeight = Math.round(layerH * 0.42) + 'px';
+        var sw = el.offsetWidth || 120;
+        var sh = el.offsetHeight || 60;
+        // 高矮对齐在头部那一带 (层内夹紧)
+        var sTop = Math.min(Math.max(hy, pad), Math.max(pad, layerH - sh - pad));
+        var sLeft = toRight
+          ? (pr + sideGap + sw / 2)
+          : (pl - sideGap - sw / 2);
+        sLeft = Math.min(Math.max(sLeft, sw / 2 + pad), Math.max(sw / 2 + pad, layerW - sw / 2 - pad));
+        el.style.left = Math.round(sLeft) + 'px';
+        el.style.top = Math.round(sTop) + 'px';
+        return;
+      }
 
-      var left = Math.min(Math.max(p.x, w / 2 + pad), window.innerWidth - w / 2 - pad);
-      var top = p.y - h - gap;
-      // 保险: 就算上面算出来的坐标有偏差, 也绝不让气泡压到人身上
-      //   （拿脚的位置当参照 —— 头脚用的是同一个投影, 常数偏差会抵消掉）。
-      var feet = project(scene, actor.sprite.x, actor.sprite.y);
-      var maxBottom = Math.min(p.y, feet.y) - 6;
-      if (top + h > maxBottom) top = maxBottom - h;
-      if (top < pad) top = pad;
-
-      it.el.style.left = Math.round(left) + 'px';
-      it.el.style.top = Math.round(top) + 'px';
+      // ── 两侧也没地方 (极窄屏 + 角色贴边): 只能贴层顶, 尽量压扁 ──
+      el.style.maxWidth = '';
+      el.style.maxHeight = Math.round(Math.max(44, Math.min(layerH * 0.42, spaceAbove))) + 'px';
+      var fw = el.offsetWidth || 240;
+      var fh = el.offsetHeight || 44;
+      var fLeft = Math.min(Math.max(hx, fw / 2 + pad), Math.max(fw / 2 + pad, layerW - fw / 2 - pad));
+      var fTop = Math.max(pad, Math.min(hy - fh - gap, layerH - fh - pad));
+      el.style.left = Math.round(fLeft) + 'px';
+      el.style.top = Math.round(fTop) + 'px';
     });
   }
 

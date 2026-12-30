@@ -6553,7 +6553,17 @@
 //   · 修过: 屋脊 / 檐口圆条朝向 (沿 x)、主屋顶前坡分三段让开山墙 (檐口 + 滴糖也分段, 不穿过山墙斜檐)。
 //   · 碰撞 / 机位: 主障碍圆 r 3.7, 补 HOME_OBSTACLES (门廊 / 台阶 / 墙角 / 左翼); 点击热区 r 5.2 高 12.4; 近景机位改成正对 yaw、高 5.3、dist 13.2。
 //   · 贴图仍是 9 张 (只替换 roof-caramel.webp, 路径不变), URLS_TO_CACHE 不加新项; 2D 房间一行没动。
-const CACHE_VERSION = 'v0.2.426.0';
+// v0.2.427.0 (2026-12-30): 花园小屋头顶气泡「精准挡脸」第 3 次修 —— 这次找到真因了。
+//   · 真因 (CSS 包含块): .room-speech-layer / .room-speech 之前是 position:fixed, 但它们的祖先 .room-card 设了
+//     backdrop-filter: blur(20px) —— 按 CSS 规范, 带 filter / backdrop-filter 的元素会成为 fixed 后代的包含块。
+//     所以气泡的 left/top 一直相对 .room-card 左上角算, 不是相对窗口 (实测整体往下偏 ~51px、往右偏 ~11px),
+//     正好压在角色头上。前两次修的投影本身没错, 错的是定位原点。
+//   · 修法: 气泡层 / 气泡改 position:absolute (相对 .room-game-frame), tick() 每帧量气泡层自己的
+//     getBoundingClientRect(), 把投影结果换算成相对层的坐标再写 left/top, 边界也按层尺寸夹。
+//   · 额外: 角色贴着画面上沿、头顶上方不足 72px 时, 气泡自动躲到角色左侧 / 右侧 (横向让开贴图);
+//     两侧都太窄才退回贴层顶并压扁滚动。角色贴图本身的透明上边距 (30px 左右) 保留, 气泡不盖脸。
+//   · ?v= bump: room.css pose16→pose17、room-speech-dom.js 1.0.3→1.0.4。
+const CACHE_VERSION = 'v0.2.427.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
