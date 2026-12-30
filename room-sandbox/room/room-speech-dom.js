@@ -41,10 +41,10 @@
   /**
    * 世界坐标 → 视口像素。
    *
-   * 2026-12-30 改法: 以前是 (wx - view.left) * zoom * (rect.width / scale.width),
-   *   zoom 和 scale 只要有一层对不上就会整体偏移（实测偏了将近一倍，气泡跑到人下面去了）。
-   *   现在改成【比例映射】: 相机视野的世界矩形 ↔ 画布矩形, 两个矩形一一对应,
-   *   不依赖 zoom / scale 的具体数值, 谁怎么算都不会偏。
+   * 2026-12-30 第二次修: 上次只做了「世界视野矩形 ↔ 画布矩形」的比例映射,
+   *   漏了【相机视口自己的偏移 cam.x / cam.y】—— 相机不是从画布 (0,0) 开始铺的,
+   *   所以整体往下偏了 ~77px, 气泡正好压在角色腰上（用户截图）。
+   *   现在: 先算出在【相机视口】里的位置 (cam.x + 比例), 再换算成 CSS 像素。
    */
   function project(scene, wx, wy) {
     var cam = scene.cameras.main;
@@ -53,10 +53,13 @@
     var rect = canvas ? canvas.getBoundingClientRect() : { left: 0, top: 0, width: 1, height: 1 };
     var vw = (view.right - view.left) || 1;
     var vh = (view.bottom - view.top) || 1;
-    return {
-      x: rect.left + (wx - view.left) / vw * rect.width,
-      y: rect.top + (wy - view.top) / vh * rect.height
-    };
+    var gameW = scene.scale.width || rect.width || 1;
+    var gameH = scene.scale.height || rect.height || 1;
+    var kx = rect.width / gameW;
+    var ky = rect.height / gameH;
+    var gx = (cam.x || 0) + (wx - view.left) / vw * (cam.width || gameW);
+    var gy = (cam.y || 0) + (wy - view.top) / vh * (cam.height || gameH);
+    return { x: rect.left + gx * kx, y: rect.top + gy * ky };
   }
 
   function show(characterId, text, options) {
@@ -115,6 +118,11 @@
 
       var left = Math.min(Math.max(p.x, w / 2 + pad), window.innerWidth - w / 2 - pad);
       var top = p.y - h - gap;
+      // 保险: 就算上面算出来的坐标有偏差, 也绝不让气泡压到人身上
+      //   （拿脚的位置当参照 —— 头脚用的是同一个投影, 常数偏差会抵消掉）。
+      var feet = project(scene, actor.sprite.x, actor.sprite.y);
+      var maxBottom = Math.min(p.y, feet.y) - 6;
+      if (top + h > maxBottom) top = maxBottom - h;
       if (top < pad) top = pad;
 
       it.el.style.left = Math.round(left) + 'px';
@@ -127,6 +135,7 @@
     hide: hide,
     tick: tick,
     has: function (id) { return items.has(id); },
-    count: function () { return items.size; }
+    count: function () { return items.size; },
+    _project: project     // 给探针用（世界坐标 → 视口像素）
   };
 })();

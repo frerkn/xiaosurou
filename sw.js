@@ -6467,7 +6467,18 @@
 //   · 内边距 12/16 → 9/13。
 //   ?v= bump: room.css pose15→pose16、room-speech-dom.js 1.0.1→1.0.2。
 //   ⚠️ CACHE_VERSION 必须 bump。
-const CACHE_VERSION = 'v0.2.418.0';
+//
+// v0.2.419.0 (2026-12-30): 小屋气泡定位第二次修（用户发两张截图:「我真的服了，你昨天改的气泡专门挡脸」）。
+//   截图里气泡压在角色腰上 —— 不是高度问题, 是【相机视口偏移 cam.x / cam.y 没算】:
+//   相机不是从画布 (0,0) 开始铺的, 上次只做了「世界视野矩形 ↔ 画布矩形」的比例映射,
+//   整体往下偏了 ~77px。
+//   · 改成: 先算在【相机视口】里的位置 (cam.x + 比例 × cam.width), 再换算成 CSS 像素。
+//   · 加一道保险: 拿脚的位置当参照（头脚同一个投影, 常数偏差会抵消）, 气泡底边绝不低于头顶。
+//   · 探针 8/8: 无偏移落在画布中点 / cam.y=72 整体下移 72 / 画布 CSS 放大 2 倍跟着放大 /
+//     相机比画布小只映射到相机那块 / 头在脚上方。
+//   ?v= bump: room-speech-dom.js 1.0.2→1.0.3。
+//   ⚠️ CACHE_VERSION 必须 bump。
+const CACHE_VERSION = 'v0.2.419.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
