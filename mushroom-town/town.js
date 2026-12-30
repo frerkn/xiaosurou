@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.21';
+const VERSION = '0.2.22';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -3749,6 +3749,9 @@ window.addEventListener('message', (e) => {
 // 【性能】环境每 5 秒看一眼时间/天气; 只有数值在变 (过渡中) 才写材质/灯光。阴影仍只烘一次, 不动。
 // 【调试】window.__town.setEnv({ hour: 21, weather: 'rain' | 'snow' | 'sunny', instant: true });
 //         setEnv({}) / setEnv({ hour: null, weather: null }) 恢复"跟花园小屋同一个时钟 + 自动排班"。
+// 【0.2.22 真实天气同步】上面的哈希排班现在只是【兜底】: 在线时每 10 分钟问一次 /api/weather
+//   (Netlify 是 /.netlify/functions/weather), 优先高德实况 (用「设置 → MCP → 高德地图」里的 key),
+//   没 key / 失败 → Open-Meteo; 拉不到 / 离线才回到哈希排班。详见下面「真实天气同步 (0.2.22)」那一节。
 
 const ENV_SLOT_MS = 3 * 60 * 1000;          // 天气一段 3 分钟
 const ENV_SLOTS_PER_DAY = 144;              // 21:00 起排 7 小时 12 分
@@ -3761,6 +3764,10 @@ const env = {
   lastCheck: -1e9,
   sig: '',
   refs: null,
+  // 0.2.22: 真实天气同步 (当地高德实况 / Open-Meteo 兜底)
+  live: null,          // 最近一次拉到的真实天气 { kind, code, label, place, temp, source, at }
+  liveTryAt: 0,        // 上次尝试拉取的时间
+  liveError: '',       // 上次失败原因 (空 = 最近一次成功)
 };
 
 /** 白天系数: 1 = 大白天, 0 = 全夜 (跟花园小屋对齐: 06:00 全亮, 18:00 全夜) */
@@ -3873,7 +3880,7 @@ function envWeatherAt(ms) {
 function envRead() {
   const ms = Date.now(), d = new Date(ms);
   const hour = env.hourOverride != null ? env.hourOverride : d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
-  const weather = env.weatherOverride || envWeatherAt(ms);
+  const weather = env.weatherOverride || envLiveWeather() || envWeatherAt(ms);
   env.hour = hour;
   env.targetDay = envDaylightOf(hour);
   env.targetWeather = weather;
@@ -4166,12 +4173,14 @@ function envMakeFall(kind) {
 }
 
 function envInit() {
+  weatherLoadCache();             // 0.2.22: 先用上次缓存的真实天气 (2 小时内有效), 首帧就是当地天气
   envMakeSky();
   env.refs.rain = envMakeFall('rain');
   env.refs.snow = envMakeFall('snow');
   env.lastCheck = -1e9;
   envRead();
   envSnap();
+  weatherStart();                 // 0.2.22: 首拉 + 每 10 分钟刷新 (失败自动退回哈希排班)
 }
 
 /** 每帧: 雨丝 / 雪花往下落 (只更新正在显示的那种; 晴天这一步直接跳过) */
@@ -4235,11 +4244,192 @@ function envState() {
     cover: +env.coverK.toFixed(2),
     hourOverride: env.hourOverride,
     weatherOverride: env.weatherOverride,
+    weatherSource: env.weatherOverride ? 'override' : (envLiveWeather() ? 'live' : 'schedule'),
+    liveWeather: (env.live && envLiveWeather()) ? {
+      kind: env.live.kind, label: env.live.label, place: env.live.place, temp: env.live.temp,
+      source: env.live.source, at: env.live.at,
+    } : null,
+    liveError: env.liveError || '',
     sky: '#' + scene.background.getHexString(),
     sunIntensity: +sun.intensity.toFixed(2),
     hemiIntensity: +hemi.intensity.toFixed(2),
     fog: [Math.round(scene.fog.near), Math.round(scene.fog.far)],
   };
+}
+
+// ---------------------------------------------------------------- 真实天气同步 (0.2.22)
+// 【干什么】问自己部署的天气代理要"当地现在的真实天气":
+//   Vercel → /api/weather, Netlify → /.netlify/functions/weather (服务端逻辑在 api/weather-core.js)。
+//   服务端优先用「设置 → MCP → 高德地图」里那把 key 走高德实况 (v3/ip → v3/weather/weatherInfo),
+//   没 key / 高德失败就退回免 key 的 Open-Meteo; 前端只认归一后的 sunny / rain / snow。
+// 【怎么用】每 10 分钟拉一次, 结果写进 localStorage (断网时旧预报最多顶 2 小时);
+//   拿到后 5 秒内 envUpdate 会读新目标, 雨/雪照旧淡入淡出。拉不到、定位失败、返回乱码 → 直接退回 0.2.18 的哈希排班。
+//   真实世界的雪不看月份: 只要当地预报在下雪, 镇里就下雪 (积雪层 / 雪停 70 秒化掉那套照旧)。
+//   昼夜仍按本地时钟 06:00~18:00 (跟花园小屋同一个钟), 这次不动。
+// 【调试】__town.env() 里 weatherSource = 'live' | 'schedule' | 'override'; __town.weather() 看地点/天气/温度/上次时间;
+//   __town.weatherRefresh(true) 立刻重拉; __town.setEnv({ weather: 'rain', instant: true }) 仍可强制覆盖;
+//   __town.weatherApply({ kind:'snow', label:'中雪', temp:-2, place:'成都' }) 探针注入假预报 (只存内存, 不写缓存)。
+const WEATHER_CACHE_KEY = 'mushroomTown.weather.v1';
+const WEATHER_MCP_KEY = 'ephone.mcp.servers';
+const WEATHER_REFRESH_MS = 10 * 60 * 1000;     // 每 10 分钟刷新一次
+const WEATHER_TTL_MS = 2 * 60 * 60 * 1000;     // 断网时旧预报最多用 2 小时, 过期退回哈希排班
+const WEATHER_RETRY_MS = 60 * 1000;            // 失败后 online / 回到前台时不急着连抽
+const WEATHER_TIMEOUT_MS = 9000;
+let weatherTimer = 0, weatherInflight = null, weatherStarted = false;
+
+function weatherEndpoint() {
+  let host = '';
+  try { host = String(location.hostname || '').toLowerCase(); } catch (e) {}
+  if (host.endsWith('.vercel.app') || host === 'vercel.app') return '/api/weather';
+  return '/.netlify/functions/weather';
+}
+
+/** 高德 key 从「设置 → MCP → 高德地图」的本地配置里取 (token / URL ?key= / 自定义 Authorization 头都认); 取不到返回 '' */
+function weatherAmapKey() {
+  try {
+    const raw = localStorage.getItem(WEATHER_MCP_KEY);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.servers) ? parsed.servers : []);
+    for (const s of arr) {
+      if (!s || !/amap/i.test(String(s.url || '') + ' ' + String(s.name || ''))) continue;
+      const cands = [s.token, s.bearerToken, s.apiKey, s.key];
+      if (Array.isArray(s.customHeaders)) for (const h of s.customHeaders) if (h && /auth|key|token/i.test(String(h.name || ''))) cands.push(h.value);
+      if (s.headers && typeof s.headers === 'object') for (const k of Object.keys(s.headers)) if (/auth|key|token/i.test(k)) cands.push(s.headers[k]);
+      const m = /[?&]key=([^&#]+)/.exec(String(s.url || ''));
+      if (m) { try { cands.push(decodeURIComponent(m[1])); } catch (e) { cands.push(m[1]); } }
+      for (const c of cands) {
+        const v = String(c || '').replace(/^Bearer\s+/i, '').trim();
+        if (/^[A-Za-z0-9_-]{8,128}$/.test(v)) return v;
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+
+function weatherNormalize(d) {
+  if (!d || typeof d !== 'object') return null;
+  const kind = (d.kind === 'sunny' || d.kind === 'rain' || d.kind === 'snow') ? d.kind : null;
+  if (!kind) return null;
+  const num = (v) => (typeof v === 'number' && isFinite(v)) ? Math.round(v) : null;
+  return {
+    kind,
+    code: num(d.code),
+    label: typeof d.label === 'string' ? d.label.slice(0, 16) : '',
+    place: typeof d.place === 'string' ? d.place.slice(0, 24) : '',
+    temp: num(d.temp),
+    source: typeof d.source === 'string' ? d.source.slice(0, 16) : '',
+    at: Date.now(),
+  };
+}
+
+function weatherLoadCache() {
+  try {
+    const raw = localStorage.getItem(WEATHER_CACHE_KEY);
+    if (!raw) return;
+    const o = JSON.parse(raw);
+    const d = weatherNormalize(o && o.d);
+    if (!d) return;
+    d.at = Number(o.at) || 0;
+    if (Date.now() - d.at <= WEATHER_TTL_MS) env.live = d;
+  } catch (e) {}
+}
+function weatherSaveCache(d) {
+  try { localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify({ at: d.at, d })); } catch (e) {}
+}
+
+/** 真实天气 (2 小时内有效) 对应的 kind; 没有 / 过期 → null (envRead 会退回哈希排班) */
+function envLiveWeather() {
+  return (env.live && Date.now() - env.live.at <= WEATHER_TTL_MS) ? env.live.kind : null;
+}
+
+function weatherAccept(d, persist) {
+  env.live = d;
+  env.liveError = '';
+  if (persist) weatherSaveCache(d);
+  env.lastCheck = -1e9;      // 下一次 envUpdate (≤5 秒) 立刻读新目标; 过场照旧淡入淡出
+}
+
+function weatherRefresh(force) {
+  if (weatherInflight) return weatherInflight;
+  const now = Date.now();
+  if (!force && now - env.liveTryAt < WEATHER_RETRY_MS) return Promise.resolve(weatherState());
+  env.liveTryAt = now;
+  const run = (async () => {
+    let d = null, err = '';
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), WEATHER_TIMEOUT_MS);
+      try {
+        const headers = { Accept: 'application/json' };
+        const key = weatherAmapKey();
+        if (key) headers['X-Amap-Key'] = key;
+        const resp = await fetch(weatherEndpoint(), { cache: 'no-store', headers, signal: ctl.signal });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const j = await resp.json();
+        if (j && j.ok === false) throw new Error(String(j.error || 'upstream'));
+        d = weatherNormalize(j);
+        if (!d) throw new Error('bad payload');
+      } finally { clearTimeout(timer); }
+    } catch (e) { err = String((e && e.message) || e).slice(0, 80); }
+    env.liveError = err;
+    if (d) weatherAccept(d, true);
+    else env.lastCheck = -1e9;   // 失败: 旧预报还在 2 小时内就继续用, 否则立刻回到哈希排班
+    return weatherState();
+  })();
+  weatherInflight = run;
+  run.then(() => { weatherInflight = null; }, () => { weatherInflight = null; });
+  return run;
+}
+
+function weatherSchedule() {
+  if (weatherTimer) clearTimeout(weatherTimer);
+  weatherTimer = setTimeout(() => {
+    weatherTimer = 0;
+    weatherRefresh(false).catch(() => {});
+    weatherSchedule();
+  }, WEATHER_REFRESH_MS);
+}
+
+/** 启动: 缓存已在 envInit 里读过; 这里只排首拉 (等首帧过去, 不抢带宽) + 定时刷新 + 联网/回前台补拉 */
+function weatherStart() {
+  if (weatherStarted) return;
+  weatherStarted = true;
+  setTimeout(() => { weatherRefresh(true).catch(() => {}); }, 1800);
+  weatherSchedule();
+  try {
+    window.addEventListener('online', () => { weatherRefresh(false).catch(() => {}); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') weatherRefresh(false).catch(() => {});
+    });
+  } catch (e) {}
+}
+
+function weatherState() {
+  const liveOn = envLiveWeather();
+  return {
+    mode: env.weatherOverride ? 'override' : liveOn ? 'live' : 'schedule',
+    kind: env.weatherOverride || liveOn || envWeatherAt(Date.now()),
+    live: env.live ? {
+      kind: env.live.kind, label: env.live.label, place: env.live.place, temp: env.live.temp,
+      source: env.live.source, at: env.live.at, ageSec: Math.max(0, Math.round((Date.now() - env.live.at) / 1000)),
+      fresh: !!liveOn,
+    } : null,
+    lastError: env.liveError || '',
+    lastTryAt: env.liveTryAt || 0,
+    endpoint: weatherEndpoint(),
+    hasAmapKey: !!weatherAmapKey(),
+  };
+}
+
+/** 探针 / 调试: 直接塞一条真实天气 (只存内存), 用来测雨雪出来后的样子 */
+function weatherApply(o) {
+  const d = weatherNormalize(o);
+  if (!d) return weatherState();
+  weatherAccept(d, false);
+  envRead();
+  if (o && o.instant) envSnap();
+  return weatherState();
 }
 
 // ---------------------------------------------------------------- 启动
@@ -4407,6 +4597,8 @@ window.__town = {
   suspend, resume,
   /** 0.2.18: 昼夜 + 天气 (只读状态 / 调试固定时间或天气) */
   env: envState, setEnv: envSet, envPlanAt,
+  /** 0.2.22: 真实天气同步 (来源/地点/上次时间 / 立刻重拉 / 注入假预报给探针用) */
+  weather: weatherState, weatherRefresh, weatherApply,
   /** 探针用: 现在算不算被别的 iframe 盖住 */
   coveredByOtherFrame,
   /** 探针 / 调试: 走一遍命令通道 (跟宿主转发进来的是同一条路) */

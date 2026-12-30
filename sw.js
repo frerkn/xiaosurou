@@ -6563,7 +6563,19 @@
 //   · 额外: 角色贴着画面上沿、头顶上方不足 72px 时, 气泡自动躲到角色左侧 / 右侧 (横向让开贴图);
 //     两侧都太窄才退回贴层顶并压扁滚动。角色贴图本身的透明上边距 (30px 左右) 保留, 气泡不盖脸。
 //   · ?v= bump: room.css pose16→pose17、room-speech-dom.js 1.0.3→1.0.4。
-const CACHE_VERSION = 'v0.2.427.0';
+// v0.2.428.0 (2026-12-30): 蘑菇小镇天气接入真实世界 (town.js 0.2.21→0.2.22)。
+//   · 用户:「能不能读一下当地的天气预报，然后让小镇的天气和真实世界同步呢？」「我项目里有一个高德地图的MCP可以实时查询天气」
+//   · 新增 api/weather-core.js (公共核心) + api/weather.js (Vercel 薄壳 /api/weather) + netlify/functions/weather.js (/.netlify/functions/weather):
+//     优先高德实况 (v3/ip 客户端 IP→adcode → v3/weather/weatherInfo?extensions=base; key 取环境变量 AMAP_KEY 或前端从
+//     「设置 → MCP → 高德地图」本地配置带来的 X-Amap-Key 头, 不记日志不回传), 没 key / 高德失败 → Open-Meteo
+//     (Vercel geo 头 / ipwho.is 定位); 上游全挂返回 502。只返回 sunny / rain / snow + 中文天气现象 + 温度 + 地点。
+//   · town.js: 每 10 分钟拉一次 (首帧后 1.8s 首拉; online / 回到前台补拉), 结果缓存 localStorage 2 小时;
+//     拿到后 envUpdate 5 秒内切目标, 雨雪淡入淡出 / 积雪层照旧; 拉不到 / 离线 / 旧缓存过期 → 自动退回 0.2.18 哈希排班;
+//     真实世界下雪不看月份。昼夜没动 (仍本地时钟 06:00~18:00 跟花园小屋对齐)。
+//     调试: __town.weather() / __town.weatherRefresh(true) / __town.weatherApply({...})。
+//   · ?v= bump: town.js 0.2.21→0.2.22, mushroom-town/index.html 的 town.js?v= 0.2.21→0.2.22。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first); 新 api 函数不进 URLS_TO_CACHE (API pass-through)。
+const CACHE_VERSION = 'v0.2.428.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
