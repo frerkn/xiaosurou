@@ -6575,7 +6575,18 @@
 //     调试: __town.weather() / __town.weatherRefresh(true) / __town.weatherApply({...})。
 //   · ?v= bump: town.js 0.2.21→0.2.22, mushroom-town/index.html 的 town.js?v= 0.2.21→0.2.22。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first); 新 api 函数不进 URLS_TO_CACHE (API pass-through)。
-const CACHE_VERSION = 'v0.2.428.0';
+// v0.2.429.0 (2026-12-30): 蘑菇小镇 天空有太阳/月亮 + 右上角可切天气地点 (town.js 0.2.22→0.2.23, mushroom-town/index.html 加了 #wcity 按钮+面板+CSS)。
+//   · 用户:「晚上天上有星星没月亮, 白天都是阴天没有大太阳的晴天, 天上也没有太阳, 可以增加吗」
+//     → 太阳/月亮 0.2.18 就有, 但固定在世界坐标仰角 36°~41°, 默认镜头俯角 20.6°+fov50° 顶边只到仰角 4.4° → 永远在画外;
+//       现在挂到 camera 上, 每帧由 envPlaceSky() 按 fov/aspect 摆到画面天空 (太阳右上 / 月亮左上), depthTest:false 不被山挡;
+//       月亮换成有圆盘+月海的新贴图; 晴天天空色 0xc8ecff→0x9bd8ff, 白天两盏灯略亮; 星星 2.0→2.6。
+//   · 用户:「我在成都按真实天气一辈子看不到雪, 可以伪造其他省份的天气吗?」
+//     → 右上角新增「天气地点」按钮 (☀ 成都 晴 8°), 点开城市面板: 自动定位 + 30 个城市 (哈尔滨/长春/乌鲁木齐/拉萨/西宁…在前);
+//       选了城市 → 请求带 adcode+city+lat+lon (高德直接查 adcode, Open-Meteo 直接按经纬度), 绕过 IP 定位; 存 mushroomTown.weatherCity.v1。
+//     → 顺带修: 切换地点时作废在飞的旧请求 (weatherGen)、清掉旧地点缓存; 调试 __town.weatherCity(city|null) / __town.weatherCities。
+//   · 服务端: api/weather-core.js 挪到 lib/weather-core.js (Vercel Hobby 每次部署最多 12 个 Serverless Function, api/ 已占满 12 个)。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.429.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

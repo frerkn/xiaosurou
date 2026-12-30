@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.22';
+const VERSION = '0.2.23';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -3481,6 +3481,7 @@ function updateCamera(dt) {
     camFocus.y + Math.sin(view.pitch) * view.dist,
     camFocus.z + Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist);
   camera.lookAt(camFocus);
+  envPlaceSky();               // 0.2.23: 太阳 / 月亮跟着镜头摆在画面天空里
 }
 
 function resize() {
@@ -3888,7 +3889,7 @@ function envRead() {
 
 // ---- 调色板 [白天, 黄昏/黎明, 夜] (十六进制)
 const ENV_PAL = {
-  sky:      [0xc8ecff, 0xff9f6e, 0x0a1230],
+  sky:      [0x9bd8ff, 0xff9f6e, 0x0a1230],
   skyRain:  [0x7d8b9c, 0x6b5f6c, 0x151d2d],
   skySnow:  [0xc3d2e2, 0xc79f96, 0x212c44],
   hemiSky:  [0xfff8ee, 0xffc59a, 0x2f4278],
@@ -3951,9 +3952,9 @@ function envApply() {
   // 两盏灯: 半球光 (环境) + 平行光 (太阳 / 夜里的月光)
   envTriW(hemi.color, P.hemiSky, P.hemiSky, P.hemiSky, d, u, n, rk, sk);
   envTriW(hemi.groundColor, P.hemiGnd, P.hemiGnd, P.hemiGnd, d, u, n, rk, sk);
-  hemi.intensity = (1.55 * d + 1.05 * u + 0.62 * n) * (1 - 0.34 * rk) * (1 - 0.18 * sk);
+  hemi.intensity = (1.62 * d + 1.05 * u + 0.62 * n) * (1 - 0.34 * rk) * (1 - 0.18 * sk);
   envTriW(sun.color, P.sun, P.sunRain, P.sunSnow, d, u, n, rk, sk);
-  sun.intensity = (2.3 * d + 1.35 * u + 0.55 * n) * (1 - 0.68 * rk) * (1 - 0.5 * sk);
+  sun.intensity = (2.5 * d + 1.35 * u + 0.55 * n) * (1 - 0.68 * rk) * (1 - 0.5 * sk);
 
   // 云: 颜色 + 自发光 (夜里的云是暗的, 不能一直白着)
   if (skyRefs.cloudsMat) {
@@ -4099,25 +4100,60 @@ function envSnowflakeTex() {
   return t;
 }
 
+/** 0.2.23: 满月贴图 —— 淡黄白圆盘 (0.34 半径处清晰收边) + 几块灰蓝月海 + 冷色光晕; 以前只是一团径向渐变, 像白点不像月亮 */
+function envMoonTex() {
+  const S = 128, c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const g = c.getContext('2d'), m = S / 2, rd = m * 0.34;
+  const halo = g.createRadialGradient(m, m, 0, m, m, m);
+  halo.addColorStop(0, 'rgba(190,212,255,0.30)');
+  halo.addColorStop(0.34, 'rgba(170,198,255,0.26)');
+  halo.addColorStop(0.44, 'rgba(150,180,255,0.12)');
+  halo.addColorStop(0.72, 'rgba(140,170,255,0.035)');
+  halo.addColorStop(1, 'rgba(140,170,255,0)');
+  g.fillStyle = halo; g.fillRect(0, 0, S, S);
+  const disc = g.createRadialGradient(m - rd * 0.28, m - rd * 0.28, rd * 0.12, m, m, rd);
+  disc.addColorStop(0, 'rgba(255,253,242,1)');
+  disc.addColorStop(0.68, 'rgba(240,244,252,1)');
+  disc.addColorStop(1, 'rgba(214,226,246,1)');
+  g.beginPath(); g.arc(m, m, rd, 0, Math.PI * 2); g.fillStyle = disc; g.fill();
+  g.save(); g.beginPath(); g.arc(m, m, rd, 0, Math.PI * 2); g.clip();
+  const seas = [[-0.24, -0.10, 0.36, 0.20], [0.20, 0.14, 0.30, 0.18], [0.04, -0.36, 0.24, 0.16], [-0.16, 0.34, 0.26, 0.15], [0.36, -0.18, 0.16, 0.14], [-0.40, 0.20, 0.16, 0.12]];
+  for (const [dx, dy, r, a] of seas) {
+    const sx = m + dx * rd, sy = m + dy * rd, sr = r * rd;
+    const gg = g.createRadialGradient(sx, sy, 0, sx, sy, sr);
+    gg.addColorStop(0, 'rgba(146,166,200,' + a + ')');
+    gg.addColorStop(1, 'rgba(146,166,200,0)');
+    g.fillStyle = gg; g.beginPath(); g.arc(sx, sy, sr, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 function envMakeSky() {
   const R = env.refs = { sunSprite: null, moonSprite: null, stars: null, rain: null, snow: null };
-  const mkSprite = (scale, stops, tint) => {
+  const mkSprite = (map, tint, order) => {
     const m = new THREE.SpriteMaterial({
-      map: envRadialTex(128, stops, false), transparent: true, depthWrite: false, fog: false, color: tint,
+      map, transparent: true, depthWrite: false, depthTest: false, fog: false, color: tint,
     });
     const s = new THREE.Sprite(m);
-    s.scale.setScalar(scale);
-    s.renderOrder = -5;
+    s.renderOrder = order;
+    s.frustumCulled = false;
     return s;
   };
-  // 太阳: 亮黄白 + 两圈光晕 (白天挂在西南方天上, 跟 sun 灯的方向大致一致)
-  R.sunSprite = mkSprite(46, [[0, 'rgba(255,255,240,1)'], [0.16, 'rgba(255,246,200,1)'], [0.3, 'rgba(255,226,150,0.55)'], [0.62, 'rgba(255,214,140,0.14)'], [1, 'rgba(255,214,140,0)']], 0xffffff);
-  R.sunSprite.position.set(120, 132, 92);
-  scene.add(R.sunSprite);
-  // 月亮: 淡蓝白的圆盘 + 冷晕 (夜里挂在东北方)
-  R.moonSprite = mkSprite(30, [[0, 'rgba(250,252,255,1)'], [0.19, 'rgba(240,246,255,1)'], [0.23, 'rgba(190,210,255,0.42)'], [0.55, 'rgba(150,180,255,0.12)'], [1, 'rgba(150,180,255,0)']], 0xffffff);
-  R.moonSprite.position.set(-96, 118, -128);
-  scene.add(R.moonSprite);
+  // 0.2.23: 太阳 / 月亮改挂到【镜头】上 (camera.add), 位置每帧由 envPlaceSky() 按当前 fov / 宽高比
+  //   摆进画面的天空那条里 (右上太阳 / 左上月亮)。
+  //   ⚠️ 0.2.18 的写法是固定世界坐标 (120,132,92) / (-96,118,-128): 仰角 36°~41°,
+  //      而默认镜头俯角 0.36 rad (20.6°) + fov 50° → 画面顶边只到仰角 4.4° → 太阳月亮永远在画外,
+  //      只剩低仰角的星星看得到 (用户 2026-12-30: 「晚上天上有星星没月亮, 白天都是阴天没有大太阳、天上也没有太阳」)。
+  //   depthTest:false → 不会被远山 / 房子挡住; 绘制顺序: 星星(-6) → 太阳(-5) → 月亮(-4) → 雨雪(0) → 雨丝 / 雪花会盖在太阳前面。
+  R.sunSprite = mkSprite(envRadialTex(128, [[0, 'rgba(255,255,246,1)'], [0.18, 'rgba(255,250,214,1)'], [0.30, 'rgba(255,236,164,0.96)'], [0.42, 'rgba(255,224,132,0.42)'], [0.68, 'rgba(255,214,130,0.13)'], [1, 'rgba(255,214,130,0)']], false), 0xffffff, -5);
+  R.moonSprite = mkSprite(envMoonTex(), 0xffffff, -4);
+  camera.add(R.sunSprite);
+  camera.add(R.moonSprite);
+  scene.add(camera);
 
   // 星星: 220 颗小点撒在上半球 (半径 200 的球壳上) —— 1 个 Points
   const NS = 220;
@@ -4134,11 +4170,29 @@ function envMakeSky() {
   sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
   R.stars = new THREE.Points(sg, new THREE.PointsMaterial({
     map: envRadialTex(32, [[0, 'rgba(255,255,255,1)'], [0.4, 'rgba(230,240,255,0.75)'], [1, 'rgba(200,220,255,0)']], false),
-    size: 2.0, sizeAttenuation: true, transparent: true, depthWrite: false, fog: false, opacity: 0, color: 0xffffff,
+    size: 2.6, sizeAttenuation: true, transparent: true, depthWrite: false, fog: false, opacity: 0, color: 0xffffff,
   }));
   R.stars.renderOrder = -6;
   R.stars.visible = false;
   scene.add(R.stars);
+}
+
+/** 0.2.23: 把太阳 / 月亮摆进当前画面的天空里 (camera 局部坐标, z=-100 的「天幕」上, 单位跟着 fov / 宽高比走)。
+ *  屏幕坐标 = (x / 半宽, y / 半高) ∈ [-1,1]; 位置用「半个屏幕高」的倍数表示, 竖屏 (fov 74) 也不会跑出画面。
+ *  太阳在右上 (0.58, 0.80) 大小 0.56 半高; 月亮在左上 (-0.42, 0.78) 大小 0.44 半高, 躲开左上角「返回花园」按钮。 */
+function envPlaceSky() {
+  const R = env.refs;
+  if (!R) return;
+  const halfH = Math.tan((camera.fov || 50) * Math.PI / 360) * 100;
+  const halfW = halfH * (camera.aspect || 1.5);
+  if (R.sunSprite) {
+    R.sunSprite.position.set(halfW * 0.58, halfH * 0.80, -100);
+    R.sunSprite.scale.setScalar(halfH * 0.56);
+  }
+  if (R.moonSprite) {
+    R.moonSprite.position.set(-halfW * 0.42, halfH * 0.78, -100);
+    R.moonSprite.scale.setScalar(halfH * 0.44);
+  }
 }
 
 // ---- 雨 / 雪 粒子 (只在雨 / 雪时显示; 局部坐标绕着自己转, 跟着人走)
@@ -4259,7 +4313,7 @@ function envState() {
 
 // ---------------------------------------------------------------- 真实天气同步 (0.2.22)
 // 【干什么】问自己部署的天气代理要"当地现在的真实天气":
-//   Vercel → /api/weather, Netlify → /.netlify/functions/weather (服务端逻辑在 api/weather-core.js)。
+//   Vercel → /api/weather, Netlify → /.netlify/functions/weather (服务端逻辑在 lib/weather-core.js)。
 //   服务端优先用「设置 → MCP → 高德地图」里那把 key 走高德实况 (v3/ip → v3/weather/weatherInfo),
 //   没 key / 高德失败就退回免 key 的 Open-Meteo; 前端只认归一后的 sunny / rain / snow。
 // 【怎么用】每 10 分钟拉一次, 结果写进 localStorage (断网时旧预报最多顶 2 小时);
@@ -4275,13 +4329,84 @@ const WEATHER_REFRESH_MS = 10 * 60 * 1000;     // 每 10 分钟刷新一次
 const WEATHER_TTL_MS = 2 * 60 * 60 * 1000;     // 断网时旧预报最多用 2 小时, 过期退回哈希排班
 const WEATHER_RETRY_MS = 60 * 1000;            // 失败后 online / 回到前台时不急着连抽
 const WEATHER_TIMEOUT_MS = 9000;
-let weatherTimer = 0, weatherInflight = null, weatherStarted = false;
+let weatherTimer = 0, weatherInflight = null, weatherInflightGen = -1, weatherGen = 0, weatherStarted = false;
 
 function weatherEndpoint() {
   let host = '';
   try { host = String(location.hostname || '').toLowerCase(); } catch (e) {}
   if (host.endsWith('.vercel.app') || host === 'vercel.app') return '/api/weather';
   return '/.netlify/functions/weather';
+}
+
+// ---- 天气地点选择 (0.2.23): 用户:「我在成都, 按真实天气一辈子看不到雪…这个雪是不是可以伪造一个其他省份的天气?」
+//   没选 (自动) → 服务端按请求 IP 定位 (高德 v3/ip → adcode, 或 Vercel geo 头 / ipwho.is);
+//   选了城市 → 前端把 adcode + city + lat/lon 一起带上: 高德直接查 adcode, Open-Meteo 直接按经纬度查,
+//   两边的 IP 定位都绕过 (开代理被定到国外 / 高德定位不准都不怕)。列表按冬天容易下雪的城市排前面。
+const WEATHER_CITY_KEY = 'mushroomTown.weatherCity.v1';
+const WEATHER_CITIES = [
+  { name: '成都', adcode: '510100', lat: 30.67, lon: 104.07 },
+  { name: '北京', adcode: '110000', lat: 39.90, lon: 116.41 },
+  { name: '哈尔滨', adcode: '230100', lat: 45.80, lon: 126.53 },
+  { name: '长春', adcode: '220100', lat: 43.82, lon: 125.32 },
+  { name: '沈阳', adcode: '210100', lat: 41.80, lon: 123.43 },
+  { name: '呼和浩特', adcode: '150100', lat: 40.84, lon: 111.75 },
+  { name: '乌鲁木齐', adcode: '650100', lat: 43.83, lon: 87.62 },
+  { name: '拉萨', adcode: '540100', lat: 29.65, lon: 91.14 },
+  { name: '西宁', adcode: '630100', lat: 36.62, lon: 101.78 },
+  { name: '兰州', adcode: '620100', lat: 36.06, lon: 103.83 },
+  { name: '银川', adcode: '640100', lat: 38.49, lon: 106.23 },
+  { name: '太原', adcode: '140100', lat: 37.87, lon: 112.55 },
+  { name: '石家庄', adcode: '130100', lat: 38.04, lon: 114.51 },
+  { name: '济南', adcode: '370100', lat: 36.65, lon: 117.12 },
+  { name: '烟台', adcode: '370600', lat: 37.46, lon: 121.45 },
+  { name: '威海', adcode: '371000', lat: 37.51, lon: 122.12 },
+  { name: '西安', adcode: '610100', lat: 34.34, lon: 108.94 },
+  { name: '郑州', adcode: '410100', lat: 34.75, lon: 113.63 },
+  { name: '南京', adcode: '320100', lat: 32.06, lon: 118.80 },
+  { name: '上海', adcode: '310100', lat: 31.23, lon: 121.47 },
+  { name: '杭州', adcode: '330100', lat: 30.27, lon: 120.15 },
+  { name: '武汉', adcode: '420100', lat: 30.59, lon: 114.31 },
+  { name: '长沙', adcode: '430100', lat: 28.23, lon: 112.94 },
+  { name: '重庆', adcode: '500100', lat: 29.56, lon: 106.55 },
+  { name: '贵阳', adcode: '520100', lat: 26.65, lon: 106.63 },
+  { name: '昆明', adcode: '530100', lat: 25.04, lon: 102.71 },
+  { name: '广州', adcode: '440100', lat: 23.13, lon: 113.26 },
+  { name: '深圳', adcode: '440300', lat: 22.54, lon: 114.06 },
+  { name: '香港', adcode: '810000', lat: 22.32, lon: 114.17 },
+  { name: '台北', adcode: '710000', lat: 25.03, lon: 121.57 },
+];
+function weatherCityGet() {
+  try {
+    const o = JSON.parse(localStorage.getItem(WEATHER_CITY_KEY) || 'null');
+    if (!o || typeof o !== 'object') return null;
+    const name = String(o.name || '').slice(0, 12);
+    const lat = Number(o.lat), lon = Number(o.lon);
+    if (!name || !isFinite(lat) || !isFinite(lon)) return null;
+    return { name, adcode: /^\d{6}$/.test(String(o.adcode || '')) ? String(o.adcode) : '', lat, lon };
+  } catch (e) { return null; }
+}
+function weatherCityQuery() {
+  const c = weatherCityGet();
+  if (!c) return '';
+  const q = [];
+  if (c.adcode) q.push('adcode=' + encodeURIComponent(c.adcode));
+  q.push('city=' + encodeURIComponent(c.name));
+  q.push('lat=' + c.lat.toFixed(2));
+  q.push('lon=' + c.lon.toFixed(2));
+  return '?' + q.join('&');
+}
+/** 切天气地点 (city = WEATHER_CITIES 里的一项; null / 不传 = 回到自动定位) */
+function weatherCitySet(city) {
+  try {
+    if (city) localStorage.setItem(WEATHER_CITY_KEY, JSON.stringify({ name: city.name, adcode: city.adcode || '', lat: Number(city.lat), lon: Number(city.lon) }));
+    else localStorage.removeItem(WEATHER_CITY_KEY);
+  } catch (e) {}
+  weatherGen++;                       // 作废还在路上的旧地点请求 (回来了也不认)
+  env.live = null; env.liveError = ''; env.liveTryAt = 0;
+  try { localStorage.removeItem(WEATHER_CACHE_KEY); } catch (e) {}
+  env.lastCheck = -1e9;
+  weatherUiRefresh();
+  return weatherRefresh(true);
 }
 
 /** 高德 key 从「设置 → MCP → 高德地图」的本地配置里取 (token / URL ?key= / 自定义 Authorization 头都认); 取不到返回 '' */
@@ -4351,10 +4476,11 @@ function weatherAccept(d, persist) {
 }
 
 function weatherRefresh(force) {
-  if (weatherInflight) return weatherInflight;
+  if (weatherInflight && weatherInflightGen === weatherGen) return weatherInflight;
   const now = Date.now();
   if (!force && now - env.liveTryAt < WEATHER_RETRY_MS) return Promise.resolve(weatherState());
   env.liveTryAt = now;
+  const gen = weatherGen;
   const run = (async () => {
     let d = null, err = '';
     try {
@@ -4364,7 +4490,7 @@ function weatherRefresh(force) {
         const headers = { Accept: 'application/json' };
         const key = weatherAmapKey();
         if (key) headers['X-Amap-Key'] = key;
-        const resp = await fetch(weatherEndpoint(), { cache: 'no-store', headers, signal: ctl.signal });
+        const resp = await fetch(weatherEndpoint() + weatherCityQuery(), { cache: 'no-store', headers, signal: ctl.signal });
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const j = await resp.json();
         if (j && j.ok === false) throw new Error(String(j.error || 'upstream'));
@@ -4372,13 +4498,14 @@ function weatherRefresh(force) {
         if (!d) throw new Error('bad payload');
       } finally { clearTimeout(timer); }
     } catch (e) { err = String((e && e.message) || e).slice(0, 80); }
+    if (gen !== weatherGen) return weatherState();    // 等的时候已经切了地点 → 丢弃旧结果
     env.liveError = err;
     if (d) weatherAccept(d, true);
     else env.lastCheck = -1e9;   // 失败: 旧预报还在 2 小时内就继续用, 否则立刻回到哈希排班
     return weatherState();
   })();
-  weatherInflight = run;
-  run.then(() => { weatherInflight = null; }, () => { weatherInflight = null; });
+  weatherInflight = run; weatherInflightGen = gen;
+  run.then(() => { if (weatherInflight === run) weatherInflight = null; }, () => { if (weatherInflight === run) weatherInflight = null; });
   return run;
 }
 
@@ -4419,6 +4546,8 @@ function weatherState() {
     lastTryAt: env.liveTryAt || 0,
     endpoint: weatherEndpoint(),
     hasAmapKey: !!weatherAmapKey(),
+    city: (weatherCityGet() || {}).name || '',
+    cities: WEATHER_CITIES.length,
   };
 }
 
@@ -4430,6 +4559,66 @@ function weatherApply(o) {
   envRead();
   if (o && o.instant) envSnap();
   return weatherState();
+}
+
+// ---- 右上角天气地点按钮 + 城市面板 (0.2.23)。元素写在 mushroom-town/index.html (#wcity / #wcity-panel), 这里只填内容。
+let weatherChipTxt = '';
+function weatherUiRefresh() {
+  const el = document.getElementById('wcity-txt');
+  if (!el) return;
+  const st = weatherState();
+  const c = weatherCityGet();
+  const icon = st.kind === 'rain' ? '🌧' : st.kind === 'snow' ? '❄' : (st.mode === 'live' ? '☀' : '⛅');
+  const where = c ? c.name : ((st.live && st.live.place) || '本地');
+  let txt;
+  if (st.mode === 'live' && st.live) txt = icon + ' ' + where + ' ' + (st.live.label || '') + (st.live.temp != null ? ' ' + st.live.temp + '°' : '');
+  else if (st.mode === 'override') txt = icon + ' ' + where + ' 手动';
+  else txt = icon + ' ' + where + ' 排班';
+  if (txt !== weatherChipTxt) { weatherChipTxt = txt; el.textContent = txt; }
+}
+function weatherUiInit() {
+  const btn = document.getElementById('wcity'), panel = document.getElementById('wcity-panel');
+  if (!btn || !panel || btn.dataset.ready) return;
+  btn.dataset.ready = '1';
+  const build = () => {
+    const cur = weatherCityGet();
+    panel.innerHTML = '';
+    const tip = document.createElement('div');
+    tip.className = 'wt';
+    tip.textContent = '按哪里的真实天气来？「自动」跟当前网络所在城市走；想去雪里玩，可以选哈尔滨、长春、乌鲁木齐、拉萨这些。';
+    panel.appendChild(tip);
+    const grid = document.createElement('div');
+    grid.className = 'wg';
+    const mk = (label, city, cls) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      const on = city ? !!(cur && cur.name === city.name) : !cur;
+      b.className = (cls || '') + (on ? ' on' : '');
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        weatherCitySet(city);
+        panel.hidden = true;
+        toast(city ? '天气地点：' + city.name : '天气地点：自动定位');
+      });
+      return b;
+    };
+    grid.appendChild(mk('📍 自动定位（当前网络位置）', null, 'auto'));
+    for (const c of WEATHER_CITIES) grid.appendChild(mk(c.name, c));
+    panel.appendChild(grid);
+  };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (panel.hidden) { build(); panel.hidden = false; } else panel.hidden = true;
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (panel.hidden) return;
+    const t = e.target;
+    if (t && (t === btn || btn.contains(t) || panel.contains(t))) return;
+    panel.hidden = true;
+  });
+  weatherUiRefresh();
+  setInterval(weatherUiRefresh, 1500);
 }
 
 // ---------------------------------------------------------------- 启动
@@ -4561,6 +4750,7 @@ async function start() {
   buildProps();
   bakeAll();
   envInit();                      // 0.2.18: 昼夜 + 天气 —— 先摆到"现在"该有的样子 (跟花园小屋同一个钟)
+  weatherUiInit();                // 0.2.23: 右上角「天气地点」按钮 + 城市面板 (成都看不到雪 → 手动选雪城)
 
   await loadCharacters();
   env.sig = ''; envApply();       // 人物 sprite 不吃灯光, 也要跟着入夜压暗
@@ -4599,6 +4789,8 @@ window.__town = {
   env: envState, setEnv: envSet, envPlanAt,
   /** 0.2.22: 真实天气同步 (来源/地点/上次时间 / 立刻重拉 / 注入假预报给探针用) */
   weather: weatherState, weatherRefresh, weatherApply,
+  /** 0.2.23: 手动选天气地点 (传 WEATHER_CITIES 里的一项; null = 回到自动定位) / 城市列表 */
+  weatherCity: weatherCitySet, weatherCities: WEATHER_CITIES,
   /** 探针用: 现在算不算被别的 iframe 盖住 */
   coveredByOtherFrame,
   /** 探针 / 调试: 走一遍命令通道 (跟宿主转发进来的是同一条路) */

@@ -107,6 +107,32 @@
   .bubble.companion { --bc:#ff8fb1; }
   .bubble.pet { --bc:#f2c14e; background:#fffaf0; }
   .bubble.owner { --bc:#e8a23c; background:#fff8ec; }
+
+  /* 天气地点 (0.2.23): 右上角小药丸 + 下拉城市面板 —— 成都看不到雪时手动切雪城 */
+  #wcity {
+    position:fixed; right:calc(env(safe-area-inset-right) + 12px);
+    top:calc(env(safe-area-inset-top) + 12px); z-index:10;
+    border:0; border-radius:999px; padding:9px 14px; font-size:13px; font-weight:600;
+    color:#5a2e1a; background:rgba(255,246,230,.92); box-shadow:0 2px 10px rgba(90,46,26,.18);
+    max-width:56vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  #wcity:active { transform:scale(.96); }
+  #wcity-panel {
+    position:fixed; right:calc(env(safe-area-inset-right) + 12px);
+    top:calc(env(safe-area-inset-top) + 56px); z-index:14;
+    width:min(300px, 80vw); max-height:min(62vh, 440px); overflow:auto;
+    padding:10px; border-radius:18px; background:rgba(255,246,230,.97);
+    box-shadow:0 8px 26px rgba(90,46,26,.28);
+  }
+  #wcity-panel[hidden] { display:none; }
+  #wcity-panel .wt { font-size:12px; line-height:1.55; color:rgba(90,46,26,.7); padding:2px 4px 8px; }
+  #wcity-panel .wg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+  #wcity-panel .wg button {
+    border:0; border-radius:10px; padding:9px 4px; font-size:13px; color:#5a2e1a;
+    background:#fff; box-shadow:0 1px 4px rgba(90,46,26,.12); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  #wcity-panel .wg button.auto { grid-column:1/-1; background:#ffe6ef; font-weight:600; }
+  #wcity-panel .wg button.on { background:#ff8fb1; color:#fff; font-weight:700; }
 </style>
 </head>
 <body>
@@ -117,6 +143,8 @@
 
 <button id="back" type="button">← 回花园</button>
 <div id="toast"></div>
+<button id="wcity" type="button" aria-label="切换天气地点"><span id="wcity-txt">天气</span></button>
+<div id="wcity-panel" hidden></div>
 <div id="hint">点地面走路 · 点房子看近景 · 拖动转视角 · 双指/滚轮缩放</div>
 
 <!-- 聊天输入条 (2026-12-28): 字从女娃头顶冒, AI 的话从男娃头顶冒, 全文写回主聊天框 -->
@@ -125,6 +153,6 @@
   <button id="chat-send" type="submit" disabled>发送</button>
 </form>
 
-<script type="module" src="town.js?v=0.2.22"></script>
+<script type="module" src="town.js?v=0.2.23"></script>
 </body>
 </html>
