@@ -6591,7 +6591,14 @@
 //     太阳放在 (0.58, 0.80) 正好贴远山; 现在横屏改 (0.34, 0.90)、缩放 0.56→0.42, 整颗悬空且避开右上角天气按钮。
 //     竖屏 fov74 地平线在 ~25%, 太阳 (0.58, 0.80) 本来就高, 不变。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.430.0';
+// v0.2.431.0 (2026-12-30): 蘑菇小镇 太阳/月亮改回世界坐标 + 东升西降 (town.js 0.2.24→0.2.25, index.html ?v=0.2.25)。
+//   · 用户:「月亮始终在屏幕上的固定位置, 旋转镜头月亮没移动…别加到 camera 里, 放到 scene 的远景世界坐标上…缩小一点, 再放高一点」
+//     「太阳还是矮了, 除非你做的东升西降」。
+//   · 太阳/月亮从 camera.add 改回 scene.add, 半径 260, 尺寸 30/25 (角直径约 6.6°/5.5°), depthTest 恢复 true 会被房子远山云挡住;
+//   · envPlaceSky() 按真实小时算世界坐标日轨: 太阳 05:30 右(东)升 → 正午中天最高 → 18:00 左(西)落; 月亮 18:00→06:00 东升西落;
+//     默认俯角 0.36→0.27 多露天空 (地平线离顶 ~10%→~21%), 正午太阳挂在城堡上方; 只在 envUpdate/envSnap/resize 更新, 绝不跟镜头。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.431.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
