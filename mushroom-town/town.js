@@ -3239,9 +3239,10 @@ async function loadCharacters() {
        *   record.room 判定 —— 'mushroomTown' 才算在镇上)。
        *   不在镇上 → sprite 隐藏, 也不响应任何指令 (他在屋里, 由 2D 那边管)。
        */
-      present: s.role === 'owner' ? false : true,
+      // 2026-12-31: 三个角色一开始都不在镇上, 等宿主按 2D 权威 (record.room) 同步 presence
+      present: false,
       /**
-       * 2026-12-29: 他【来过镇上没有】(来过就认得自己上次站的位置, 位置不重置)
+       * 2026-12-29: 他【来过镇上没有】(保留字段, 2026-12-31 起不再锁存位置)
        */
       everInTown: false,
     };
@@ -3312,10 +3313,17 @@ function walkActorAndWait(a, dest, timeoutMs = 20000) {
   });
 }
 
+/** 2026-12-31: 把停在镇上的位置回报给宿主 (写回唯一权威, 重启后从这里继续) */
+function reportActorPos(a) {
+  if (!a || a.role === 'owner' || !a.present) return;
+  postHost({ type: 'mushroom:actorPos', id: a.role, x: +a.pos.x.toFixed(2), z: +a.pos.z.toFixed(2) });
+}
+
 function stopActor(a, why = 'stopped') {
   if (!a) return;
   a.target = null;
   a.moving = false;
+  reportActorPos(a);
   const waiters = a.onArrive;
   a.onArrive = [];
   for (const w of waiters) w(false, why);
@@ -3345,6 +3353,7 @@ function stepActor(a, dt) {
     a.pos.x = a.target.x; a.pos.z = a.target.z;
     a.target = null; a.moving = false;
     a._stuck = null;
+    reportActorPos(a);
     const waiters = a.onArrive;
     a.onArrive = [];
     for (const w of waiters) w(true);
@@ -3394,6 +3403,7 @@ function stepActor(a, dt) {
     a._stuck.x = a.pos.x; a._stuck.z = a.pos.z; a._stuck.t = 0;
   } else if (a._stuck.t > 2.0) {
     a.target = null; a.moving = false; a._stuck = null;
+    reportActorPos(a);
     const waiters = a.onArrive;
     a.onArrive = [];
     for (const w of waiters) w(false, 'stuck');
@@ -3461,6 +3471,8 @@ function showBubble(who, text) {
   const role = who === 'petChat' ? 'pet' : String(who || 'companion');
   const a = actorById(role);
   if (!a) return false;
+  // 2026-12-31: 不在镇上就不出气泡 (他在屋里, 由 2D 那边显示)
+  if (role !== 'owner' && !a.present) return false;
   const body = String(text == null ? '' : text).trim();
   if (!body) return false;
   let b = bubbles.get(role);
@@ -3589,18 +3601,20 @@ async function handleCommand(cmd) {
           //     整个镇子在镜头外 (猫点不到、房子看不见)。
           //   → owner 只切「在不在场」, 位置永远不动。
           const isOwnerActor = a.role === 'owner';
-          if (!isOwnerActor && !wasPresent && !a.everInTown) {
+          // 2026-12-31: companion/pet 不再「只认第一次」—— 非移动中总是采用宿主的权威坐标,
+          //   所以跨重启、在 2D 里被搬回屋再搬来, 都能从最后位置继续。
+          if (!isOwnerActor && !a.target) {
             const x = Number(item.x), z = Number(item.z);
-            if (Number.isFinite(x) && Number.isFinite(z)) {
+            if (Number.isFinite(x) && Number.isFinite(z)
+              && (Math.abs(a.pos.x - x) > 0.05 || Math.abs(a.pos.z - z) > 0.05)) {
               a.pos.set(x, 0, z);
+              if (a.sprite) a.sprite.position.set(x, 0, z);
             }
-            a.everInTown = true;
-            a.target = null;
             a.moving = false;
             a.pendingPlace = null;
-            a.onArrive = [];
+            a._stuck = null;
           }
-          a.sprite.visible = true;
+          if (wasPresent || a.present) a.sprite.visible = true;
         } else {
           // 不在镇上 → 藏起来, 别让它在镇里乱走
           a.sprite.visible = false;

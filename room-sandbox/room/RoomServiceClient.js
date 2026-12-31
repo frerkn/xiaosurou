@@ -1616,8 +1616,11 @@ export class RoomServiceClient {
       const hasOptZ = opts.z !== undefined && opts.z !== null && Number.isFinite(Number(opts.z));
       const hasSavedX = saved && Number.isFinite(Number(saved.x));
       const hasSavedZ = saved && Number.isFinite(Number(saved.z));
-      const x = hasOptX ? Number(opts.x) : (hasSavedX ? Number(saved.x) : 0);
-      const z = hasOptZ ? Number(opts.z) : (hasSavedZ ? Number(saved.z) : 21);
+      // 2026-12-31: 从没去过镇上时, 落点按角色区分 (跟 town.js 的 ACTOR_STARTS 一致),
+      //   免得男娃和宠物叠在同一个点上。
+      const dft = id === "pet" ? { x: -1.15, z: 22.4 } : { x: 1.1, z: 21 };
+      const x = hasOptX ? Number(opts.x) : (hasSavedX ? Number(saved.x) : dft.x);
+      const z = hasOptZ ? Number(opts.z) : (hasSavedZ ? Number(saved.z) : dft.z);
       record.positions[TOWN_ROOM_ID] = { x, z };
     } else {
       // 回屋: 用那间房的种子位置 (跟以前跨房间进屋一样)

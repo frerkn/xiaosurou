@@ -26,7 +26,8 @@
   //   沙盒壳要重新拉一次才会带上新的脚本版本号。
   // 2026-12-28: bump 到 0.1.24 —— 小屋侧按房间加载贴图 (room-textures.json) + 大图动作帧按需 +
   //   相机外跳过计算。沙盒壳要重新拉一次, 否则手机上还是旧的 main.js/RoomScene.js。
-  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.24';
+  // 2026-12-31: bump 到 0.1.25 —— RoomServiceClient 跨区默认落点按角色区分 + 小镇坐标回报。
+  var SANDBOX_URL = 'room-sandbox/index.html?v=0.1.25';
   var frame = null;
   var ready = false;
   var visible = false;
@@ -146,29 +147,9 @@
       try {
         await global.mushroomTownRequest({ kind: 'presence', actors: townActors }, 6000);
       } catch (e) { /* ignore */ }
-      // 2.5 ② 把 AI 在镇上的【新坐标】写回权威 —— 小镇里走完路, 位置变了,
-      //   下次同步要带着新位置走 (不然他每次回镇上都被重置到出生点)。
-      try {
-        var ts = await global.mushroomTownRequest({ kind: 'state' }, 6000);
-        var tchars = (ts && ts.ok && ts.state && ts.state.characters) || [];
-        for (var ti = 0; ti < tchars.length; ti++) {
-          var tc = tchars[ti];
-          if (!tc || !tc.id) continue;
-          var tp = worldPlacement[tc.id];
-          if (!tp) continue;
-          tp.zone = 'town';
-          tp.x = Number(tc.x) || tp.x;
-          tp.z = Number(tc.z) || tp.z;
-          // 写回 2D 侧的持久化记录 (他离开小镇再回来, 站位还是这个)
-          if (tc.id === 'companion' || tc.id === 'pet') {
-            try {
-              await requestCommand({
-                kind: 'setTownPosition', characterId: tc.id, x: tp.x, z: tp.z
-              }, 6000);
-            } catch (e2) { /* ignore */ }
-          }
-        }
-      } catch (e) { /* ignore */ }
+      // 2026-12-31: 【不再回写】—— 以前这里把小镇当前状态 (常常还是出生点) 写回 2D 权威,
+      //   会把角色上次记下的位置冲掉。现在改成: 小镇走到 / 停下时主动报 mushroom:actorPos
+      //   (见下面的 mushroom-town:actor-pos 监听), 宿主再写回 2D 权威。
     }
     void changed;
     void o;
@@ -1087,6 +1068,28 @@
     //   不然 AI 看的是底下那间 2D 小屋 (它以为自己在花园, 图里却是镇子 → 说梦话)。
     capture: 1 };
 
+  /**
+   * 2026-12-31: 这条命令该不该投给小镇 —— 看【被命令的角色】在哪个区。
+   *   · say: who 指谁就看谁 (petChat → pet; 不写 → companion)
+   *   · move / stop: 看 who (不写 → companion)
+   *   · petWander / petCome: 看 pet
+   *   · capture: 照旧看用户是不是正面对小镇 (抓的是用户眼前那一帧)
+   */
+  function townForwardAllowed(cmd) {
+    if (!cmd || !TOWN_FORWARD_KINDS[cmd.kind]) return false;
+    if (cmd.kind === 'capture') return userInTown();
+    var who = '';
+    if (cmd.kind === 'say' || cmd.kind === 'move' || cmd.kind === 'stop') {
+      who = String(cmd.who || 'companion');
+      if (who === 'petChat') who = 'pet';
+    } else if (cmd.kind === 'petWander' || cmd.kind === 'petCome') {
+      who = 'pet';
+    }
+    if (!who) return false;
+    if (who === 'owner') return userInTown();
+    return zoneOf(who) === 'town';
+  }
+
   function requestCommand(cmd, timeoutMs) {
     // 🔴 2026-12-29 (第三轮): 【总闸】用户在镇上, 而被命令的人还在屋里 →
     //   任何路径发来的 move 都【先把他搬进镇】, 再投给小镇。
@@ -1100,7 +1103,10 @@
     //
     //   ⚠️ 不会递归: bringToTown → travelCharacterAcrossZones 发的是 travelAcrossZones,
     //      不是 move。
-    if (cmd && cmd.kind === 'move' && !cmd._crossedToTown) {
+    // 2026-12-31: 只有「去小镇某地点」(kind:'place') 才顺手把他搬进镇;
+    //   2D 的格子 / 屋里角色目标不强行搬 (那是屋里的指令, 搬进镇反而动不了)。
+    var isTownPlaceMove = !!(cmd && cmd.kind === 'move' && cmd.target && cmd.target.kind === 'place');
+    if (cmd && cmd.kind === 'move' && !cmd._crossedToTown && isTownPlaceMove) {
       var whoId = cmd.who === 'pet' ? 'pet' : 'companion';
       if (userInTown() && townReady() && zoneOf(whoId) !== 'town') {
         return (async function () {
@@ -1129,11 +1135,10 @@
     //   现在按 isUserFacing() 判断 —— 只有用户正看着小镇, 命令才投给小镇。
     //   (⚠️ 跟「谁在哪」也有关: 见 worldPlacement —— 命令最终该投给哪边,
     //    要按【被命令的人】在哪来定, 不只按用户在哪。)
-    if (cmd && TOWN_FORWARD_KINDS[cmd.kind]
-      && global.MushroomTownHost && typeof global.MushroomTownHost.isReady === 'function'
-      && global.MushroomTownHost.isReady()
-      && userInTown()
-      && typeof global.mushroomTownRequest === 'function') {
+    // 2026-12-31: 按【被命令的角色现在在哪】路由, 不再看用户在不在镇上。
+    //   男娃在镇上 → 他的 move/say/stop 一律给小镇 (哪怕用户人在屋里);
+    //   他在屋里 → 一律给 2D 小屋。宠物同理。
+    if (townForwardAllowed(cmd) && townReady()) {
       return global.mushroomTownRequest(cmd, timeoutMs);
     }
     if (!frame || !frame.contentWindow) {
@@ -1867,6 +1872,19 @@
     syncWorldPlacement().catch(function () { /* ignore */ });
     refreshContext().catch(function () { /* ignore */ });
   });
+  /**
+   * 2026-12-31: 小镇里角色走到 / 停下 → 把坐标写回 2D 权威 (localStorage)。
+   *   PWA 关掉再开, 角色就从最后站的地方继续。
+   */
+  global.addEventListener('mushroom-town:actor-pos', function (ev) {
+    var d = (ev && ev.detail) || {};
+    var id = String(d.id || '');
+    var x = Number(d.x), z = Number(d.z);
+    if ((id !== 'companion' && id !== 'pet') || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    var wp = worldPlacement[id];
+    if (wp) { wp.zone = 'town'; wp.x = x; wp.z = z; }
+    requestCommand({ kind: 'setTownPosition', characterId: id, x: x, z: z }, 4000).catch(function () { /* ignore */ });
+  });
   global.addEventListener('mushroom-town:closed', function () {
     // 真的销毁了 (页面卸载那种情况) → 回花园 → 2D 小屋接着画
     wakeRoomLoop();
@@ -2263,7 +2281,12 @@
       for (var ci = 0; ci < charsNow.length; ci++) {
         if (charsNow[ci] && charsNow[ci].id === 'pet') { petNow = charsNow[ci]; break; }
       }
-      if (petNow && sceneNow && (petNow.current_room || sceneNow) !== sceneNow) inOtherRoom = true;
+      if (userInTown()) {
+        // 2026-12-31: 用户人在镇上 → 宠物在镇上就是同室 (它的气泡走小镇 say who:'petChat')
+        inOtherRoom = zoneOf('pet') !== 'town';
+      } else if (petNow && sceneNow && (petNow.current_room || sceneNow) !== sceneNow) {
+        inOtherRoom = true;
+      }
     } catch (e) { /* ignore */ }
     if (inOtherRoom) {
       notifyRoom(mention.petName + '正在别的房间溜达，话写到聊天框里了。');

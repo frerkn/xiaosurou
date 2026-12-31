@@ -39,10 +39,11 @@
 (function () {
   'use strict';
 
-  const DEFAULT_INTERVAL_MIN = 5;   // 用户要的「每 5 分钟」(2026-12-10 从 10 分钟改短)
+  // 2026-12-31: 恢复 10 分钟节奏 (用户: 巡视每 10 分钟一次, 5 分钟一次太费额度)
+  const DEFAULT_INTERVAL_MIN = 10;
   const DEFAULT_MIN_IDLE_MIN = 3;
-  // 【用户 2026-12-10】「聊天的时候不巡视, 停止聊天五分钟就巡视」
-  const DEFAULT_CHAT_PAUSE_MIN = 5;
+  // 2026-12-31: 用户 10 分钟不说话才开始巡视
+  const DEFAULT_CHAT_PAUSE_MIN = 10;
   const DEFAULT_SLEEP_START_HOUR = 23;
   const DEFAULT_SLEEP_END_HOUR = 8;
 
@@ -628,7 +629,8 @@
         } else if (msg.type === 'room_say') {
           // 2026-12-30: 跟主聊天 (ai-response.js) 对齐 —— 他自己说过的心里话是「你心里嘀咕：…」。
           //   以前没处理 → 落进通用分支变成裸的 user 消息「…」, 像用户说的话被回灌, 助长复读。
-          out.push({ role: 'user', content: pre + '你心里嘀咕：' + content });
+          // 2026-12-31: direct=true = 直接对宠物说的话 (不是心里话)
+          out.push({ role: 'user', content: pre + (msg.direct ? '你对宠物说：' : '你心里嘀咕：') + content });
         } else if (msg.type === 'pet_say') {
           const who = msg.petName || msg.senderName || '宠物';
           out.push({ role: 'user', content: pre + '[宠物 ' + who + '] ' + content });
@@ -955,11 +957,28 @@
     return ts > 0 ? ts : 0;
   }
 
-  function isMainChatBusy(chat, config) {
+  /**
+   * 2026-12-31: 最后一条【用户】消息的时间 —— 巡视节奏按「用户多久没说话」算,
+   *   不按 AI 刚回了一句来算 (以前 AI 一回复, 计时又被重置)。
+   */
+  async function lastUserMessageAt(chat) {
+    if (!chat) return 0;
+    let rows = [];
+    try { rows = await readRecentChatMessages(chat, 40); } catch (e) { rows = []; }
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const m = rows[i];
+      if (!m || m.isHidden) continue;
+      if (m.role !== 'user') continue;
+      return Number(m.timestamp) || 0;
+    }
+    return 0;
+  }
+
+  async function isMainChatBusy(chat, config) {
     // ① AI 正在回话
     if (window.isGenerating || window.inFlight || window.streaming || window.generating) return true;
-    // ② 最后一条真实对话消息
-    const ts = lastRealMessageAt(chat);
+    // ② 用户最后一条消息距今不到 chatPauseMin 分钟 (默认 10) → 算还在聊
+    const ts = await lastUserMessageAt(chat);
     if (!ts) return false;
     const pauseMin = (config && typeof config.chatPauseMin === 'number')
       ? config.chatPauseMin : DEFAULT_CHAT_PAUSE_MIN;
@@ -1012,11 +1031,11 @@
    * ⚠️ 定时器到点时照常走 runTick() 的全套检查 (门禁 / 小屋就绪 / 夜里睡着) ——
    *    用户要是又聊上了, 到点那次照样会被拦下来并重新排。
    */
-  function scheduleChatResume(chat, config) {
+  async function scheduleChatResume(chat, config) {
     clearChatResume();
     const pauseMin = (config && typeof config.chatPauseMin === 'number')
       ? config.chatPauseMin : DEFAULT_CHAT_PAUSE_MIN;
-    const ts = lastRealMessageAt(chat);
+    const ts = await lastUserMessageAt(chat);
     let delayMs;
     if (ts) {
       // +0.5 秒, 免得正好踩在边界上又被判成「还在聊」
@@ -1336,6 +1355,13 @@
         + '动作必须照这个格式原样写: {"type":"room_action","action":"use","furniture_id":"家具id","interaction":"交互名"}'
         + ' (去镇上用 move + target.place_id, 喂宠物用 pet_action)。\n')
       : '';
+    // 2026-12-31: 宠物刚对你说过话 → 这一轮开口就直接回它 (不是心里话)
+    const petReplyTo = (p && p.petReplyTo && p.petReplyTo.text)
+      ? ('\n【宠物「' + (p.petReplyTo.petName || '宠物') + '」刚对你说了话 —— 这一轮你的 text 就直接回它】\n'
+        + '- 它刚才对你说：「' + String(p.petReplyTo.text) + '」\n'
+        + '- 这一轮你写的 text 就是【直接对它说的话】(不是心里嘀咕, 也不是对用户说): 像平时跟它说话那样接一句, 1~2 句, 口语; 别复述它的话, 别只喊它名字, 别写成汇报。\n'
+        + '- 动作照常也要挑一个 (照下面的规矩)。\n')
+      : '';
     const recentList = (p && Array.isArray(p.recentTexts)) ? p.recentTexts.filter(Boolean) : [];
     const recentBlock = recentList.length
       ? ('【你前几轮说过的话 —— 这一轮别再说一样的】\n'
@@ -1349,7 +1375,7 @@
 用户${visible ? '就站在你旁边看着你' : '这会儿不在家, 屋里就你一个'}。
 没有人在等你回话, 你自己决定接下来做什么。
 ${visible ? '（用户就在旁边 —— 这一轮就留在现在这间屋里做, 别换房间。）' : '（你自己说了算, 想在哪间屋过日子就在哪间屋。）'}
-${retryNote}${missingTextNote}${noActionNote}
+${retryNote}${missingTextNote}${noActionNote}${petReplyTo}
 
 ${(p && p.scene) || ''}
 
@@ -1510,6 +1536,8 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       noAction: !!ex.noAction,
       // 2026-12-30 (第三轮): 上一版写了动作但认不出 → 补问时把原样贴给模型看
       badAction: ex.badAction || '',
+      // 2026-12-31: 宠物刚说过话 → 这一轮开口直接回它
+      petReplyTo: ex.petReplyTo || null,
       cookText: formatCookStatus(window.gardenRoomCookStatus ? window.gardenRoomCookStatus() : null),
       vaseText: formatVaseStatus(window.gardenRoomVaseStatus ? window.gardenRoomVaseStatus() : null),
       compostText: formatCompostStatus(window.gardenRoomCompostStatus ? window.gardenRoomCompostStatus() : null),
@@ -1533,6 +1561,18 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       { role: 'user', content: prompt }
     ];
 
+    // 2026-12-30: 0.9 → 0.95 (跟宠物说话那条线一样, 稍微放开一点, 减少措辞趋同)
+    return callBackgroundLLM(ctx, messages, 0.95);
+  }
+
+  /**
+   * 2026-12-31: 用「后台活动」槽位发一次对话 (巡视 / 男娃直接回应宠物共用)。
+   * @param {object} ctx buildProactiveContext 的返回值 (systemPrompt / proxyUrl / apiKey / model)
+   * @param {Array} messages 完整 messages
+   * @param {number} temperature
+   * @returns {Promise<string>} 模型原始文本
+   */
+  async function callBackgroundLLM(ctx, messages, temperature) {
     const api = await resolveBackgroundApi();
     if (!api.proxyUrl || !api.apiKey || !api.model) {
       throw new Error('后台活动 API 没配置');
@@ -1550,8 +1590,7 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       && window.isMainApiProxyEnabled();
     const chatCompletionsUrl = `${String(api.proxyUrl).replace(/\/+$/, '')}/chat/completions`;
 
-    // 2026-12-30: 0.9 → 0.95 (跟宠物说话那条线一样, 稍微放开一点, 减少措辞趋同)
-    const payload = { model: api.model, messages, temperature: 0.95 };
+    const payload = { model: api.model, messages, temperature: (typeof temperature === 'number' ? temperature : 0.95) };
 
     let response;
     if (isGemini) {
@@ -1895,6 +1934,141 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       console.log('[花园小屋] 💬 他说: ' + text);
     }
     return text;
+  }
+
+  // ---------------------------------------------------------------- 宠物 ↔ 爸爸 对话链 (2026-12-31)
+
+  /** 把男娃「直接对宠物说的话」落进聊天框 (蓝白气泡, direct:true 跟心里话区分)。 */
+  async function broadcastPetReply(chat, text, petName) {
+    if (!chat) return null;
+    const raw = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!raw) return null;
+    const spoken = raw.length > 120 ? raw.slice(0, 120) : raw;
+    let name = '';
+    try {
+      if (typeof window.gardenRoomIdentity === 'function') {
+        const identity = await window.gardenRoomIdentity();
+        name = (identity && identity.companion && identity.companion.name) || '';
+      }
+    } catch (e) { /* ignore */ }
+    if (!name) name = chat.name || 'AI';
+    const msg = {
+      role: 'system',
+      type: 'room_say',
+      content: spoken,
+      displayName: name,
+      timestamp: Date.now(),
+      proactive: true,
+      direct: true,
+      replyToPet: true,
+      petName: petName || '宠物',
+      source: 'room-pet-reply'
+    };
+    const ok = await pushChatMessage(chat, msg);
+    if (ok) {
+      // 2026-12-31: 记进「自己说过的话」(废稿清单), 防下一轮巡视原样重复
+      rememberOwnText(spoken);
+      console.log('[花园小屋] 💬 他回应宠物: ' + spoken);
+    }
+    return spoken;
+  }
+
+  /**
+   * 宠物对爸爸说话 → 男娃用后台槽位直接回应它一句 (纯文本, 一句口语)。
+   * @param {{petName?:string, text:string, chat?:object}} opts
+   * @returns {Promise<string>} 男娃说出口的话 (空串 = 没说出来)
+   */
+  async function replyToPet(opts) {
+    const o = opts || {};
+    const petLine = String(o.text == null ? '' : o.text).trim();
+    if (!petLine) return '';
+    const chat = o.chat || currentChat();
+    if (!chat) return '';
+    if (typeof window.buildProactiveContext !== 'function') return '';
+    const petName = String(o.petName || '宠物').trim() || '宠物';
+    let scene = '';
+    try {
+      if (typeof window.gardenRoomRefreshContext === 'function') await window.gardenRoomRefreshContext();
+      if (typeof window.gardenRoomContext === 'function') scene = window.gardenRoomContext() || '';
+    } catch (e) { /* ignore */ }
+    let ctx;
+    try {
+      ctx = await window.buildProactiveContext(chat, { queryText: '回应宠物', purpose: 'room-pet-reply', petName: petName });
+    } catch (e) {
+      console.warn('[花园小屋] 回应宠物: 拼上下文失败:', (e && e.message) || e);
+      return '';
+    }
+    const prompt = [
+      '（这不是用户发来的话 —— 是宠物「' + petName + '」刚对你说的。用你自己的话直接回应它一句，只输出你对它说的话。）',
+      (scene ? '【你此刻的处境】\n' + String(scene).trim() : ''),
+      '【' + petName + ' 对你说】' + petLine
+    ].filter(Boolean).join('\n');
+    const messages = [
+      { role: 'system', content: ctx.systemPrompt },
+      ...historyToMessages(ctx.history),
+      { role: 'user', content: prompt }
+    ];
+    let raw = '';
+    try {
+      raw = await callBackgroundLLM(ctx, messages, 0.9);
+    } catch (e) {
+      console.warn('[花园小屋] 回应宠物: 后台 API 调用失败:', (e && e.message) || e);
+      return '';
+    }
+    let text = String(raw || '').trim();
+    // 模型偶尔会加代码块 / 引号 / 「名字：」前缀 → 清掉
+    text = text.replace(/^```[a-zA-Z]*\s*/, '').replace(/```$/, '').trim();
+    text = text.replace(/^["“「『']+/, '').replace(/["”」』']+$/, '').trim();
+    let myName = '';
+    try {
+      if (typeof window.gardenRoomIdentity === 'function') {
+        const idt = await window.gardenRoomIdentity();
+        myName = (idt && idt.companion && idt.companion.name) || '';
+      }
+    } catch (e) { /* ignore */ }
+    if (myName && (text.indexOf(myName + '：') === 0)) text = text.slice(myName.length + 1).trim();
+    if (myName && (text.indexOf(myName + ':') === 0)) text = text.slice(myName.length + 1).trim();
+    // 多行只取第一句有效话 (防止它写旁白)
+    text = text.replace(/\s+/g, ' ').trim();
+    return text;
+  }
+
+  /**
+   * 宠物 → 男娃「下次巡视再回它」(2026-12-31 改):
+   *   宠物说话后【不立刻回】—— 先把最近一条没回过的宠物发言记下来 (pet:spoke),
+   *   等男娃下一次巡视开口说话时, 那一句就直接接它 (产出 direct 的「直接对宠物说」)。
+   *   真回过了就清掉; 超过 2 小时的旧话不算。
+   */
+  let pendingPetSpeech = null; // { chatId, petName, text, ts }
+  let petSpokeHooked = false;
+
+  function ensurePetSpokeHook() {
+    if (petSpokeHooked) return;
+    petSpokeHooked = true;
+    try {
+      window.addEventListener('pet:spoke', function (ev) {
+        const d = (ev && ev.detail) || {};
+        const chat = currentChat();
+        if (!chat) return;
+        if (d.chatId && chat.id && String(d.chatId) !== String(chat.id)) return;
+        const text = String(d.text || '').trim();
+        if (!text) return;
+        pendingPetSpeech = {
+          chatId: chat.id || '',
+          petName: String(d.petName || '宠物').trim() || '宠物',
+          text: text,
+          ts: Date.now()
+        };
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 取「还没回过的宠物发言」(只认当前会话; 超过 2 小时的旧话不算)。 */
+  function takePendingPetSpeech(chat) {
+    if (!pendingPetSpeech || !chat) return null;
+    if (pendingPetSpeech.chatId && chat.id && String(pendingPetSpeech.chatId) !== String(chat.id)) return null;
+    if (Date.now() - pendingPetSpeech.ts > 2 * 60 * 60 * 1000) return null;
+    return pendingPetSpeech;
   }
 
   async function persistAutonomyMessage(chat, message) {
@@ -2283,12 +2457,12 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
         console.log('[花园小屋] 没有当前会话, 跳过');
         return null;
       }
-      if (isMainChatBusy(chat, config)) {
-        console.log('[花园小屋] 主聊天在聊, 这一轮不巡视 (停聊 ' + config.chatPauseMin + ' 分钟后再巡)');
-        if (options.force && typeof window.ensureGardenRoom === 'function') {
+      if (await isMainChatBusy(chat, config)) {
+        console.log('[花园小屋] 用户还在说话 / AI 在回话, 这一轮不巡视 (停聊 ' + config.chatPauseMin + ' 分钟后再巡)');
+        if (!options.force && typeof window.ensureGardenRoom === 'function') {
           try { window.ensureGardenRoom(); } catch (e) { /* ignore */ }
         }
-        scheduleChatResume(chat, config);
+        await scheduleChatResume(chat, config);
         return null;
       }
 
@@ -2313,18 +2487,19 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
           return null;
         }
       } else {
-        // 小屋从没被打开过 → 不懒加载一个白跑的 Phaser
-        if (!window.hasUsedGardenRoom || !window.hasUsedGardenRoom()) {
-          console.log('[花园小屋] 用户还没开过小屋, 不做自主生活');
-          return null;
-        }
-        if (!window.ensureGardenRoom || !window.ensureGardenRoom()) {
-          console.log('[花园小屋] 小屋还没就绪, 跳过');
+        // 2026-12-31: 不再要求「用户这次先开过小屋」—— 只要启用、用户 10 分钟没说话,
+        //   就把小屋在后台拉起来 (懒加载) 再巡视。
+        if (!window.ensureGardenRoom) {
+          console.log('[花园小屋] room-host.js 没加载, 跳过');
           return null;
         }
         if (!window.isGardenRoomReady || !window.isGardenRoomReady()) {
-          console.log('[花园小屋] 小屋还没 ready, 跳过');
-          return null;
+          try { window.ensureGardenRoom(); } catch (e) { /* ignore */ }
+          const readyNow = await waitForRoomReady();
+          if (!readyNow) {
+            console.log('[花园小屋] 等小屋 ready 超时, 这一轮跳过');
+            return null;
+          }
         }
       }
 
@@ -2351,8 +2526,10 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       // 2026-12-30: 防重复素材 (自己前几轮说过的话 / 上一轮之后宠物的新话)
       //   ⚠️ 只跑一次 loadRecentPatrol, 首轮 / 重试 / 提示词都用这一份。
       const patrol = await loadRecentPatrol(chat);
+      // 2026-12-31: 宠物说过话 (还没回过的) → 这一轮开口直接回它
+      const petReplyTo = takePendingPetSpeech(chat);
       const info = { state, companion, houseMap };
-      const raw = await askLLM(chat, info, { patrol: patrol });
+      const raw = await askLLM(chat, info, { patrol: patrol, petReplyTo: petReplyTo });
       let parsed = parseAutonomy(raw);
       // 2026-12-30: 首轮模型到底给没给心里话 (没给 → 后面补问一次)
       const firstHadText = !!parsed.text;
@@ -2365,7 +2542,7 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
         console.log('[花园小屋] 这句跟之前/宠物的话重复了, 让它重说一次:', echo);
         let retryParsed = { text: '', actions: [] };
         try {
-          const retryRaw = await askLLM(chat, info, { patrol: patrol, retryNote: echo });
+          const retryRaw = await askLLM(chat, info, { patrol: patrol, petReplyTo: petReplyTo, retryNote: echo });
           retryParsed = parseAutonomy(retryRaw);
         } catch (e) {
           console.warn('[花园小屋] 重说那一轮失败:', (e && e.message) || e);
@@ -2387,7 +2564,7 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       if (!parsed.text && !firstHadText && parsed.actions.length) {
         console.log('[花园小屋] 这一轮只给了动作没写心里话, 让它补一句');
         try {
-          const fixRaw = await askLLM(chat, info, { patrol: patrol, missingText: true });
+          const fixRaw = await askLLM(chat, info, { patrol: patrol, petReplyTo: petReplyTo, missingText: true });
           const fixParsed = parseAutonomy(fixRaw);
           const fixEcho = findEcho(fixParsed.text, patrol);
           if (fixParsed.text && !fixEcho) {
@@ -2413,7 +2590,7 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
         console.log('[花园小屋] 这一轮只说了话没给动作, 让它重挑一件事做'
           + (badAction ? (' (认不出的动作: ' + badAction + ')') : ''));
         try {
-          const actRaw = await askLLM(chat, info, { patrol: patrol, noAction: true, badAction: badAction });
+          const actRaw = await askLLM(chat, info, { patrol: patrol, petReplyTo: petReplyTo, noAction: true, badAction: badAction });
           const actParsed = parseAutonomy(actRaw);
           const actEcho = findEcho(actParsed.text, patrol);
           if (actParsed.actions.length) {
@@ -2485,10 +2662,18 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
       const visible = !!(window.isGardenRoomVisible && window.isGardenRoomVisible());
       if (parsed.text) {
         // 用户在小屋里 → 顺带头顶也冒个气泡 (applyEmbeddedRoomActions 没参与, 这里自己来)
-        if (visible && typeof window.gardenRoomSay === 'function') {
-          await window.gardenRoomSay(parsed.text);
+        // 2026-12-31: 不管用户在看哪边都发 —— 路由会按「他现在在哪」送到 2D 小屋或小镇,
+        //   形象在哪就在哪显示、在哪说话。
+        if (typeof window.gardenRoomSay === 'function') {
+          try { await window.gardenRoomSay(parsed.text); } catch (e) { /* ignore */ }
         }
-        await broadcastAutonomySpeech(chat, parsed.text);
+        if (petReplyTo) {
+          // 2026-12-31: 这一轮是回宠物 → 蓝白实心描边的「直接对宠物说」, 回完把那条记号清掉
+          await broadcastPetReply(chat, parsed.text, petReplyTo.petName);
+          if (pendingPetSpeech && pendingPetSpeech.ts === petReplyTo.ts) pendingPetSpeech = null;
+        } else {
+          await broadcastAutonomySpeech(chat, parsed.text);
+        }
       }
 
       lastActionAt = Date.now();
@@ -2534,6 +2719,8 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
 
   function start() {
     if (intervalId) return;
+    // 2026-12-31: 挂上「宠物说话 → 先记下来, 等下次巡视开口时回它」的监听 (幂等)
+    ensurePetSpokeHook();
     const config = getConfig();
     if (!config.enabled) {
       console.log('[花园小屋] 自主生活未启用, 不启动');
@@ -2552,7 +2739,8 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     if (activationTimer) clearTimeout(activationTimer);
     activationTimer = setTimeout(() => {
       activationTimer = null;
-      Promise.resolve(runTick({ force: true }))
+      // 2026-12-31: 激活首跑不再 force —— 一样要等用户 10 分钟没说话 (不每次打开都烧一次额度)
+      Promise.resolve(runTick())
         .catch(e => console.warn('[花园小屋] 激活首跑失败:', (e && e.message) || e));
     }, 2500);
 
@@ -2588,6 +2776,8 @@ ${(p && p.townOpen) ? `去镇上某个地点时用这个 (place_id 用上面表�
     tick: runTick,
     isRunning: () => !!intervalId,
     parseAutonomy: parseAutonomy,
+    // 2026-12-31: 男娃直接回应宠物 (宠物对话链用)
+    replyToPet: replyToPet,
     // 2026-12-08: 给探针/调试用 —— 确认后台巡视真的走后台活动槽位
     resolveBackgroundApi: resolveBackgroundApi,
     getLastApiInfo: () => lastApiInfo,

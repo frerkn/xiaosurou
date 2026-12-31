@@ -1166,6 +1166,13 @@ dialog.pn-dialog {
   margin-right: 2px;
 }
 
+/* 2026-12-31: 男娃直接对宠物说的话 —— 实心描边, 跟「心里话」区分 */
+.message-wrapper.system-pat .room-say-bubble.room-say-direct-bubble {
+  background: rgba(206, 229, 255, .98);
+  border-color: rgba(88, 152, 220, 1);
+  border-width: 1.5px;
+}
+
 /* ---- 宠物 · 他说的话: 气泡 (黄白) ---- */
 .message-wrapper.system-pat .pet-say-bubble {
   background: rgba(255, 243, 196, .96);

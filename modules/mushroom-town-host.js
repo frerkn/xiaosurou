@@ -29,7 +29,7 @@
 (function (global) {
   'use strict';
 
-  var SANDBOX_URL = 'mushroom-town/index.html?v=0.2.8';
+  var SANDBOX_URL = 'mushroom-town/index.html?v=0.2.9';
 
   var frame = null;
   var ready = false;
@@ -69,9 +69,9 @@
    *   · room-host 收到 mushroom-town:ready → 重新拉一次上下文 (带上小镇地点)
    *   · 收到 mushroom-town:closed → 把小镇那段从上下文里撤掉
    */
-  function announce(type) {
+  function announce(type, detail) {
     try {
-      global.dispatchEvent(new CustomEvent(type));
+      global.dispatchEvent(new CustomEvent(type, { detail: detail }));
     } catch (e) {
       try { global.dispatchEvent(new Event(type)); } catch (e2) { /* noop */ }
     }
@@ -289,6 +289,9 @@
       //   销毁等于把整个镇子连同 AI 的位置一起抹掉 —— 跟「一个世界一个坐标」直接冲突。
       //   ⚠️ 真正的销毁只在页面卸载那种情况才做。
       hideMushroomTown(true);
+    } else if (d.type === 'mushroom:actorPos') {
+      // 2026-12-31: 镇上角色走到 / 停下 → 宿主写回 2D 权威坐标 (整个世界的唯一坐标)
+      announce('mushroom-town:actor-pos', { id: String(d.id || ''), x: Number(d.x), z: Number(d.z) });
     } else if (d.type === 'mushroom:commandResult') {
       var p = pending.get(d.id);
       if (!p) return;

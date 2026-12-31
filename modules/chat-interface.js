@@ -1023,10 +1023,11 @@
     //     这条是"他自己说的"(蓝白气泡), 跟宠物的黄白气泡并排一眼能分清谁说的。
     if (msg.type === 'room_say') {
       const wrapper = document.createElement('div');
-      wrapper.className = 'message-wrapper system-pat room-say-wrapper';
+      // 2026-12-31: direct=true = 直接对宠物说的话 (实心描边, 跟心里话区分)
+      wrapper.className = 'message-wrapper system-pat room-say-wrapper' + (msg.direct ? ' room-say-direct' : '');
       wrapper.dataset.timestamp = msg.timestamp;
       const bubble = document.createElement('div');
-      bubble.className = 'message-bubble system-bubble room-say-bubble';
+      bubble.className = 'message-bubble system-bubble room-say-bubble' + (msg.direct ? ' room-say-direct-bubble' : '');
       bubble.dataset.timestamp = msg.timestamp;
       const who = document.createElement('span');
       who.className = 'room-say-name';

@@ -662,7 +662,14 @@
         const who = m.senderName || chat.name || chat.originalName || 'TA';
         out.push(who + '：' + content);
       } else if (m.role === 'system') {
-        out.push('（系统）' + content);
+        if (m.type === 'room_say') {
+          // 2026-12-31: 男娃(爸爸)说的话 (心里话 / 直接对宠物说的) → 当成他说的, 别落成「（系统）」
+          const who = m.displayName || chat.name || chat.originalName || 'TA';
+          // 2026-12-31: direct=true = 直接对宠物说的; 否则是心里话/自言自语
+          out.push(who + (m.direct ? '（对你说）：' : '（自言自语）：') + content);
+        } else {
+          out.push('（系统）' + content);
+        }
       }
     }
     return out.slice(-n);

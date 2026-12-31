@@ -1377,12 +1377,72 @@ ${qzoneStickerGuide}
     };
   }
 
+  /**
+   * 2026-12-31: 「男娃直接回应宠物」用的 systemPrompt。
+   *   上下文跟巡视同一套 (人设/世界书/记忆/总结/历史全在), 只把身份头和输出格式换成:
+   *   直接对宠物说一句话 (纯文本, 不是 JSON)。
+   */
+  function buildRoomPetReplySystemPrompt(p) {
+    const o = p || {};
+    const name = (o.chat && o.chat.originalName) || '角色';
+    const userNickname = o.userNickname || '用户';
+    const settings = (o.chat && o.chat.settings) || {};
+    const petName = o.petName || '宠物';
+    const L = [];
+    L.push('# 你的任务');
+    L.push('你正在扮演角色"' + name + '"（本名）。你正在花园小屋 / 蘑菇小镇里过日子，屋里的宠物「' + petName + '」刚对你说了句话。');
+    L.push('下面那条消息是【' + petName + '】说的，不是 ' + userNickname + ' 说的 —— 你要用你自己的话【直接回应它】，就像平时对它说话那样。');
+    L.push('');
+    if (o.timePerception) {
+      L.push('# 【情景感知】');
+      L.push('- **当前时间**: ' + (o.currentTime || '') + (o.timeOfDayGreeting ? ' (' + o.timeOfDayGreeting + ')' : ''));
+      L.push('');
+    }
+    L.push('# 你的角色与记忆（跟平时聊天时是同一套，必须严格遵守）');
+    L.push('- **你的角色设定**: ' + (settings.aiPersona || '(未设置)'));
+    L.push('- **' + userNickname + '的人设**: ' + (settings.myPersona || '(未设置)'));
+    L.push('');
+    if (o.worldBookContent) L.push(o.worldBookContent);
+    if (o.longTermMemoryContext) L.push(o.longTermMemoryContext);
+    if (o.multiLayeredSummaryContext) L.push(o.multiLayeredSummaryContext);
+    if (o.linkedMemoryContext) L.push(o.linkedMemoryContext);
+    if (o.kinshipContext) L.push(o.kinshipContext);
+    L.push('（最近的对话已作为 messages 数组喂入：以「[宠物 名字]」开头的是它以前说的话，「你心里嘀咕：…」「你对宠物说：…」是你自己说过的话，其余是你和 ' + userNickname + ' 的聊天，仅供参考。）');
+    L.push('');
+    L.push('# 输出要求（只看这一条）');
+    L.push('1. 只输出你要对「' + petName + '」说的那一句话：纯文本，不要 JSON，不要 markdown，不要加引号。');
+    L.push('2. 1~2 句，口语，简短自然；别复述它的话，别只喊它的名字，别写动作 / 旁白 / 心理描写，也别加「' + name + '：」这种前缀。');
+    L.push('3. 它在跟你说话，不是 ' + userNickname + ' —— 别写成给用户发消息。');
+    return L.join('\n');
+  }
+
+  function buildRoomPetReplyProactiveContext(p) {
+    const o = p || {};
+    return {
+      systemPrompt: buildRoomPetReplySystemPrompt(o),
+      history: o.history || [],
+      proxyUrl: o.proxyUrl, apiKey: o.apiKey, model: o.model,
+      userNickname: o.userNickname, currentTime: o.currentTime, timeOfDayGreeting: o.timeOfDayGreeting,
+      silenceHint: o.silenceHint,
+      worldBookContent: o.worldBookContent,
+      longTermMemoryContext: o.longTermMemoryContext,
+      multiLayeredSummaryContext: o.multiLayeredSummaryContext,
+      linkedMemoryContext: o.linkedMemoryContext,
+      stickerContext: o.stickerContext,
+      kinshipContext: o.kinshipContext,
+      minutesSinceUser: o.minutesSinceUser,
+      purpose: 'room-pet-reply'
+    };
+  }
+
   async function buildProactiveContext(chat, options = {}) {
     if (!chat) throw new Error('chat 不可用');
-    const { queryText = '', purpose = '' } = options;
+    const { queryText = '', purpose = '', petName = '' } = options;
     // 2026-12-30: 'room-autonomy' = 花园小屋自主生活巡视 (男娃后台过日子)。
     //   上下文全套保留, 只换身份头 + 输出格式 (见 buildRoomAutonomySystemPrompt)。
     const isRoomAutonomy = purpose === 'room-autonomy';
+    // 2026-12-31: 'room-pet-reply' = 男娃直接回应宠物 (纯文本一句, 见 buildRoomPetReplySystemPrompt)。
+    const isRoomPetReply = purpose === 'room-pet-reply';
 
     // 1. LLM config
     const proxyUrl = state.apiConfig.proxyUrl;
@@ -1558,6 +1618,28 @@ ${qzoneStickerGuide}
     // 2026-12-30: 花园小屋自主生活 → 同一套上下文 (人设/世界书/记忆/总结/关联记忆/亲属卡/表情包/历史全在),
     //   只把「你在用户沉默时主动给他发消息 + 只输出 JSON 对象/sing_song」换成「你自己过日子 + 只输出 JSON 数组」。
     //   ⚠️ 以前巡视直接拿默认那句 systemPrompt → 跟巡视正文的 JSON 数组 + room_action 打架 → 只说话不动作。
+    if (isRoomPetReply) {
+      return buildRoomPetReplyProactiveContext({
+        chat: chat,
+        petName: petName || '宠物',
+        userNickname: userNickname,
+        currentTime: currentTime,
+        timeOfDayGreeting: timeOfDayGreeting,
+        silenceHint: silenceHint,
+        timePerception: !!chat.settings.enableTimePerception,
+        worldBookContent: worldBookContent,
+        longTermMemoryContext: longTermMemoryContext,
+        multiLayeredSummaryContext: multiLayeredSummaryContext,
+        linkedMemoryContext: linkedMemoryContext,
+        kinshipContext: kinshipContext,
+        stickerContext: stickerContext,
+        history: filteredHistory,
+        proxyUrl: proxyUrl,
+        apiKey: apiKey,
+        model: model,
+        minutesSinceUser: minutesSinceUser
+      });
+    }
     if (isRoomAutonomy) {
       return buildRoomAutonomyProactiveContext({
         chat: chat,
@@ -1625,6 +1707,8 @@ ${stickerContext}
   window.buildProactiveContext = buildProactiveContext;
   // 2026-12-30: 给回归测试 / 调试用 —— 巡视那份 systemPrompt 的纯函数部分
   window.buildRoomAutonomySystemPrompt = buildRoomAutonomySystemPrompt;
+  // 2026-12-31: 男娃直接回应宠物那份 systemPrompt 的纯函数部分
+  window.buildRoomPetReplySystemPrompt = buildRoomPetReplySystemPrompt;
 
   /**
    * 朋友圈评论闸门 (2026-12-10)

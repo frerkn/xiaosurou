@@ -806,6 +806,25 @@
    * @param {object} cmd parsePetCommand 的结果
    * @returns {Promise<object|null>} 执行结果
    */
+  /** 2026-12-31: 猫在镇上、命令是屋里的 (过来 / 去某间房 / 去玩) → 先跨区带回目标房间。 */
+  async function bringPetBackToHouse(targetRoomId) {
+    var z = '';
+    try {
+      if (typeof window.gardenRoomZoneOf === 'function') z = window.gardenRoomZoneOf('pet');
+    } catch (e) { z = ''; }
+    if (z !== 'town') return true;
+    if (!targetRoomId || typeof window.gardenRoomTravelAcrossZones !== 'function') return false;
+    try {
+      var r = await window.gardenRoomTravelAcrossZones('pet', targetRoomId);
+      if (!r || !r.ok) {
+        console.warn('[花园小屋·猫] 没能从镇上回屋:', JSON.stringify(r));
+        return false;
+      }
+      await new Promise(function (res) { setTimeout(res, 800); });
+      return true;
+    } catch (e) { return false; }
+  }
+
   async function runPetCommand(cmd) {
     if (!cmd) return null;
     try {
@@ -819,6 +838,27 @@
         try {
           if (typeof window.gardenRoomZoneOf === 'function') petZone = window.gardenRoomZoneOf('pet');
         } catch (e0) { petZone = ''; }
+        // 2026-12-31: 猫在镇上、用户人在屋里喊「过来」→ 先带回屋里 (用户当前这间房), 再走到主人身边
+        var userInTownNow = false;
+        try {
+          if (typeof window.gardenRoomUserInTown === 'function') userInTownNow = !!window.gardenRoomUserInTown();
+        } catch (eU) { userInTownNow = false; }
+        if (petZone === 'town' && !userInTownNow && typeof window.gardenRoomTravelAcrossZones === 'function') {
+          var curRoom0 = '';
+          try {
+            var stU = await fetchState();
+            curRoom0 = (stU && stU.scene && stU.scene.id) || '';
+          } catch (eS) { curRoom0 = ''; }
+          if (curRoom0) {
+            var backT = await window.gardenRoomTravelAcrossZones('pet', curRoom0);
+            if (backT && backT.ok) {
+              await new Promise(function (r) { setTimeout(r, 800); });
+              var cBack = await window.gardenRoomRequest({ kind: 'petCome' }, 25000);
+              console.log('[花园小屋·猫] 把它从镇上带回屋里:', JSON.stringify(backT), '→', JSON.stringify(cBack));
+              return cBack;
+            }
+          }
+        }
         if (petZone && petZone !== 'town' && typeof window.gardenRoomTravelAcrossZones === 'function') {
           var petCrossed = await window.gardenRoomTravelAcrossZones('pet', 'mushroomTown');
           console.log('[花园小屋·猫] 它从屋里走进小镇:', JSON.stringify(petCrossed));
@@ -859,6 +899,14 @@
         return mp;
       }
       if (cmd.kind === 'come') {
+        var comeRoom = cmd.roomId || '';
+        if (!comeRoom) {
+          try {
+            var stC = await fetchState();
+            comeRoom = (stC && stC.scene && stC.scene.id) || '';
+          } catch (eC) { comeRoom = ''; }
+        }
+        if (!(await bringPetBackToHouse(comeRoom)) && comeRoom) return { ok: false, error: 'cross_to_house_failed' };
         // 先确保跟主人在同一间房 (不在就先过去), 再真的走到主人身边
         var t0 = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
         await new Promise(function (r) { setTimeout(r, 800); });
@@ -868,6 +916,7 @@
         return c0;
       }
       if (cmd.kind === 'travel' && cmd.roomId) {
+        if (!(await bringPetBackToHouse(cmd.roomId))) return { ok: false, error: 'cross_to_house_failed' };
         var r = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
         console.log('[花园小屋·猫] 用户让它' + (cmd.label || '去别处') + ':', JSON.stringify(r));
         return r;
@@ -889,7 +938,15 @@
           }
         } catch (e) { petRoomNow = ''; }
         if (cmd.roomId && petRoomNow && petRoomNow !== cmd.roomId) {
-          var tv = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
+          var tv = null;
+          if (petRoomNow === 'mushroomTown' && typeof window.gardenRoomTravelAcrossZones === 'function') {
+            // 2026-12-31: 它在镇上 → 跨区回屋, 别发 2D 的 petTravel (会静默失败)
+            tv = await window.gardenRoomTravelAcrossZones('pet', cmd.roomId);
+            if (!tv || !tv.ok) return { ok: false, error: 'cross_to_house_failed' };
+            await new Promise(function (res) { setTimeout(res, 800); });
+          } else {
+            tv = await window.gardenRoomRequest({ kind: 'petTravel', roomId: cmd.roomId }, 25000);
+          }
           console.log('[花园小屋·猫] 用户让它' + (cmd.label || '去玩') + ': 它先去' + (cmd.roomId || '') + ', ' + JSON.stringify(tv));
           return { ok: true, action: 'travel', roomId: cmd.roomId, furnitureId: cmd.furnitureId };
         }
@@ -952,6 +1009,34 @@
         // 2026-12-13: 补全屋家具 + 所有人坐标 —— 以前只有「它在哪」两行,
         //   猫压根不知道有别的房间、有家具、也不知道你在哪 → 问什么都答不上来。
         roomContext: petRoomContext(state, houseMap),
+      },
+    });
+    return String(text == null ? '' : text).trim();
+  }
+
+  /**
+   * 2026-12-31: 男娃(爸爸)对宠物说了句话 → 宠物直接接他的话回一句。
+   *   走宠物自己的 API / 提示词 (pet-speech), 落库还是 pet_say (会触发 pet:spoke)。
+   * @param {{text:string, chat?:object, petName?:string, fatherName?:string}} o
+   * @returns {Promise<string>} 它回的话 (空串 = 没说出来)
+   */
+  async function replyToPet(o) {
+    var opts = o || {};
+    var body = String(opts.text == null ? '' : opts.text).trim();
+    if (!body) return '';
+    if (!window.PetSpeech || typeof window.PetSpeech.petSpeak !== 'function') return '';
+    var row = await resolvePetRow();
+    if (!row || !window.PetSpeech.speechEnabled(row)) return '';
+    var state = await fetchState();
+    var houseMap = await fetchHouseMap();
+    var fatherName = String(opts.fatherName || '爸爸');
+    var text = await window.PetSpeech.petSpeak(row, '', {
+      chat: opts.chat || null,
+      silent: true,
+      promptExtras: {
+        replyTo: body,
+        roomContext: petRoomContext(state, houseMap)
+          + '\n（刚才是「' + fatherName + '」对你说的，不是主人；直接接他的话回一句，像平时跟他说话那样。）',
       },
     });
     return String(text == null ? '' : text).trim();
@@ -1311,10 +1396,21 @@
         return lastResult;
       }
 
-      // ⑤ 屋里看得见 → 冒气泡 (用户不在屋里就别冒, 话已经进聊天框了)
+      // ⑤ 形象在哪就在哪冒气泡 (2026-12-31 按宠物所在区路由):
+      //   在镇上 → 用户正看着小镇时冒在小镇; 在屋里 → 用户正看着小屋时冒在屋里。
       var bubble = null;
+      var petZoneBubble = '';
       try {
-        if (typeof window.gardenRoomRequest === 'function' && roomVisible()) {
+        if (typeof window.gardenRoomZoneOf === 'function') petZoneBubble = window.gardenRoomZoneOf('pet');
+      } catch (eZ) { petZoneBubble = ''; }
+      var canBubble = false;
+      if (petZoneBubble === 'town') {
+        try { canBubble = typeof window.gardenRoomUserInTown === 'function' && !!window.gardenRoomUserInTown(); } catch (eU2) { canBubble = false; }
+      } else {
+        canBubble = roomVisible();
+      }
+      try {
+        if (typeof window.gardenRoomRequest === 'function' && canBubble) {
           bubble = await window.gardenRoomRequest({
             kind: 'say', who: 'pet', name: name, text: text,
           }, 8000);
@@ -1393,6 +1489,8 @@
     petName: petName,
     resolvePetRow: resolvePetRow,
     replyToUser: replyToUser,
+    // 2026-12-31: 回应男娃(爸爸) —— 宠物 ↔ 爸爸 对话链用
+    replyToPet: replyToPet,
     pickNextStop: pickNextStop,
     petSpots: petSpots,
     petRoomContext: petRoomContext,

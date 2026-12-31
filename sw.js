@@ -6677,7 +6677,21 @@
 //     → 手机: 贴图 1024²→512² (51→13 MB)、法线图 512²→256²、关 MSAA、阴影 2048²→1024²;
 //       实测贴图 11.93 MP → 4.40 MP、显存 60.5 → 22.3 MB (-63%), 桌面不受影响。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.442.0';
+// v0.2.445.0 (2026-12-31): 2D 小屋 + 3D 蘑菇小镇 = 同一个虚拟生活空间 (一个世界一个坐标)。
+//   · 小镇只渲染: companion/pet 初始不在场, presence 不再锁存位置 (非移动中总是采用 2D 权威坐标);
+//     走到/停下时回报 actorPos → 宿主写回 2D 存档 (跨重启从最后位置继续)。
+//   · room-host: 去掉 syncWorldPlacement 用小镇状态回写 2D 的旧逻辑; 命令按【被命令角色所在区】路由
+//     (不管用户在不在镇上); 只有去镇上地点的 move 才自动搬进镇。
+//   · 男娃/宠物 10 分钟节奏 + 用户 10 分钟不说话才开始巡视; 巡视不再要求「这次先开过小屋」;
+//     激活首跑不再 force; 说话位置按角色所在区 (2D 小屋或小镇)。
+//   · 宠物 ↔ 爸爸: 宠物说话后不立刻回 —— 先记下 (pet:spoke), 男娃下一次巡视开口时那一句直接回它 (room_say direct);
+//     宠物下一次巡视说话时会看到爸爸这句 (chatLines 里「名字（对你说）：…」) 再接回去。room-proactive 0.3.22 / pet-speech 0.1.7。
+//   · RoomServiceClient: 首次进镇默认落点按角色区分。
+//   · ?v= bump: index.html (chat-interface 0.0.47 / ai-response 0.0.93 / ai-group 0.0.59 /
+//     room-host 0.4.45 / mushroom-town-host 0.2.12 / room-proactive 0.3.22 /
+//     room-pet-proactive 0.2.15 / pet-speech 0.1.7 / pet-nest.css 0.0.25); room-sandbox 0.1.25 (main.js pose139)。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
+const CACHE_VERSION = 'v0.2.446.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

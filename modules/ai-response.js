@@ -4009,7 +4009,7 @@ ${linkedContents}
             if (msg.type === 'room_say') {
               return {
                 role: 'user',
-                content: `(${formatTimestampForHistory(msg.timestamp)}) 你心里嘀咕：${msg.content}`
+                content: `(${formatTimestampForHistory(msg.timestamp)}) ${msg.direct ? '你对宠物说' : '你心里嘀咕'}：${msg.content}`
               };
             }
             if (msg.type === 'narration') {
@@ -5263,7 +5263,7 @@ ${chatBgActs.qzonePost ? `${qzoneImagePostLine}
               if (msg.type === 'room_say') {
                 return {
                   role: 'user',
-                  content: `(${formatTimestampForHistory(msg.timestamp)}) 你心里嘀咕：${msg.content}`
+                  content: `(${formatTimestampForHistory(msg.timestamp)}) ${msg.direct ? '你对宠物说' : '你心里嘀咕'}：${msg.content}`
                 };
               }
               if (msg.type === 'narration') {
