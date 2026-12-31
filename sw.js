@@ -6703,7 +6703,22 @@
 //   · ⚠️ 手机那份是 0.2.29 的底 (没有秋千) → 用 git merge-file 三方合并到 0.2.33: 秋千 / 位置移动都保留。
 //   ?v= bump: mushroom-town/index.html 里 town.js?v=0.2.33→0.2.34。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.448.0';
+// v0.2.449.0 (2026-12-31): 秋千再往左往后挪一点 (离房子更远) + 座椅加宽 2.6→3.1 (town.js 0.2.35)。
+//   HOME.yard z1 28.6→29.4; ?v= bump: mushroom-town/index.html 里 town.js?v=0.2.34→0.2.35。
+// v0.2.450.0 (2026-12-31): 秋千座椅进深 0.62→0.82 (坐垫 0.76 深, 靠背/扶手/腿/抱枕跟着后移) (town.js 0.2.36)。
+//   ?v= bump: mushroom-town/index.html 里 town.js?v=0.2.35→0.2.36。
+// v0.2.451.0 (2026-12-31): 蘑菇小镇 · 游乐场开张 —— 点城堡拱门 → 选一版 → 进 Astra 游乐园 (全屏覆盖层)。
+//   · 新增 mushroom-town/parks/: astra-1.html (Lumière Park) / astra-2.html (LUNA PARK) —— 来自
+//     satsuki-c6s/ai-3d-amusement-park (MIT, LICENSE 同目录), importmap 改本地 vendor;
+//     vendor/three.module.min.js (three r169) + vendor/controls/OrbitControls.js + 两张缩略图 thumb-1/2.png;
+//     两版右上角加了「← 回蘑菇小镇」「换 … 看看」(仅 iframe 内显示)。
+//   · mushroom-town/town.js 0.2.36→0.2.37: PLACES 的 playground 改成 ready: true + 城堡拱门点击热点 (gate/gateSize)。
+//   · modules/mushroom-town-host.js 0.2.12→0.2.13: mushroom:open target 'playground' → 选一版面板 + 覆盖层 iframe
+//     (openParkPicker / openPark / closePark; park:back / park:swap 消息)。
+//   ?v= bump: 宿主 index.html 里 mushroom-town-host.js?v=0.2.12→0.2.13; 沙盒 index.html 里 town.js?v=0.2.36→0.2.37;
+//     mushroom-town-host.js 里 SANDBOX_URL ?v=0.2.9→0.2.10。
+//   ⚠️ CACHE_VERSION 必须 bump: URLS_TO_CACHE 新增 parks/* 且 mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.451.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6727,6 +6742,14 @@ const URLS_TO_CACHE = [
   // v0.2.443.0 (2026-12-31): 院落花藤秋千的两张 512 贴图 (木纹/布纹图集 + 花藤图集, 共约 1MB)。
   './mushroom-town/tex/swing-atlas.png',
   './mushroom-town/tex/swing-flowers.png',
+  // v0.2.451.0 (2026-12-31): 游乐场 (两个 Astra 版本的游乐园, satsuki-c6s/ai-3d-amusement-park MIT)。
+  //   页面带 ?v=1 走 network-first (断网回落预缓存); vendor/ 与缩略图不带 ?v= → 必须在这里才能离线可用。
+  './mushroom-town/parks/astra-1.html',
+  './mushroom-town/parks/astra-2.html',
+  './mushroom-town/parks/vendor/three.module.min.js',
+  './mushroom-town/parks/vendor/controls/OrbitControls.js',
+  './mushroom-town/parks/thumb-1.png',
+  './mushroom-town/parks/thumb-2.png',
   './modules/mushroom-town-host.js',
   // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩。
   //   父页面 + 330--main/index.html 两边都要用 —— 断网时相册也得能看/能存。

@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.34';
+const VERSION = '0.2.37';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -155,9 +155,13 @@ const PLACES = [
   { id: 'candytree', kind: 'house', style: 'candytree', name: '糖果屋',
     x: -9.4, z: 25.0, rot: -0.62, scale: 0.78, target: 'candytree', ready: false,
     closedText: '糖果屋还在布置 —— 以后再来' },
+  // 0.2.37 (2026-12-31): 游乐场开张 —— 点拱门 (或点城堡, 女娃走到门口) → 宿主弹「选一版」→ 进 Astra 游乐园。
+  //   · ready: true → 才有拱门点击热点 + 到门口会发 mushroom:open;
+  //   · 城堡没有 addDoor (不写 doorZ), 改由 gate: [本地 x, y, z] + gateSize: [宽, 高, 厚] 摆同一个门热点:
+  //     拱门在 buildCastle 里的位置是 柱 x=±1.85 / z=R=6.5 / 拱顶 y≈3.4 → 热点中心 (0, 1.7, 6.5)。
   { id: 'playground', kind: 'castle', name: '游乐场',
-    x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: false,
-    closedText: '游乐场还在建 —— 城堡先立在这儿' },
+    x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: true,
+    gate: [0, 1.7, 6.5], gateSize: [3.6, 3.5, 0.9] },
 ];
 
 /** 奶油路 (折线)。第一段: 拱门 → 广场, 一直铺到 z=46 (镜头跟着人往回退也在路上) */
@@ -1692,7 +1696,7 @@ function buildCastle(g) {
 const HOME = {
   x: -32, z: 16.3, rot: 0, scale: 1.0, approachDist: 6.4,
   bodyCx: -1.25,                                               // 主体中心在本地 x (门 / 前山墙中线 = 0; 主体面宽 9.4 → XL = -5.95, XR = 3.45) —— 近景机位按它居中
-  yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 28.6 },        // 院子预留地 (世界坐标 25.5m × 17.6m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 长桌; 0.2.32 z1 从 24.2 放宽到 28.6 —— 秋千挪到房子左侧 (z 24~28), 随机花草要让开
+  yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 29.4 },        // 院子预留地 (世界坐标 25.5m × 18.4m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 长桌; 0.2.32 z1 24.2→28.6 秋千挪到房子左侧; 0.2.35 秋千再往左往后 + 座椅加宽 → 28.6→29.4 (随机花草要让开)
   walk: { x0: -28.0, x1: -1.5, z0: 14.35, z1: 18.25 },      // 门前通道: 石板路 + 入口围栏 + 灯柱 (主路西沿 → 台阶前); 也让路边的奶油花边让开
   // 石板路中线 (世界坐标): 主路西沿 → 台阶前 (路尾压到台阶下面, 台阶前缘 x ≈ -26.7)
   path: [[-1.7, 16.55], [-4.3, 16.48], [-8.0, 16.38], [-12.5, 16.3], [-17.5, 16.3], [-22.0, 16.3], [-26.9, 16.3]],
@@ -2556,14 +2560,14 @@ function doorPad(approach, scale) {
  *   所以不管从哪面看过去, 视线碰到的都是完整的正面花朵, 看不到纸片的侧边。
  */
 const SWING = {
-  x: -28.5, z: 26.0, yaw: Math.PI / 2,            // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙 z=22.25 之外 1.75m; 房子本地 x -9.7 / z 3.5) —— 原来贴着台阶, 堵门口
+  x: -29.4, z: 26.9, yaw: Math.PI / 2,            // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙 z=22.25 之外 1.75m); 0.2.35 再往左往后挪一点 (离房子 4.65m)
   beamY: 3.52, beamLen: 3.7, beamW: 0.16,          // 顶梁 (A 字架顶)
   apexX: 1.62, footX: 1.72, footZ: 1.22, legW: 0.16,     // A 字架: 顶在 z=0, 两脚前后撇开
   roofZ: 0.42, roofY: 3.76,                        // 棚架前后梁
   topY: 4.28, faceZ: 0.66, inZ: 0.26, outZ: 0.62, botY: 3.47,   // 花顶: 顶面高度 / 顶面半深 / 檐帘上沿 z / 檐帘下沿 z / 檐帘底高
   halfW: 1.88,                                     // 花顶半宽 (两侧垂帘所在的 x)
   sideW: 1.40, sideBot: 2.45,                      // 两侧垂帘: 宽 (z 方向) / 底边高度
-  seatY: 0.82, benchW: 2.6, benchD: 0.62, ropeX: 1.22, armY: 1.06,
+  seatY: 0.82, benchW: 3.1, benchD: 0.82, ropeX: 1.45, armY: 1.06,   // 0.2.35 座椅加宽 2.6 → 3.1; 0.2.36 进深 0.62 → 0.82 (用户: 坐的面积搞深一点, 侧面看也要宽点)
 };
 /** 图集分区 (px, 原点左上, 512x512) —— 由 _reports/make_swing_tex.ps1 生成 */
 const SWING_ATLAS = {
@@ -2734,20 +2738,20 @@ function buildHomeSwing() {
   // ---- ② 长椅 (先按地面坐标建, 建完整体挪到「摆动轴」原点)
   for (const sx of [-1, 1]) place(st, swingBoxGeo(0.035, S.beamY - S.armY, 0.035, SWING_ATLAS.rope), sx * S.ropeX, (S.beamY + S.armY) / 2, 0.06);
   place(st, swingBoxGeo(S.benchW, 0.14, S.benchD, W, true), 0, 0.63, 0);                       // 座板
-  for (const x of [-0.86, 0, 0.86]) place(st, swingBoxGeo(0.82, 0.12, 0.56, SWING_ATLAS.cream), x, 0.76, 0.01);   // 三个坐垫
-  for (const sx of [-1, 1]) place(st, swingBoxGeo(0.1, 0.72, 0.1, W, true), sx * 1.25, 1.06, -0.27);             // 靠背立柱
-  place(st, swingBoxGeo(S.benchW, 0.1, 0.08, W, true), 0, 1.40, -0.27);                          // 靠背顶档
-  place(st, swingBoxGeo(2.5, 0.65, 0.03, W, true), 0, 1.025, -0.30);                             // 靠背薄木板 (把靠垫后面的缝挡上)
-  for (const x of [-0.86, 0, 0.86]) place(st, swingBoxGeo(0.82, 0.58, 0.12, SWING_ATLAS.cream), x, 1.06, -0.20, -0.12);  // 三块靠垫 (顶到顶档下沿, 往后靠)
+  for (const x of [-1.02, 0, 1.02]) place(st, swingBoxGeo(0.98, 0.12, 0.76, SWING_ATLAS.cream), x, 0.76, 0.01);   // 三个坐垫 (0.2.35 加宽 0.82→0.98; 0.2.36 加深 0.56→0.76)
+  for (const sx of [-1, 1]) place(st, swingBoxGeo(0.1, 0.72, 0.1, W, true), sx * 1.49, 1.06, -0.37);             // 靠背立柱
+  place(st, swingBoxGeo(S.benchW, 0.1, 0.08, W, true), 0, 1.40, -0.37);                          // 靠背顶档
+  place(st, swingBoxGeo(2.98, 0.65, 0.03, W, true), 0, 1.025, -0.40);                             // 靠背薄木板 (把靠垫后面的缝挡上)
+  for (const x of [-1.02, 0, 1.02]) place(st, swingBoxGeo(0.98, 0.58, 0.12, SWING_ATLAS.cream), x, 1.06, -0.30, -0.12);  // 三块靠垫 (顶到顶档下沿, 往后靠)
   for (const sx of [-1, 1]) {
-    place(st, swingBoxGeo(0.1, 0.07, 0.66, W, true), sx * 1.28, S.armY, 0);                       // 扶手
-    place(st, swingBoxGeo(0.1, 0.36, 0.1, W, true), sx * 1.28, 0.88, 0.26);                       // 扶手前立柱
+    place(st, swingBoxGeo(0.1, 0.07, 0.86, W, true), sx * 1.52, S.armY, 0);                       // 扶手 (0.2.36 跟着加深 0.66→0.86)
+    place(st, swingBoxGeo(0.1, 0.36, 0.1, W, true), sx * 1.52, 0.88, 0.35);                       // 扶手前立柱
   }
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) place(st, swingBoxGeo(0.1, 0.16, 0.1, W, true), sx * 1.2, 0.48, sz * 0.24);   // 四条短腿
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) place(st, swingBoxGeo(0.1, 0.16, 0.1, W, true), sx * 1.43, 0.48, sz * 0.33);   // 四条短腿
   const plaid = { x: 152, y: 24, w: 208, h: 208 };                                               // 抱枕取格子布中间 4.4 格
-  place(st, swingBoxGeo(0.44, 0.44, 0.18, SWING_ATLAS.cream), -0.86, 1.03, -0.06, -0.30, 0.12);  // 左: 米白
-  place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 0.02, 1.00, -0.04, -0.35, -0.08);              // 中: 绿白格子
-  place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 0.86, 1.04, -0.06, -0.28, 0.10);               // 右: 绿白格子
+  place(st, swingBoxGeo(0.44, 0.44, 0.18, SWING_ATLAS.cream), -1.02, 1.03, -0.14, -0.30, 0.12);  // 左: 米白
+  place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 0.02, 1.00, -0.12, -0.35, -0.08);              // 中: 绿白格子
+  place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 1.02, 1.04, -0.14, -0.28, 0.10);               // 右: 绿白格子
   for (const g of st) g.translate(0, -S.beamY, 0);
 
   // ---- ③ 花藤: 顶面 (前后两张, 压住所有竖片的顶边) + 前后檐斜垂帘 + 两侧垂帘 + 四条腿 (每片正反两份)
@@ -2878,13 +2882,17 @@ function buildPlace(p) {
   scene.add(zone);
   clickables.push(zone);
   // 房门点击热点 (2026-12-28, 0.2.9): 只有开了张、且在 PLACES 里写了 doorZ 的店才有。
+  //   0.2.37 (2026-12-31): 城堡没有 addDoor, 改在 PLACES 里写 gate: [x, y, z] (房子本地坐标) + gateSize: [w, h, d] 摆同一个热点。
   //   · 不能挂在房子 g 上 (g 之后会被 bakeAll 合并掉) → 单独 scene.add, 位置按房子变换算到世界坐标
   //   · 门热点在房子的圆柱热区【里面】→ 射线会先打中圆柱, 所以 onTap / hitTest 里门命中优先 (findDoorHit)
-  if (p.ready && typeof p.doorZ === 'number') {
+  if (p.ready && (typeof p.doorZ === 'number' || Array.isArray(p.gate))) {
     g.updateMatrixWorld(true);
-    const doorW = g.localToWorld(new THREE.Vector3(0, 1.2, p.doorZ + 0.16));   // 门扇中心 (局部 z 就是 addDoor 那 z)
+    const gs = Array.isArray(p.gateSize) ? p.gateSize : [2.05, 2.85, 0.6];
+    const doorW = g.localToWorld(Array.isArray(p.gate)
+      ? new THREE.Vector3(p.gate[0], p.gate[1], p.gate[2])                     // 城堡拱门中心 (本地坐标)
+      : new THREE.Vector3(0, 1.2, p.doorZ + 0.16));                            // 门扇中心 (局部 z 就是 addDoor 那 z)
     const door = new THREE.Mesh(
-      new THREE.BoxGeometry(2.05, 2.85, 0.6),                                   // 比门扇 (1.75×2.45) 放大一点, 手机上好点
+      new THREE.BoxGeometry(gs[0], gs[1], gs[2]),                               // 比门扇 (1.75×2.45) / 拱门洞口放大一点, 手机上好点
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
     door.position.copy(doorW);
     door.rotation.y = g.rotation.y;
