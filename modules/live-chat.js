@@ -46,6 +46,12 @@
   var TURN_TIMEOUT_MS = 60 * 1000;       // 等一个回合说完上限
   var FIRST_BYTE_TIMEOUT_MS = 30 * 1000; // 等第一个字上限（Live 卡住时别让用户干等）
   var MAX_REPLAY_TURNS = 16;             // 新会话重放最近几轮 (太多会撞 12.8 万上下文)
+  // 🔴 2026-12-31: 用户拍板先【不推 contextUpdate】。
+  //   主聊天 systemPrompt 里的时间/记忆档案/状态块每轮都变 → 第 2 轮起几乎每轮都推整份设定,
+  //   推完这一轮就挂 (见下面 sendTurn 里的处理) → 表现为「聊几句就断」。
+  //   关掉后靠重连时 setup 里的最新 systemInstruction 刷新 (连接约 10 分钟一换, 空闲 5 分钟也会断)。
+  //   改回 true 就恢复老行为 (推 contextUpdate)。
+  var PUSH_CONTEXT_UPDATE = false;
 
   // ---------- 配置 ----------
 
@@ -439,10 +445,11 @@
     var sig = promptSignature(systemPrompt);
 
     // 同一个聊天 + 连接还活着 → 【复用】, 不重连。
-    // 提示词变了 don't 重建 —— 改成走 contextUpdate 推给模型 (见 sendContextUpdate),
-    // 这样记忆/人设每轮都是新的, 还省掉一次握手 + 一次历史重传。
+    // 2026-12-31: 提示词变了【不再】推 contextUpdate (PUSH_CONTEXT_UPDATE=false)。
+    //   人设/记忆等本轮不更新, 等这条连接断了重连时 setup 自动带上最新的。
+    //   要恢复老行为把 PUSH_CONTEXT_UPDATE 改回 true。
     if (S.client && S.chatId === (chatId || '') && S.client.isReady && S.client.isReady()) {
-      if (S.promptSig !== sig) {
+      if (PUSH_CONTEXT_UPDATE && S.promptSig !== sig) {
         S.needCtxUpdate = true;
         S.promptSig = sig;
       }
@@ -674,7 +681,8 @@
       return waitForTurn(c, function () {
         if (imageDataUrl) sendImage(c, imageDataUrl);
         usedCtx = false;
-        if (S.needCtxUpdate && !S.ctxUpdateBroken) {
+        // 2026-12-31: 默认不推 contextUpdate —— 聊几句就断的头号嫌疑 (用户拍板先不推)。
+        if (PUSH_CONTEXT_UPDATE && S.needCtxUpdate && !S.ctxUpdateBroken) {
           sendContextUpdate(c, systemPrompt);
           S.needCtxUpdate = false;
           usedCtx = true;

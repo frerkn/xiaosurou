@@ -6646,7 +6646,12 @@
 //     (坐/躺/泡澡/搓泡泡/看书/忙活/开电视/钓鱼; 不碰做菜/农活/插花/堆肥; 跳过上一轮失败的家具; 优先别的房间;
 //      人在镇上→先 enter 回花园; 用户看着→只挑当前这间房); 没东西可兜底才整轮跳过。
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
-const CACHE_VERSION = 'v0.2.439.0';
+// v0.2.440.0 (2026-12-31): 主聊天 Live 先【不推 contextUpdate】 (live-chat.js 1.0.10→1.0.11)。
+//   · 用户判断「聊几句就断」是每轮推新设定/记忆把连接弄断的, 拍板先不推, 等 10 分钟重连时 setup 再刷新。
+//   · live-chat.js 新增 PUSH_CONTEXT_UPDATE = false: 连接复用期间不再因 systemPrompt 变化而推 contextUpdate;
+//     改回 true 即恢复老行为。其余 (首字/回合计时、Key 轮询、回退主 API) 一行未动。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
+const CACHE_VERSION = 'v0.2.440.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
