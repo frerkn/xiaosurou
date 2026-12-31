@@ -6691,7 +6691,12 @@
 //     room-host 0.4.45 / mushroom-town-host 0.2.12 / room-proactive 0.3.22 /
 //     room-pet-proactive 0.2.15 / pet-speech 0.1.7 / pet-nest.css 0.0.25); room-sandbox 0.1.25 (main.js pose139)。
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
-const CACHE_VERSION = 'v0.2.446.0';
+// v0.2.447.0 (2026-12-31): 院落花藤秋千【只挪位置】(town.js 0.2.33)。
+//   用户: 「只保留秋千位置的移动, 花的改动先回退」→ 秋千从门前挪到房子左侧 (SWING x=-28.5, z=26.0;
+//   HOME.yard z1 24.2→28.6), 0.2.32 的花团/抱枕/木料改动全部回退 (花又变回原来的花片)。
+//   ?v= bump: mushroom-town/index.html 里 town.js?v=0.2.32→0.2.33。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.447.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6712,6 +6717,9 @@ const URLS_TO_CACHE = [
   './mushroom-town/tex/roses-juliet.webp',
   './mushroom-town/tex/hydrangea.webp',
   './mushroom-town/tex/juliet.webp',
+  // v0.2.443.0 (2026-12-31): 院落花藤秋千的两张 512 贴图 (木纹/布纹图集 + 花藤图集, 共约 1MB)。
+  './mushroom-town/tex/swing-atlas.png',
+  './mushroom-town/tex/swing-flowers.png',
   './modules/mushroom-town-host.js',
   // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩。
   //   父页面 + 330--main/index.html 两边都要用 —— 断网时相册也得能看/能存。

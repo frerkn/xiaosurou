@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.29';
+const VERSION = '0.2.33';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -1692,7 +1692,7 @@ function buildCastle(g) {
 const HOME = {
   x: -32, z: 16.3, rot: 0, scale: 1.0, approachDist: 6.4,
   bodyCx: -1.25,                                               // 主体中心在本地 x (门 / 前山墙中线 = 0; 主体面宽 9.4 → XL = -5.95, XR = 3.45) —— 近景机位按它居中
-  yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 24.2 },        // 院子预留地 (世界坐标 25.5m × 13.2m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 秋千 / 长桌
+  yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 28.6 },        // 院子预留地 (世界坐标 25.5m × 17.6m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 长桌; 0.2.32 z1 从 24.2 放宽到 28.6 —— 秋千挪到房子左侧 (z 24~28), 随机花草要让开
   walk: { x0: -28.0, x1: -1.5, z0: 14.35, z1: 18.25 },      // 门前通道: 石板路 + 入口围栏 + 灯柱 (主路西沿 → 台阶前); 也让路边的奶油花边让开
   // 石板路中线 (世界坐标): 主路西沿 → 台阶前 (路尾压到台阶下面, 台阶前缘 x ≈ -26.7)
   path: [[-1.7, 16.55], [-4.3, 16.48], [-8.0, 16.38], [-12.5, 16.3], [-17.5, 16.3], [-22.0, 16.3], [-26.9, 16.3]],
@@ -2584,6 +2584,265 @@ function doorPad(approach, scale) {
   m.position.set(approach.x, 0.075, approach.z);
   m.receiveShadow = true;
   scene.add(m);
+}
+
+// ============================================================ 院落花藤秋千 (2026-12-31, 按用户给的效果图做)
+/**
+ * 独立 Group, 【不进烘焙】—— 整架秋千只花 3 个 draw call:
+ *   swingFrame   木架 + 棚架 + 灯笼 (静态)                     ← 图集材质 (MeshLambert; 灯笼入夜自发光)
+ *   swingFlowers 花藤 (顶面 / 前后檐 / 两侧垂帘 / 四条腿)       ← 花贴图 alphaTest, 每片正反各一份
+ *   swingSeat    吊绳 + 长椅 + 坐垫 + 抱枕 (跟着摆)              ← 跟木架共用同一个材质
+ * swingSeatGroup 的原点就在顶梁上 (摆动轴) → 以后要「正弦摆动」只要改它的 rotation.x。
+ * interaction_sit = 坐下锚点 (座垫上表面, 稍靠前)。
+ * 花朵【不用十字交叉纸片】: 每一片都贴着顶棚 / 檐口 / 立柱的【面】朝外铺, 正反各一份,
+ *   所以不管从哪面看过去, 视线碰到的都是完整的正面花朵, 看不到纸片的侧边。
+ */
+const SWING = {
+  x: -28.5, z: 26.0, yaw: Math.PI / 2,            // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙 z=22.25 之外 1.75m; 房子本地 x -9.7 / z 3.5) —— 原来贴着台阶, 堵门口
+  beamY: 3.52, beamLen: 3.7, beamW: 0.16,          // 顶梁 (A 字架顶)
+  apexX: 1.62, footX: 1.72, footZ: 1.22, legW: 0.16,     // A 字架: 顶在 z=0, 两脚前后撇开
+  roofZ: 0.42, roofY: 3.76,                        // 棚架前后梁
+  topY: 4.28, faceZ: 0.66, inZ: 0.26, outZ: 0.62, botY: 3.47,   // 花顶: 顶面高度 / 顶面半深 / 檐帘上沿 z / 檐帘下沿 z / 檐帘底高
+  halfW: 1.88,                                     // 花顶半宽 (两侧垂帘所在的 x)
+  sideW: 1.40, sideBot: 2.45,                      // 两侧垂帘: 宽 (z 方向) / 底边高度
+  seatY: 0.82, benchW: 2.6, benchD: 0.62, ropeX: 1.22, armY: 1.06,
+};
+/** 图集分区 (px, 原点左上, 512x512) —— 由 _reports/make_swing_tex.ps1 生成 */
+const SWING_ATLAS = {
+  wood: { x: 0, y: 0, w: 128, h: 512 },           // 一整块木板 (竖着走木纹)
+  fabric: { x: 128, y: 0, w: 256, h: 256 },        // 抱枕绿白格子 (用户给的布纹图)
+  cream: { x: 384, y: 0, w: 64, h: 64 },           // 米白坐垫
+  rope: { x: 448, y: 0, w: 64, h: 64 },            // 麻绳
+  glass: { x: 384, y: 64, w: 64, h: 64 },          // 灯笼玻璃 (入夜自发光就靠这一块)
+  dark: { x: 448, y: 64, w: 64, h: 64 },           // 灯笼铜帽
+};
+const SWING_FLOWERS = {
+  band: { x: 0, y: 0, w: 512, h: 132 },            // 前后檐斜垂帘
+  top: { x: 0, y: 132, w: 512, h: 88 },            // 顶面
+  sideL: { x: 0, y: 220, w: 152, h: 212 },         // 左侧垂帘
+  sideR: { x: 152, y: 220, w: 152, h: 212 },       // 右侧垂帘
+  vineA: { x: 304, y: 220, w: 74, h: 212 },        // 立柱藤蔓
+  vineB: { x: 378, y: 220, w: 74, h: 212 },
+  vineC: { x: 452, y: 220, w: 60, h: 212 },
+};
+let swingSeed = 20261231;
+function swingRnd() { swingSeed = (swingSeed * 1664525 + 1013904223) % 4294967296; return swingSeed / 4294967296; }
+
+/**
+ * 秋千专用盒子: 每个面贴图集里的一个矩形。
+ *   wood=true → 木纹沿这个面的长边走 (贴图 V 方向), 按尺寸在木纹区里随机取一段 (每块木头花纹都不一样)
+ */
+function swingBoxGeo(w, h, d, rect, wood = false) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv;
+  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];      // 面顺序: +x -x +y -y +z -z
+  for (let f = 0; f < 6; f++) {
+    const du = dims[f][0], dv = dims[f][1];
+    let rx = rect.x + 2, ry = rect.y + 2, rw = rect.w - 4, rh = rect.h - 4;
+    if (wood) {
+      const along = Math.max(du, dv), across = Math.min(du, dv);
+      rw = Math.min(rect.w - 4, Math.max(10, Math.round(across * 256)));      // 木纹区按 256px = 1 米取
+      rh = Math.min(rect.h - 4, Math.max(10, Math.round(along * 256)));
+      rx = rect.x + 2 + Math.floor(swingRnd() * (rect.w - 4 - rw + 1));
+      ry = rect.y + 2 + Math.floor(swingRnd() * (rect.h - 4 - rh + 1));
+    }
+    const U0 = rx / 512, U1 = (rx + rw) / 512, V1 = 1 - ry / 512, V0 = 1 - (ry + rh) / 512;
+    const longIsU = du > dv;
+    for (let k = 0; k < 4; k++) {
+      const i = f * 4 + k, u = uv.getX(i), v = uv.getY(i);
+      const a = longIsU ? u : v, b = longIsU ? v : u;        // a = 沿木纹方向
+      uv.setXY(i, U0 + (U1 - U0) * b, V0 + (V1 - V0) * a);
+    }
+  }
+  return geo;
+}
+
+/**
+ * 花藤片 (梯形): 底边中心 B → 顶边中心 T, 底宽 wb / 顶宽 wt, 朝外法线 n。
+ *   · 正反各一份 (背面暗一点) —— 不用 DoubleSide: 那会把背面的法线翻过来, 背面一片死黑。
+ *   · 法线统一「朝上偏外」→ 不管从哪个角度看花朵亮度都一样, 不会一面亮一面暗。
+ *   · 顶边变窄时 UV 只取中间那一段 (裁掉, 不把花挤扁)。
+ */
+function swingSheet(list, B, T, wb, wt, n, rect, shade = 1) {
+  const up = new THREE.Vector3().subVectors(T, B).normalize();
+  const r = new THREE.Vector3().crossVectors(up, n).normalize();
+  const u0 = rect.x / 512, u1 = (rect.x + rect.w) / 512;
+  const v0 = 1 - (rect.y + rect.h) / 512, v1 = 1 - rect.y / 512;
+  const k = Math.min(1, wt / wb), uc = (u0 + u1) / 2, uh = ((u1 - u0) * k) / 2;
+  const P = [
+    B.clone().addScaledVector(r, -wb / 2), B.clone().addScaledVector(r, wb / 2),
+    T.clone().addScaledVector(r, wt / 2), T.clone().addScaledVector(r, -wt / 2),
+  ];
+  const UV = [[u0, v0], [u1, v0], [uc + uh, v1], [uc - uh, v1]];
+  for (const s of [1, -1]) {
+    const pos = new Float32Array(12), nor = new Float32Array(12), uv = new Float32Array(8), col = new Float32Array(12);
+    const nx = n.x * 0.25 * s, nz = n.z * 0.25 * s, nl = Math.hypot(nx, 1, nz);
+    const c = shade * (s > 0 ? 1 : 0.72);
+    for (let i = 0; i < 4; i++) {
+      pos[i * 3] = P[i].x; pos[i * 3 + 1] = P[i].y; pos[i * 3 + 2] = P[i].z;
+      nor[i * 3] = nx / nl; nor[i * 3 + 1] = 1 / nl; nor[i * 3 + 2] = nz / nl;
+      uv[i * 2] = UV[i][0]; uv[i * 2 + 1] = UV[i][1];
+      col[i * 3] = c; col[i * 3 + 1] = c; col[i * 3 + 2] = c;
+    }
+    list.push({ pos, nor, uv, col, idx: s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2] });
+  }
+}
+function mergeSwingSheets(list) {
+  const n = list.length;
+  const pos = new Float32Array(n * 12), nor = new Float32Array(n * 12), uv = new Float32Array(n * 8), col = new Float32Array(n * 12);
+  const idx = new Uint16Array(n * 6);
+  list.forEach((p, i) => {
+    pos.set(p.pos, i * 12); nor.set(p.nor, i * 12); uv.set(p.uv, i * 8); col.set(p.col, i * 12);
+    for (let k = 0; k < 6; k++) idx[i * 6 + k] = p.idx[k] + i * 4;
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  return g;
+}
+
+let swingLanternMat = null, swingInfo = null;
+function buildHomeSwing() {
+  const S = SWING;
+  // ---- 贴图 / 材质 (灯笼自发光贴图: 只有「灯笼玻璃」那一块是亮的, 其它全黑 → 不多花 draw call)
+  const atlas = new THREE.TextureLoader().load('./tex/swing-atlas.png', (t) => { if (TOUCH_ONLY) shrinkTexImage(t, 256); });
+  const flowers = new THREE.TextureLoader().load('./tex/swing-flowers.png', (t) => { if (TOUCH_ONLY) shrinkTexImage(t, 384); });
+  for (const t of [atlas, flowers]) {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  }
+  const gc = document.createElement('canvas'); gc.width = gc.height = 128;
+  const gg = gc.getContext('2d');
+  gg.fillStyle = '#000'; gg.fillRect(0, 0, 128, 128);
+  const gl = SWING_ATLAS.glass;
+  gg.fillStyle = '#fff'; gg.fillRect(gl.x / 4, gl.y / 4, gl.w / 4, gl.h / 4);
+  const glowTex = new THREE.CanvasTexture(gc);
+  glowTex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshLambertMaterial({ map: atlas, emissive: 0xffc45c, emissiveMap: glowTex, emissiveIntensity: 0 });
+  const fmat = new THREE.MeshLambertMaterial({ map: flowers, alphaTest: 0.42, vertexColors: true });
+  swingLanternMat = mat;
+
+  const group = new THREE.Group();
+  group.name = 'homeSwing';
+  group.position.set(S.x, 0, S.z);
+  group.rotation.y = S.yaw;
+  scene.add(group);
+  const seatGroup = new THREE.Group();
+  seatGroup.name = 'swingSeatGroup';
+  seatGroup.position.set(0, S.beamY, 0);          // 原点 = 顶梁 (摆动轴)
+  group.add(seatGroup);
+
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const UPV = V(0, 1, 0);
+  const W = SWING_ATLAS.wood;
+  const fr = [], st = [], legFaces = [];
+  const place = (list, geo, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    if (rx || ry || rz) geo.applyMatrix4(_hm.compose(_hv.set(x, y, z), _hq.setFromEuler(_he.set(rx, ry, rz)), _hs.set(1, 1, 1)));
+    else geo.translate(x, y, z);
+    list.push(geo);
+  };
+
+  // ---- ① 木架: 顶梁 + 四条腿 + 棚架 (挑梁 / 前后梁 / 7 根横条) + 三盏灯笼
+  place(fr, swingBoxGeo(S.beamLen, S.beamW, S.beamW, W, true), 0, S.beamY, 0);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const A = V(sx * S.apexX, S.beamY, 0), F = V(sx * S.footX, 0, sz * S.footZ);
+    const u = A.clone().sub(F).normalize();                          // 沿腿往上
+    const side = new THREE.Vector3().crossVectors(u, UPV).normalize();
+    if (side.x < 0) side.negate();                                   // 统一朝 +x (不然前后两条腿的 side 会反)
+    const fb = new THREE.Vector3().crossVectors(side, u).normalize(); // 腿所在平面内, 垂直于腿
+    const g = swingBoxGeo(S.legW, A.distanceTo(F), S.legW, W, true);
+    g.applyMatrix4(new THREE.Matrix4().makeBasis(side, u, fb).setPosition(F.clone().lerp(A, 0.5)));
+    fr.push(g);
+    legFaces.push({ sx, sz, F, A, u, side, fb });
+  }
+  for (const sx of [-1, 1]) place(fr, swingBoxGeo(0.1, 0.1, S.roofZ * 2 + 0.1, W, true), sx * S.apexX, S.beamY + 0.13, 0);   // 挑梁 (比檐帘短, 不戳出花外)
+  for (const sz of [-1, 1]) place(fr, swingBoxGeo(S.beamLen, 0.12, 0.12, W, true), 0, S.roofY, sz * S.roofZ);
+  for (let i = 0; i < 7; i++) place(fr, swingBoxGeo(0.08, 0.06, S.roofZ * 2 + 0.08, W, true), -S.apexX + i * (S.apexX / 3), S.roofY + 0.09, 0);
+  const lantern = (x, z, drop) => {                                  // 效果图: 两盏挂前梁, 一盏挂后梁
+    const yTop = S.roofY - 0.06, yCap = yTop - drop - 0.025;
+    place(fr, swingBoxGeo(0.02, drop, 0.02, SWING_ATLAS.rope), x, yTop - drop / 2, z);
+    place(fr, swingBoxGeo(0.22, 0.05, 0.22, SWING_ATLAS.dark), x, yCap, z);
+    place(fr, swingBoxGeo(0.18, 0.24, 0.18, SWING_ATLAS.glass), x, yCap - 0.145, z);
+    place(fr, swingBoxGeo(0.2, 0.03, 0.2, SWING_ATLAS.dark), x, yCap - 0.28, z);
+  };
+  lantern(-0.85, S.roofZ, 0.30);
+  lantern(0.95, S.roofZ, 0.24);
+  lantern(0.15, -S.roofZ, 0.34);
+
+  // ---- ② 长椅 (先按地面坐标建, 建完整体挪到「摆动轴」原点)
+  for (const sx of [-1, 1]) place(st, swingBoxGeo(0.035, S.beamY - S.armY, 0.035, SWING_ATLAS.rope), sx * S.ropeX, (S.beamY + S.armY) / 2, 0.06);
+  place(st, swingBoxGeo(S.benchW, 0.14, S.benchD, W, true), 0, 0.63, 0);                       // 座板
+  for (const x of [-0.86, 0, 0.86]) place(st, swingBoxGeo(0.82, 0.12, 0.56, SWING_ATLAS.cream), x, 0.76, 0.01);   // 三个坐垫
+  for (const sx of [-1, 1]) place(st, swingBoxGeo(0.1, 0.72, 0.1, W, true), sx * 1.25, 1.06, -0.27);             // 靠背立柱
+  place(st, swingBoxGeo(S.benchW, 0.1, 0.08, W, true), 0, 1.40, -0.27);                          // 靠背顶档
+  place(st, swingBoxGeo(2.5, 0.65, 0.03, W, true), 0, 1.025, -0.30);                             // 靠背薄木板 (把靠垫后面的缝挡上)
+  for (const x of [-0.86, 0, 0.86]) place(st, swingBoxGeo(0.82, 0.58, 0.12, SWING_ATLAS.cream), x, 1.06, -0.20, -0.12);  // 三块靠垫 (顶到顶档下沿, 往后靠)
+  for (const sx of [-1, 1]) {
+    place(st, swingBoxGeo(0.1, 0.07, 0.66, W, true), sx * 1.28, S.armY, 0);                       // 扶手
+    place(st, swingBoxGeo(0.1, 0.36, 0.1, W, true), sx * 1.28, 0.88, 0.26);                       // 扶手前立柱
+  }
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) place(st, swingBoxGeo(0.1, 0.16, 0.1, W, true), sx * 1.2, 0.48, sz * 0.24);   // 四条短腿
+  const plaid = { x: 152, y: 24, w: 208, h: 208 };                                               // 抱枕取格子布中间 4.4 格
+  place(st, swingBoxGeo(0.44, 0.44, 0.18, SWING_ATLAS.cream), -0.86, 1.03, -0.06, -0.30, 0.12);  // 左: 米白
+  place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 0.02, 1.00, -0.04, -0.35, -0.08);              // 中: 绿白格子
+  place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 0.86, 1.04, -0.06, -0.28, 0.10);               // 右: 绿白格子
+  for (const g of st) g.translate(0, -S.beamY, 0);
+
+  // ---- ③ 花藤: 顶面 (前后两张, 压住所有竖片的顶边) + 前后檐斜垂帘 + 两侧垂帘 + 四条腿 (每片正反两份)
+  const sh = [], FL = SWING_FLOWERS;
+  const tW = S.halfW * 2 + 0.24;                                   // 顶面比两侧垂帘各宽出 0.12 → 垂帘顶边全压在顶面下面
+  swingSheet(sh, V(0, S.topY + 0.012, S.faceZ), V(0, S.topY + 0.012, -0.06), tW, tW, V(0, 1, 0), FL.top, 1);   // 前半张 (高 1.2cm, 盖住中间接缝)
+  swingSheet(sh, V(0, S.topY, -S.faceZ), V(0, S.topY, 0.06), tW, tW, V(0, 1, 0), FL.top, 1);                  // 后半张转 180° → 跟前半张不是镜像
+  const nF = V(0, S.outZ - S.inZ, S.topY - S.botY).normalize();    // 前檐斜垂帘的朝外法线 (朝上偏前)
+  swingSheet(sh, V(0, S.botY, S.outZ), V(0, S.topY, S.inZ), S.halfW * 2, S.halfW * 2, nF, FL.band, 1);
+  swingSheet(sh, V(0, S.botY, -S.outZ), V(0, S.topY, -S.inZ), S.halfW * 2, S.halfW * 2, V(0, nF.y, -nF.z), FL.band, 0.94);
+  for (const sx of [-1, 1]) {                                       // 两侧垂帘: 整幅矩形, 四边靠贴图波浪淡出 (封住前后檐帘的角)
+    swingSheet(sh, V(sx * S.halfW, S.sideBot, 0), V(sx * S.halfW, S.topY, 0), S.sideW, S.sideW, V(sx, 0, 0), sx < 0 ? FL.sideL : FL.sideR, 0.97);
+  }
+  for (const L of legFaces) {
+    const off = S.legW / 2 + 0.09;
+    const outer = L.side.x * L.sx > 0;                                    // 朝外那面放到侧垂帘下面, 才露得出来
+    const faces = [
+      { n: L.fb, rect: FL.vineA, tb: 0.60, tt: 0.92 },                    // 腿所在平面内的两个面 (朝前 / 朝后)
+      { n: L.fb.clone().negate(), rect: FL.vineC, tb: 0.60, tt: 0.92 },
+      { n: L.side, rect: FL.vineB, tb: outer ? 0.32 : 0.55, tt: outer ? 0.64 : 0.87 },
+      { n: L.side.clone().negate(), rect: FL.vineA, tb: outer ? 0.55 : 0.32, tt: outer ? 0.87 : 0.64 },
+    ];
+    for (const f of faces) {
+      swingSheet(sh, L.F.clone().lerp(L.A, f.tb).addScaledVector(f.n, off), L.F.clone().lerp(L.A, f.tt).addScaledVector(f.n, off),
+        0.42, 0.42, f.n, f.rect, 0.95);
+    }
+  }
+
+  const frame = new THREE.Mesh(mergeTexGeos(fr), mat);
+  frame.name = 'swingFrame'; frame.castShadow = true; frame.receiveShadow = false;
+  group.add(frame);
+  const seat = new THREE.Mesh(mergeTexGeos(st), mat);
+  seat.name = 'swingSeat'; seat.castShadow = true; seat.receiveShadow = false;
+  seatGroup.add(seat);
+  const fl = new THREE.Mesh(mergeSwingSheets(sh), fmat);
+  fl.name = 'swingFlowers'; fl.castShadow = false; fl.receiveShadow = false;
+  group.add(fl);
+  const sit = new THREE.Object3D();
+  sit.name = 'interaction_sit';
+  sit.position.set(0, S.seatY - S.beamY, 0.12);
+  seatGroup.add(sit);
+
+  // 障碍圆: 中心一个大的 + 两端各一个 (本地 x = 世界 -z)
+  obstacles.push({ x: S.x, z: S.z, r: 1.35 }, { x: S.x, z: S.z - 1.5, r: 1.2 }, { x: S.x, z: S.z + 1.5, r: 1.2 });
+  group.updateMatrixWorld(true);
+  const wp = sit.getWorldPosition(new THREE.Vector3());
+  swingInfo = {
+    x: S.x, z: S.z, yaw: S.yaw, top: S.topY, seatY: S.seatY, meshes: 3,
+    tris: (frame.geometry.index.count + seat.geometry.index.count + fl.geometry.index.count) / 3,
+    sit: { x: +wp.x.toFixed(2), y: +wp.y.toFixed(2), z: +wp.z.toFixed(2) },
+  };
+  if (window.__town) window.__town.swing = group;
+  return group;
 }
 
 function buildPlace(p) {
@@ -4352,6 +4611,8 @@ function envApply() {
 
   // 窗面: 入夜亮暖灯
   bakedMats.glow.emissiveIntensity = P.glow[0] * d + P.glow[1] * u + P.glow[2] * n;
+  // 0.2.30 秋千灯笼: 跟镇上的窗面一起入夜亮 (同一个材质里的 emissiveMap, 不多花 draw call)
+  if (swingLanternMat) swingLanternMat.emissiveIntensity = bakedMats.glow.emissiveIntensity * 1.4;
 
   // 天体: 太阳 (白天 / 黄昏, 雨雪天被云挡住) / 月亮 (夜里) / 星星 (夜里才出来)
   if (R.sunSprite) {
@@ -5153,6 +5414,7 @@ async function start() {
   buildFountain();
   buildProps();
   bakeAll();
+  buildHomeSwing();               // 0.2.30: 院落花藤秋千 (独立 3 个 draw call, 不进烘焙; 必须在 envInit 之前, 灯笼要跟着入夜亮)
   envInit();                      // 0.2.18: 昼夜 + 天气 —— 先摆到"现在"该有的样子 (跟花园小屋同一个钟)
   weatherUiInit();                // 0.2.23: 右上角「天气地点」按钮 + 城市面板 (成都看不到雪 → 手动选雪城)
 
@@ -5250,6 +5512,8 @@ window.__town = {
       overrides: overrideUrls.size,
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
+      /** 0.2.30: 院落花藤秋千 (位置 / 顶高 / 座高 / 三角数 / 坐下锚点世界坐标); 没建出来 = null */
+      swing: swingInfo,
       /** 0.2.18: 当前昼夜 / 天气 (hour 小时, day 1=白天 0=夜, weather sunny/rain/snow) */
       env: envState(),
       /** 渲染了多少帧 (探针用: 停了就冻结) */
