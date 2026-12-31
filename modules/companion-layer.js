@@ -155,6 +155,41 @@
   }
 
   // ============================================================
+  // Live 实时聊天开关 (2026-12-31)
+  //
+  // 跟「谷歌直连轮询」一个套路:
+  //   · 沙盒跟宿主同源 → 直接读 localStorage 'live-chat-config:v1' 就知道现在是开是关;
+  //   · 沙盒里没有 live-chat.js → 开/关交给宿主做 (LiveChat.setEnabled 会同步
+  //     设置页复选框 / 断开旧连接), 改完宿主把新状态发回来刷新菜单文案。
+  //   · 【就地】开/关, 不转发 ballAction —— 转发的话宿主会先 closeSandbox, 被踢出去。
+  // ============================================================
+  var LIVE_CHAT_CONFIG_KEY = 'live-chat-config:v1';
+
+  /** 当前 Live 实时聊天是开着还是关着 (读不出来就当关着) */
+  function getLiveChatEnabled() {
+    try {
+      var raw = global.localStorage.getItem(LIVE_CHAT_CONFIG_KEY);
+      if (!raw) return false;
+      var parsed = JSON.parse(raw);
+      return !!(parsed && parsed.enabled);
+    } catch (e) { return false; }
+  }
+
+  /** 把菜单项的文案刷成当前状态 */
+  function refreshLiveChatLabel() {
+    var label = el('cx-ball-live-chat-label');
+    if (!label) return;
+    label.textContent = getLiveChatEnabled() ? '🎙 实时聊天 · 开' : '🎙 实时聊天 · 关';
+  }
+
+  /** 沙盒点「实时聊天」→ 让宿主真的去开/关 */
+  function requestLiveChatToggle() {
+    var next = !getLiveChatEnabled();
+    toast(next ? '正在开启实时聊天…' : '正在关闭实时聊天…');
+    postToHost({ type: S.ns + ':toggleLiveChat', enabled: next });
+  }
+
+  // ============================================================
   // 2. 桌宠
   // ============================================================
 
@@ -516,11 +551,11 @@
       '<div class="cx-ball-divider"></div>' +
       '<div class="cx-ball-item" data-action="switch-api">🔄 切换API预设</div>' +
       '<div class="cx-ball-item" data-action="toggle-gemini-pool" id="cx-ball-gemini-pool-label">🔁 谷歌直连轮询 · 关</div>' +
+      '<div class="cx-ball-item" data-action="toggle-live-chat" id="cx-ball-live-chat-label">🎙 实时聊天 · 关</div>' +
       '<div class="cx-ball-item" data-action="apply-template">📋 应用设置模板</div>' +
       '<div class="cx-ball-item" data-action="role-api">⚙️ 角色API配置</div>' +
       '<div class="cx-ball-item" data-action="style-settings">🎨 样式设置</div>' +
       '<div class="cx-ball-item" data-action="manage-ai-songs">🎵 AI 原创曲管理</div>' +
-      '<div class="cx-ball-item" data-action="pet-nest">🐾 宠物屋</div>' +
       '<div class="cx-ball-item" data-action="toggle-desktop-pet" id="cx-ball-pet-label">🐱 桌宠</div>' +
       '<div class="cx-ball-divider"></div>' +
       '<div class="cx-ball-item" data-action="hide">🙈 隐藏悬浮球</div>' +
@@ -542,6 +577,8 @@
     //   → 用户以为没生效, 白点一下又把它关了。
     //   跟宿主 floating-ball.js 的 createFloatingBallDOM() 一个套路。
     refreshGeminiPoolLabel();
+    // Live 实时聊天开关同理 (2026-12-31)
+    refreshLiveChatLabel();
   }
 
   function renderBall(st) {
@@ -728,6 +765,14 @@
         } else {
           toast('切换谷歌直连轮询失败');
         }
+      } else if (d.type === S.ns + ':liveChatToggled') {
+        // 宿主真的改完了 → 把菜单文案和提示刷成新的状态 (2026-12-31)
+        refreshLiveChatLabel();
+        if (d.ok) {
+          toast(d.enabled ? '实时聊天已开启' : '实时聊天已关闭', 'success');
+        } else {
+          toast('切换实时聊天失败');
+        }
       }
     });
   }
@@ -736,6 +781,8 @@
     if (!D.ballMenu || !D.ball) return;
     // 谷歌直连轮询开关的文案跟着当前状态走 (2026-12-16)
     refreshGeminiPoolLabel();
+    // Live 实时聊天开关的文案跟着当前状态走 (2026-12-31)
+    refreshLiveChatLabel();
     var r = D.ball.getBoundingClientRect();
     var vw = global.innerWidth || 390;
     var vh = global.innerHeight || 844;
@@ -819,6 +866,12 @@
         //   → 正在影院里试的时候最需要这个开关, 踢出影院就白试了。
         if (action === 'toggle-gemini-pool') {
           requestGeminiPoolToggle();
+          return;
+        }
+        // ⚠️【2026-12-31】「实时聊天」同理在沙盒里就地做 —— 不转发 ballAction,
+        //   转发的话宿主会先 closeSandbox, 正在影院/读书屋里开关一下就被踢出去了。
+        if (action === 'toggle-live-chat') {
+          requestLiveChatToggle();
           return;
         }
         // 桌宠开关: 沙盒这边自己改就行 (跟宿主共用 localStorage)

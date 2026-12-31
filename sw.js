@@ -6651,7 +6651,18 @@
 //   · live-chat.js 新增 PUSH_CONTEXT_UPDATE = false: 连接复用期间不再因 systemPrompt 变化而推 contextUpdate;
 //     改回 true 即恢复老行为。其余 (首字/回合计时、Key 轮询、回退主 API) 一行未动。
 //   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
-const CACHE_VERSION = 'v0.2.440.0';
+// v0.2.441.0 (2026-12-31): 悬浮球加「实时聊天」开关 + 删掉「宠物屋」那项。
+//   · 用户原话:「给那个 live 实时聊天在悬浮球里加个开关, 我想开就开, 想关就关, 免得每次都去设置里搞;
+//     另外把悬浮球里的宠物屋那个选项删掉, 宠物屋可以直接点宠物进, 那个悬浮球里的有点多余」
+//   · floating-ball.js: 菜单删掉 data-action="pet-nest" 项 (openPetNest 入口不动, 桌宠/宠物屋图标照旧);
+//     新增「实时聊天 · 开/关」项 → setLiveChatEnabled → LiveChat.setEnabled (顺带同步设置页复选框 + 关掉时断连接)。
+//   · companion-layer.js: 沙盒那份悬浮球同步删「宠物屋」+ 加「实时聊天」; 就地转发给宿主, 不退出影院/读书屋/云中漫步。
+//   · cinema-room.js / reading-room.js / cove-walk-host.js: 接住 xx:toggleLiveChat 转发。
+//   · ?v= bump: floating-ball.js 0.0.45→0.0.46、cinema-room.js 0.35.9→0.35.10、
+//     reading-room.js 0.1.13→0.1.14、cove-walk-host.js 0.1.14→0.1.15、
+//     companion-layer.js 0.2.2→0.2.3 (三个沙盒页一起)、cinema-sandbox 的 cinema-room.js 0.35.9→0.35.10。
+//   ⚠️ CACHE_VERSION 必须 bump: index.html 的 ?v= 对 PWA 老标签页不生效。
+const CACHE_VERSION = 'v0.2.441.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

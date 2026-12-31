@@ -595,6 +595,23 @@
     });
   }
 
+  /** 沙盒里就地开关「Live 实时聊天」→ 宿主真的去改 (2026-12-31) */
+  function handleReadingToggleLiveChat(d) {
+    var want = d && typeof d.enabled === 'boolean' ? !!d.enabled : null;
+    var fb = global.FloatingBall;
+    if (!fb || typeof fb.setLiveChatEnabled !== 'function') return;
+    var next = (want === null) ? !fb.getLiveChatEnabled() : want;
+    var res = fb.setLiveChatEnabled(next);
+    if (!frame) return;
+    try {
+      frame.contentWindow.postMessage({
+        type: 'reading:liveChatToggled',
+        ok: !!(res && res.ok),
+        enabled: !!(res && res.enabled)
+      }, '*');
+    } catch (e) { /* noop */ }
+  }
+
   // ============================================================
   // 旧书迁移 (只在这一刻做, 别的时候一律不碰)
   //
@@ -1300,6 +1317,10 @@
       // 🔴 2026-12-16: 沙盒里就地开关「谷歌直连轮询」 (不退出读书屋)
       case 'reading:toggleGeminiPool':
         handleReadingToggleGeminiPool(d);
+        break;
+      // 🔴 2026-12-31: 沙盒里就地开关「Live 实时聊天」 (不退出读书屋)
+      case 'reading:toggleLiveChat':
+        handleReadingToggleLiveChat(d);
         break;
       default:
         break;

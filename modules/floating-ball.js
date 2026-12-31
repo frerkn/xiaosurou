@@ -190,16 +190,6 @@
         </svg>
         <span>AI 原创曲管理</span>
       </div>
-      <div class="fb-menu-item" data-action="pet-nest">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <ellipse cx="12" cy="16.4" rx="4.7" ry="3.7"></ellipse>
-          <ellipse cx="5.6" cy="11.2" rx="2.1" ry="2.6"></ellipse>
-          <ellipse cx="9.9" cy="7.3" rx="2.1" ry="2.6"></ellipse>
-          <ellipse cx="14.5" cy="7.3" rx="2.1" ry="2.6"></ellipse>
-          <ellipse cx="18.8" cy="11.2" rx="2.1" ry="2.6"></ellipse>
-        </svg>
-        <span>宠物屋</span>
-      </div>
       <div class="fb-menu-item" data-action="toggle-gemini-pool">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 2v6h-6"></path>
@@ -208,6 +198,15 @@
           <path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path>
         </svg>
         <span id="fb-gemini-pool-label">谷歌直连轮询 · 关</span>
+      </div>
+      <div class="fb-menu-item" data-action="toggle-live-chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="23"></line>
+          <line x1="8" y1="23" x2="16" y2="23"></line>
+        </svg>
+        <span id="fb-live-chat-label">实时聊天 · 关</span>
       </div>
       <div class="fb-menu-item" data-action="toggle-desktop-pet">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -240,6 +239,8 @@
     // 建 DOM 的这一刻就把标签刷成真实状态 —— 用户可能先在设置页改过,
     // 菜单不能还显示着上一次的「开/关」。
     refreshGeminiPoolLabel();
+    // Live 实时聊天开关的状态 (2026-12-31) —— 同理: 用户可能先在设置页改过
+    refreshLiveChatLabel();
 
     // 子菜单
     submenuEl = document.createElement('div');
@@ -463,6 +464,9 @@
     // 用户原话: 「谷歌直连轮询时能用时不能用, 完了不能用又返回设置去关掉」
     // → 悬浮球里直接能开能关, 不用来回跑设置页。
     refreshGeminiPoolLabel();
+
+    // Live 实时聊天开关的文案跟着当前状态走 (2026-12-31)
+    refreshLiveChatLabel();
 
     // 先临时显示菜单以获取真实尺寸（但保持透明）
     menuEl.style.visibility = 'hidden';
@@ -1100,6 +1104,64 @@
     };
   }
 
+  // ============================================================
+  // Live 实时聊天开关 (2026-12-31)
+  //
+  // 【用户为什么要在悬浮球里开这个】
+  //   原话: 「给那个 live 实时聊天在悬浮球里加个开关, 我想开就开, 想关就关,
+  //          免得每次都去设置里搞」
+  //   → 跟「谷歌直连轮询」一个套路: 点一下就翻面, 不用来回跑设置页。
+  //
+  // 【为什么必须走 LiveChat.setEnabled 而不是自己写 localStorage】
+  //   设置页那个 #live-chat-enabled 复选框 + 状态说明文字要跟着一起变;
+  //   关掉时 setEnabled 还会顺手断开当前 Live 连接 (closeSession)。
+  //   自己写 localStorage 的话, 宿主内存里的 config 还是旧的 → 等于没切。
+  // ============================================================
+  var LIVE_CHAT_CONFIG_KEY = 'live-chat-config:v1';
+
+  /** 当前 Live 实时聊天是开着还是关着 (读不出来就当关着 —— 跟设置页默认值一致) */
+  function getLiveChatEnabled() {
+    try {
+      if (window.LiveChat && typeof window.LiveChat.getConfig === 'function') {
+        const cfg = window.LiveChat.getConfig();
+        return !!(cfg && cfg.enabled);
+      }
+    } catch (e) { /* 读不到就往下兜底 */ }
+    // 兜底: 直接读 localStorage (键名跟 live-chat.js 里的 CONFIG_KEY 一致)
+    try {
+      const raw = localStorage.getItem(LIVE_CHAT_CONFIG_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return !!(parsed && parsed.enabled);
+    } catch (e) { /* 读不到就当关着 */ }
+    return false;
+  }
+
+  /** 把菜单项的文案刷成当前状态 */
+  function refreshLiveChatLabel() {
+    const label = document.getElementById('fb-live-chat-label');
+    if (!label) return;
+    const on = getLiveChatEnabled();
+    label.textContent = on ? '实时聊天 · 开' : '实时聊天 · 关';
+  }
+
+  /**
+   * 开/关 Live 实时聊天。
+   * @param {boolean} next 目标状态
+   * @returns {{ok:boolean, enabled:boolean}}
+   */
+  function setLiveChatEnabled(next) {
+    if (!window.LiveChat || typeof window.LiveChat.setEnabled !== 'function') {
+      if (typeof showToast === 'function') {
+        showToast('实时聊天模块还没加载好，刷新一下页面');
+      }
+      return { ok: false, enabled: getLiveChatEnabled() };
+    }
+    window.LiveChat.setEnabled(!!next);
+    refreshLiveChatLabel();
+    return { ok: true, enabled: !!next };
+  }
+
   // 处理菜单操作
   function handleMenuAction(action) {
     switch (action) {
@@ -1119,12 +1181,14 @@
           }
         });
         break;
-      case 'pet-nest':
+      case 'toggle-live-chat':
         closeMenu();
-        if (typeof window.openPetNest === 'function') {
-          window.openPetNest();
-        } else if (typeof showToast === 'function') {
-          showToast('宠物屋还没加载好，刷新一下页面');
+        {
+          // 「点一下就翻面」: 当前开着就关掉, 关着就打开
+          const res = setLiveChatEnabled(!getLiveChatEnabled());
+          if (res.ok && typeof showToast === 'function') {
+            showToast(res.enabled ? '实时聊天已开启，下条消息走 Live' : '实时聊天已关闭，主聊天回到原来的路', 'success');
+          }
         }
         break;
       case 'toggle-desktop-pet':
@@ -2268,12 +2332,16 @@ touch-action: none;`;
   //   · switchApiPreset(id)      → 沙盒里就地换预设, 【不用退出影院】
   //   · setGeminiPoolEnabled(on) → 沙盒里就地开关「谷歌直连轮询」, 同样不退出
   //   · getGeminiPoolEnabled()   → 沙盒菜单要显示当前是开是关
+  //   · setLiveChatEnabled(on)   → 沙盒里就地开关「Live 实时聊天」, 同样不退出 (2026-12-31)
+  //   · getLiveChatEnabled()     → 沙盒菜单要显示当前是开是关
   window.FloatingBall = {
     handleMenuAction: handleMenuAction,
     syncFromStorage: syncFromStorage,
     listApiPresets: listApiPresets,
     setGeminiPoolEnabled: setGeminiPoolEnabled,
     getGeminiPoolEnabled: getGeminiPoolEnabled,
+    setLiveChatEnabled: setLiveChatEnabled,
+    getLiveChatEnabled: getLiveChatEnabled,
     switchApiPreset: switchApiPreset,
     getState: function () {
       return {

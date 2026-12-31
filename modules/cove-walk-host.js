@@ -811,6 +811,20 @@
     });
   }
 
+  /** 沙盒里就地开关「Live 实时聊天」→ 宿主真的去改 (2026-12-31) */
+  function handleCoveToggleLiveChat(d) {
+    var want = d && typeof d.enabled === 'boolean' ? !!d.enabled : null;
+    var fb = global.FloatingBall;
+    if (!fb || typeof fb.setLiveChatEnabled !== 'function') return;
+    var next = (want === null) ? !fb.getLiveChatEnabled() : want;
+    var res = fb.setLiveChatEnabled(next);
+    postToFrame({
+      type: 'cove:liveChatToggled',
+      ok: !!(res && res.ok),
+      enabled: !!(res && res.enabled)
+    });
+  }
+
   // ---------------------------------------------------------------- 开 / 关
 
   function closeSandbox() {
@@ -870,6 +884,8 @@
       handleCoveSwitchApiPreset(d);
     } else if (d.type === 'cove:toggleGeminiPool') {
       handleCoveToggleGeminiPool(d);
+    } else if (d.type === 'cove:toggleLiveChat') {
+      handleCoveToggleLiveChat(d);
     } else if (d.type === 'cove:closed') {
       closeSandbox();
     }

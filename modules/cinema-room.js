@@ -3302,6 +3302,8 @@
       else if (d.type === 'cinema:switchApiPreset') handleCinemaSwitchApiPreset(d);
       // 🔴 2026-12-16: 沙盒里就地开关「谷歌直连轮询」 (不退出影院)
       else if (d.type === 'cinema:toggleGeminiPool') handleCinemaToggleGeminiPool(d);
+      // 🔴 2026-12-31: 沙盒里就地开关「Live 实时聊天」 (不退出影院)
+      else if (d.type === 'cinema:toggleLiveChat') handleCinemaToggleLiveChat(d);
       // 🔴 2026-10-28: 陪聊要最新的上下文 (外面聊天框的历史 + 长期记忆 + 提示词)。
       //   沙盒算不了这些 → 宿主算, 按 query 取 (向量记忆按 query 检索)。
       else if (d.type === 'cinema:needContext') {
@@ -3580,6 +3582,28 @@
           }, '*');
         } catch (e) { /* noop */ }
       });
+    }
+
+    /**
+     * 沙盒里就地开关「Live 实时聊天」→ 宿主真的去改 (2026-12-31)
+     *
+     * 主聊天每次发消息都现读 LiveChat 的 config; 关掉时 LiveChat.setEnabled
+     * 自己会断开旧会话。影院这边不用作废/重推任何 API 配置, 只把新状态推回沙盒。
+     */
+    function handleCinemaToggleLiveChat(d) {
+      var want = d && typeof d.enabled === 'boolean' ? !!d.enabled : null;
+      var fb = window.FloatingBall;
+      if (!fb || typeof fb.setLiveChatEnabled !== 'function') return;
+      var next = (want === null) ? !fb.getLiveChatEnabled() : want;
+      var res = fb.setLiveChatEnabled(next);
+      if (!frame) return;
+      try {
+        frame.contentWindow.postMessage({
+          type: 'cinema:liveChatToggled',
+          ok: !!(res && res.ok),
+          enabled: !!(res && res.enabled)
+        }, '*');
+      } catch (e) { /* noop */ }
     }
 
     sbtn.addEventListener('click', function () {
