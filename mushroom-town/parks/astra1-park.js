@@ -727,7 +727,7 @@ for(let i=0;i<=28;i++) {
   archDots.push(V(5*Math.cos(a),2.7+5*Math.sin(a),.27));
 }
 dots(entrance,archDots,bulbMat,.095);
-sign(entrance,'LUMIÈRE','A LITTLE WORLD OF WONDER',8.6,1.65,0,5,0,'#255f66','#fff0c9');
+// 0.2.39: 绿色门 (园区入口) 不再挂招牌 —— 「游 乐 园」三个立体字挂在小镇那边外面的拱门 (门头) 上, 外面那个拱门才是游乐园的正门
 for(const x of [-5,5]) {
   cylinder(entrance,.045,2.7,x,4.45,0,M.gold);
   const f=mesh(new THREE.PlaneGeometry(1.2,.65),x<0?M.coral:M.yellow,entrance);

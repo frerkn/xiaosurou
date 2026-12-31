@@ -84,7 +84,7 @@ import * as THREE from './vendor/three.module.min.js?v=1';
 // 0.2.38: Lumière 游乐园 (astra-1) 融进小镇 —— 公园模块只负责「建造 + 动画」, 接线在下面的「游乐园融合层」
 import { buildAstraPark } from './parks/astra1-park.js?v=1';
 
-const VERSION = '0.2.38';
+const VERSION = '0.2.39';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -173,10 +173,10 @@ const PLACES = [
   // 0.2.37 (2026-12-31): 游乐场开张 —— 点拱门 (或点城堡, 女娃走到门口) → 宿主弹「选一版」→ 进 Astra 游乐园。
   //   · ready: true → 才有拱门点击热点 + 到门口会发 mushroom:open;
   //   · 城堡没有 addDoor (不写 doorZ), 改由 gate: [本地 x, y, z] + gateSize: [宽, 高, 厚] 摆同一个门热点:
-  //     拱门在 buildCastle 里的位置是 柱 x=±1.85 / z=R=6.5 / 拱顶 y≈3.4 → 热点中心 (0, 1.7, 6.5)。
+  //     0.2.39 拱门加宽: 柱 x=±5.263 / z=R=6.5 / 拱顶 y≈8.1 → 热点中心 (0, 4.0, 6.5), 宽 9.9 × 高 7.8 (整扇大门都能点)。
   { id: 'playground', kind: 'castle', name: '游乐场',
     x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: true,
-    gate: [0, 1.7, 6.5], gateSize: [3.6, 3.5, 0.9] },
+    gate: [0, 4.0, 6.5], gateSize: [9.9, 7.8, 1.0] },
   // 0.2.38 (2026-12-31): Lumière 游乐园 (astra-1) 融进小镇同一场景 —— 园里的 4 个「地方」。
   //   · 它们不是房子 (没有墙 / 门 / 近景机位): start() 的 PLACES 循环看到 park:true 就只登记成「地方」, 不调 buildPlace;
   //   · x/z = 设施中心的世界坐标 (公园本地 z + PARK_Z = -55); ax/az = 上客点 / 站位 (世界坐标) ——
@@ -1631,10 +1631,16 @@ function buildCandyTreeHouse(g) {
 }
 
 /** 游乐场: 粉色蘑菇城堡 (主堡 + 四角尖顶小塔 + 垛口矮墙 + 拱门) */
-function buildCastle(g) {
+/**
+ * 0.2.39 (2027-01-01, 用户: 「小尖顶蘑菇不挪走要做门头, 大圆蘑菇挪走」):
+ *   · buildCastle(g) 只建【门头】: 四角小尖顶塔 + 垛口矮墙 (正面拱门 / 背面各留一个洞口, 能穿门而过) + 拱门 + 两侧米色城墙 + 气球 + 招牌;
+ *   · buildCastleMushroom(g) 建原来那颗【大圆蘑菇】(奶油圆筒 + 粉色大圆顶 + 檐圈 + 白点) —— 不再堵在拱门后面,
+ *     由 buildPlace 的 castle 分支摆到门头旁边的 CASTLE_MUSH 位置 (独立的「大圆蘑菇屋」)。
+ */
+const CASTLE_MUSH = { x: 14.6, z: -18.4, yaw: -0.35 };     // 大圆蘑菇挪到门头东侧 (城墙后面, 不挡拱门 → 园区的路)
+function buildCastleMushroom(g) {
   const cream = mat(0xfff3e0, { roughness: 0.85 });
   const pink = mat(0xff9ebb, { roughness: 0.5 });
-
   g.add(mesh(new THREE.CylinderGeometry(3.3, 3.6, 6.2, 36), cream, 0, 3.1, 0));
   const cap = mesh(new THREE.SphereGeometry(4.9, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), pink, 0, 6.0, 0);
   cap.scale.y = 0.85;
@@ -1643,23 +1649,173 @@ function buildCastle(g) {
   rim.rotation.x = Math.PI / 2;
   g.add(rim);
   addDots(g, 0xfffaf2, 4.9, 6.0, 0.85, 22, 0.46);
+}
 
-  // 四角小塔
-  for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-    const x = sx * 4.7, z = sz * 4.7;
+// ================================================================ 0.2.39 门头 (原游乐场城堡)
+//   用户: 「小尖顶蘑菇不挪走要做门头, 大圆蘑菇挪走」「游乐园三字能做成立体字吗? 一个一个地放到外面的拱门上面去」
+//         「外面拱门的宽度和里面原游乐园的门宽度不一致, 给外面的加宽, 和绿色门一致」
+//   · 园区入口 (绿色门) 在公园本地 x=-3: 两根柱子在本地 ±5 (世界 x = -8 和 +2 → 柱距 10m, 拱圈半径 5m), 拱圈底 y=2.7。
+//   · 门头拱门按同样尺寸做: 局部 = 世界 / 0.95 → 半宽 (柱距一半) = 5 / 0.95 = 5.263, 柱高 2.7 / 0.95 = 2.842, 拱圈半径 5.263, 管径 0.24 / 0.95 ≈ 0.26。
+//     → 世界柱距 10m、拱顶世界 y ≈ 7.95, 跟绿色门一致。
+const CASTLE_GATE = { half: 5.263, postH: 2.842, postR: 0.358, capR: 0.42, tube: 0.26 };
+/** 垛口矮墙在哪些角度留洞: 正面 = 整个拱门洞口 (|x| < half 那几段全拆), 背面 = 原来的小洞口 (±24°) */
+function castleWallOpen(a) {
+  const f = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+  return f < 1.14 || f > Math.PI - 0.3;      // 正面 |a| < 65° (i = 0..5 与 25..29); 背面 |a| > 162.8° (i = 14, 15, 16)
+}
+/** 四角小尖顶塔 (局部坐标): 后面两座在圆墙上 (±4.7,-4.7); 前面两座在加宽后的拱门两侧外面 (±6.85, 6.5) 当门塔 */
+const CASTLE_TOWERS = [[-4.7, -4.7], [4.7, -4.7], [-6.85, 6.5], [6.85, 6.5]];
+/** 0.2.39: 「游 乐 园」三个立体字 —— 颜色 / 局部 x (沿拱圈排开; 中间那个在拱顶正中) */
+const CASTLE_LETTERS = [['游', 0xff5fa2, -3.05], ['乐', 0xffb52e, 0], ['园', 0x3aa8ff, 3.05]];
+
+// ---- 0.2.39: 立体字生成 —— canvas 画系统黑体 → marching squares 取字形轮廓 (含内孔) → ExtrudeGeometry 挤出真 3D 字
+//   (工程里没有 three 的字体 json; 只建一次, 每个字 1 个网格)
+function glyphLoopsPx(ch, N, fontPx) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const x = cv.getContext('2d', { willReadFrequently: true });
+  x.fillStyle = '#fff';
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.font = `900 ${fontPx}px "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Source Han Sans SC",sans-serif`;
+  x.fillText(ch, N / 2, N / 2 + fontPx * 0.015);
+  const d = x.getImageData(0, 0, N, N).data;
+  const A = (ix, iy) => (ix < 0 || iy < 0 || ix >= N || iy >= N ? 0 : d[(iy * N + ix) * 4 + 3] / 255);
+  const cross = (x0, y0, v0, x1, y1, v1) => { const t = (0.5 - v0) / (v1 - v0); return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]; };
+  const segs = [];
+  for (let iy = -1; iy < N; iy++) for (let ix = -1; ix < N; ix++) {
+    const a = A(ix, iy), b = A(ix + 1, iy), c = A(ix + 1, iy + 1), e = A(ix, iy + 1);
+    const ia = a >= 0.5, ib = b >= 0.5, ic = c >= 0.5, ie = e >= 0.5;
+    if (ia === ib && ib === ic && ic === ie) continue;
+    const X0 = ix + 0.5, Y0 = iy + 0.5;
+    const top = ia !== ib ? cross(X0, Y0, a, X0 + 1, Y0, b) : null;
+    const right = ib !== ic ? cross(X0 + 1, Y0, b, X0 + 1, Y0 + 1, c) : null;
+    const bottom = ie !== ic ? cross(X0, Y0 + 1, e, X0 + 1, Y0 + 1, c) : null;
+    const left = ia !== ie ? cross(X0, Y0, a, X0, Y0 + 1, e) : null;
+    const pts = [top, right, bottom, left].filter(Boolean);
+    if (pts.length === 2) segs.push([pts[0], pts[1]]);
+    else if (pts.length === 4) {          // 鞍点: 按对角两角拆成两段
+      if (ia === ic) { if (ia) segs.push([top, left], [right, bottom]); else segs.push([top, right], [bottom, left]); }
+      else if (ib) segs.push([top, right], [bottom, left]);
+      else segs.push([top, left], [right, bottom]);
+    }
+  }
+  const key = (p) => Math.round(p[0] * 64) + ',' + Math.round(p[1] * 64);
+  const ends = new Map();
+  segs.forEach((s, i) => { for (const p of s) { const k = key(p); let a = ends.get(k); if (!a) ends.set(k, a = []); a.push(i); } });
+  const used = new Uint8Array(segs.length);
+  const raw = [];
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    const loop = [segs[i][0], segs[i][1]];
+    const start = key(segs[i][0]);
+    let cur = segs[i][1];
+    for (let guard = 0; guard < segs.length + 4; guard++) {
+      if (key(cur) === start) break;
+      const cand = (ends.get(key(cur)) || []).find((j) => !used[j]);
+      if (cand === undefined) break;
+      used[cand] = 1;
+      const s = segs[cand];
+      cur = key(s[0]) === key(cur) ? s[1] : s[0];
+      loop.push(cur);
+    }
+    if (loop.length >= 4) raw.push(loop);
+  }
+  // 闭合折线 RDP 抽稀 (eps 像素) —— 去掉 marching squares 的锯齿碎点
+  const rdp = (pts, eps) => {
+    const n = pts.length;
+    if (n < 3) return pts;
+    // ⚠️ 闭合折线首尾是同一点 → 直接用首尾当基线长度是 0, 距离全算成 0, 点全被扔掉 (0.2.39 首版 0 个字的病根)
+    //   → 先找离起点最远的点, 把环劈成两段开口折线再抽稀
+    if (Math.hypot(pts[n - 1][0] - pts[0][0], pts[n - 1][1] - pts[0][1]) < 1e-6) {
+      let k = 1, md = -1;
+      for (let i = 1; i < n - 1; i++) { const d = Math.hypot(pts[i][0] - pts[0][0], pts[i][1] - pts[0][1]); if (d > md) { md = d; k = i; } }
+      const a = rdp(pts.slice(0, k + 1), eps), b = rdp(pts.slice(k), eps);
+      return a.concat(b.slice(1));
+    }
+    const keep = new Uint8Array(n);
+    keep[0] = keep[n - 1] = 1;
+    const stack = [[0, n - 1]];
+    while (stack.length) {
+      const [i0, i1] = stack.pop();
+      const x0 = pts[i0][0], y0 = pts[i0][1], dx = pts[i1][0] - x0, dy = pts[i1][1] - y0, L = Math.hypot(dx, dy) || 1e-6;
+      let md = 0, mi = -1;
+      for (let i = i0 + 1; i < i1; i++) {
+        const dd = Math.abs((pts[i][0] - x0) * dy - (pts[i][1] - y0) * dx) / L;
+        if (dd > md) { md = dd; mi = i; }
+      }
+      if (md > eps && mi > 0) { keep[mi] = 1; stack.push([i0, mi], [mi, i1]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+  };
+  const loops = [];
+  for (const lp of raw) {
+    const closed = rdp(lp.concat([lp[0]]), 0.45);
+    closed.pop();
+    if (closed.length >= 3) loops.push(closed);
+  }
+  return loops;
+}
+function extrudeGlyph(ch, size, depth, N = 232, fontPx = 196) {
+  const loops = glyphLoopsPx(ch, N, fontPx);
+  const area = (p) => { let s = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; };
+  const inPoly = (pt, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if (((a[1] > pt[1]) !== (b[1] > pt[1])) && (pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0])) c = !c;
+    }
+    return c;
+  };
+  const items = loops.map((p) => ({ p, a: Math.abs(area(p)) })).filter((o) => o.a > 10);
+  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+  for (const o of items) for (const q of o.p) { if (q[0] < minX) minX = q[0]; if (q[0] > maxX) maxX = q[0]; if (q[1] < minY) minY = q[1]; if (q[1] > maxY) maxY = q[1]; }
+  const sc = size / Math.max(1, maxY - minY), cx0 = (minX + maxX) / 2, cy0 = (minY + maxY) / 2;
+  const toPts = (p) => p.map(([px, py]) => new THREE.Vector2((px - cx0) * sc, (cy0 - py) * sc));
+  // 嵌套判定: 被奇数个更大的环套住 = 孔洞; 父环 = 套住它的最小那个环
+  const outers = [];
+  const holesOf = new Map();
+  items.forEach((o, i) => {
+    let depth = 0, parent = -1, pa = Infinity;
+    items.forEach((q, j) => {
+      if (i === j || q.a <= o.a) return;
+      if (inPoly(o.p[0], q.p)) { depth++; if (q.a < pa) { pa = q.a; parent = j; } }
+    });
+    o.depth = depth; o.parent = parent;
+    if (depth % 2 === 0) { const sh = new THREE.Shape(toPts(o.p)); outers.push(sh); holesOf.set(i, sh); }
+  });
+  items.forEach((o, i) => {
+    if (o.depth % 2 === 0) return;
+    const sh = holesOf.get(o.parent);
+    if (sh) sh.holes.push(new THREE.Path(toPts(o.p)));
+  });
+  const geo = new THREE.ExtrudeGeometry(outers, {
+    depth, bevelEnabled: true, bevelThickness: 0.045, bevelSize: 0.035, bevelSegments: 1, curveSegments: 1, steps: 1,
+  });
+  geo.translate(0, 0, -depth / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildCastle(g) {
+  const cream = mat(0xfff3e0, { roughness: 0.85 });
+  const pink = mat(0xff9ebb, { roughness: 0.5 });
+
+  // 四角小塔 (前面两座在加宽后的拱门两侧外面, 见 CASTLE_TOWERS)
+  for (const [x, z] of CASTLE_TOWERS) {
     g.add(mesh(new THREE.CylinderGeometry(1.05, 1.2, 5.4, 24), cream, x, 2.7, z));
     g.add(mesh(new THREE.ConeGeometry(1.6, 2.6, 24), pink, x, 6.7, z));
     g.add(mesh(new THREE.SphereGeometry(0.24, 12, 10), GOLD(), x, 8.1, z));
     addWindow(g, Math.atan2(x, z), 3.4, 1.22, 0.36);
   }
 
-  // 垛口矮墙 (正面留门)
+  // 垛口矮墙 (正面整段拆掉让出加宽的拱门, 背面留小洞口 —— 见 castleWallOpen)
   const R = 6.5, N = 30;
   const segW = (Math.PI * 2 * R) / N + 0.05;
   for (let i = 0; i < N; i++) {
     const a = (i / N) * Math.PI * 2;
-    const front = Math.atan2(Math.sin(a), Math.cos(a));
-    if (Math.abs(front) < 0.3) continue;
+    if (castleWallOpen(a)) continue;
     const seg = mesh(new THREE.BoxGeometry(segW, 1.7, 0.5), cream, Math.sin(a) * R, 0.85, Math.cos(a) * R);
     seg.rotation.y = a;
     g.add(seg);
@@ -1668,19 +1824,20 @@ function buildCastle(g) {
     g.add(merlon);
   }
 
-  // 拱门
+  // 拱门 (0.2.39 加宽: 跟园区绿色门一样宽 —— 柱子 ±half, 拱圈半径 half, 尺寸见 CASTLE_GATE)
+  const G = CASTLE_GATE;
   for (const sx of [-1, 1]) {
-    g.add(mesh(new THREE.CylinderGeometry(0.36, 0.4, 3.4, 16), cream, sx * 1.85, 1.7, R));
-    g.add(mesh(new THREE.SphereGeometry(0.5, 14, 10), pink, sx * 1.85, 3.6, R));
+    g.add(mesh(new THREE.CylinderGeometry(G.postR, G.postR + 0.05, G.postH, 20), cream, sx * G.half, G.postH / 2, R));
+    g.add(mesh(new THREE.SphereGeometry(G.capR, 14, 10), pink, sx * G.half, G.postH + 0.08, R));
   }
-  g.add(mesh(new THREE.TorusGeometry(1.85, 0.3, 12, 32, Math.PI), pink, 0, 3.4, R));
+  g.add(mesh(new THREE.TorusGeometry(G.half, G.tube, 12, 64, Math.PI), pink, 0, G.postH, R));
 
   // 两侧米色城墙 (2026-12-28 用户: 「给游乐场再两边加点米色城墙, 现在不太像大型游乐场的大门」)
   //   从拱门柱外侧往左右伸出去的直墙 + 垛口, 尽头一个小墩 + 粉球 —— 把「门」撑成游乐场入口的轮廓
   //   ⚠️ 伸出去这段在城堡的圆形障碍圈 (obstacleR 7.0) 外面 → buildPlace 里沿墙补了小圆障碍, 别让人穿墙
   //   0.2.6: 用户「城墙再画高一点, 长一点」→ 墙高 世界 2.6 米 (= 局部 2.74), 每边伸 18 米 (局部到 x=21.25)
   for (const sx of [-1, 1]) {
-    const x0 = 2.3, x1 = 21.25, wallH = 2.74, wallT = 0.55;
+    const x0 = G.half - 0.36, x1 = 21.25, wallH = 2.74, wallT = 0.55;      // 0.2.39: 直墙从拱门柱外侧开始 (2.3 → 4.9), 跟加宽的拱门接上
     const len = x1 - x0;
     g.add(mesh(new THREE.BoxGeometry(len, wallH, wallT), cream, sx * ((x0 + x1) / 2), wallH / 2, R));
     const n = Math.round(len / 0.82);          // 垛口跟着墙长走 (以前写死 8)
@@ -1694,20 +1851,32 @@ function buildCastle(g) {
     g.add(mesh(new THREE.SphereGeometry(0.38, 16, 12), pink, sx * px, wallH + 0.95 + 0.34, R));
   }
 
-  // 气球 (系在拱门两根柱子旁边 —— ⚠️ 别挂到蘑菇顶前面: 会被看成「帽子上多了几个彩球」)
+  // 0.2.39 (2027-01-01, 用户: 「游乐园三字能做成立体字吗? 一个一个地放到外面的拱门上面去, 不要卡在绿色门上」):
+  //   三个【立体字】沿拱圈顶一个一个排开 (中间「乐」在拱顶正中最高, 两边「游」「园」顺着弧线低一点), 字脚嵌进拱圈里,
+  //   面朝 +z (镇广场方向)。每个字单独一个网格 (ExtrudeGeometry, 厚 0.4 局部 ≈ 0.38m), 单色卡通材质, noBake 留实物。
+  const LET = 1.62;                     // 字高 (局部) → 世界 ≈ 1.54m
+  for (const [ch, color, lx] of CASTLE_LETTERS) {
+    const ringTop = G.postH + Math.sqrt(G.half * G.half - lx * lx) + G.tube;
+    const m = new THREE.Mesh(extrudeGlyph(ch, LET, 0.4), new THREE.MeshStandardMaterial({ color, roughness: 0.42, emissive: color, emissiveIntensity: 0.28 }));
+    m.position.set(lx, ringTop + LET / 2 - 0.1, R);
+    m.castShadow = false; m.receiveShadow = false;
+    m.userData.noBake = true;
+    g.add(m);
+  }
+
+  // 气球 (系在拱门两根柱子外侧 —— ⚠️ 别挂到拱门洞里 / 蘑菇顶前面): 0.2.39 拱门加宽后挪到两根柱子外面 (前塔 +z 一侧)
   const balloonColors = [0xff8fb1, 0x8fd3ff, 0xffe08a];
-  balloonColors.forEach((c, i) => {
-    const bx = -3.0 + i * 3.0, by = 5.0 + (i % 2) * 0.7;
-    g.add(mesh(new THREE.SphereGeometry(0.55, 14, 12), mat(c, { roughness: 0.35 }), bx, by, R + 0.7));
-    g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.2, 6), mat(0xffffff), bx, by - 1.5, R + 0.7));
+  const balloons = [[-6.95, 5.1, 2.2], [6.95, 5.1, 2.2], [-6.95, 6.65, 1.2]];
+  balloons.forEach(([bx, by, sl], i) => {
+    g.add(mesh(new THREE.SphereGeometry(0.55, 14, 12), mat(balloonColors[i], { roughness: 0.35 }), bx, by, R + 1.55));
+    g.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, sl, 6), mat(0xffffff), bx, by - 0.55 - sl / 2, R + 1.55));
   });
 
-  // 招牌: 挂在正面右边的角塔上 (不压拱门)
+  // 小木牌「游乐场」: 挂在正面右边那座门塔上 (正对 +z; 0.2.39 门塔挪到 (6.85, 6.5) 后跟着挪)
   const holder = new THREE.Group();
-  holder.position.set(5.62, 2.6, 5.62);
-  holder.rotation.y = Math.PI / 4;
-  const pl = addPlaque(holder, '游乐场', 'rose', 2.6, 1.25);
-  pl.position.set(0, 0, 0.14);
+  holder.position.set(6.85, 3.3, 6.5);
+  const pl = addPlaque(holder, '游乐场', 'rose', 2.0, 0.96);
+  pl.position.set(0, 0, 1.24);
   g.add(holder);
 }
 
@@ -1726,7 +1895,7 @@ function buildCastle(g) {
 const HOME = {
   x: -32, z: 16.3, rot: 0, scale: 1.0, approachDist: 6.4,
   bodyCx: -1.25,                                               // 主体中心在本地 x (门 / 前山墙中线 = 0; 主体面宽 9.4 → XL = -5.95, XR = 3.45) —— 近景机位按它居中
-  yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 29.4 },        // 院子预留地 (世界坐标 25.5m × 18.4m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 长桌; 0.2.32 z1 24.2→28.6 秋千挪到房子左侧; 0.2.35 秋千再往左往后 + 座椅加宽 → 28.6→29.4 (随机花草要让开)
+  yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 30.6 },        // 院子预留地 (世界坐标 25.5m × 19.6m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 长桌; 0.2.32 z1 24.2→28.6 秋千挪到房子左侧; 0.2.35 秋千再往左往后 + 座椅加宽 → 28.6→29.4 (随机花草要让开); 0.2.38 秋千往左到 z=27.8 → 29.4→30.6 (盖住花球拱外沿)
   walk: { x0: -28.0, x1: -1.5, z0: 14.35, z1: 18.25 },      // 门前通道: 石板路 + 入口围栏 + 灯柱 (主路西沿 → 台阶前); 也让路边的奶油花边让开
   // 石板路中线 (世界坐标): 主路西沿 → 台阶前 (路尾压到台阶下面, 台阶前缘 x ≈ -26.7)
   path: [[-1.7, 16.55], [-4.3, 16.48], [-8.0, 16.38], [-12.5, 16.3], [-17.5, 16.3], [-22.0, 16.3], [-26.9, 16.3]],
@@ -2591,11 +2760,11 @@ function doorPad(approach, scale) {
  *   球与球之间 + 球自己的缝里塞叶子 (用户: 「切叶子出来塞」)。
  */
 const SWING = {
-  x: -29.4, z: 26.9, yaw: Math.PI / 2,            // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙 z=22.25 之外 1.75m); 0.2.35 再往左往后挪一点 (离房子 4.65m)
+  x: -32.0, z: 27.8, yaw: Math.PI / 2,            // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙 z=22.25 之外 1.75m); 0.2.35 再往左往后挪一点; 0.2.38 用户: 再往后挪到【房子侧面中线】(x=-32 = 侧墙 x -34.5~-29.5 的中点) + 再往左让出距离 (z 26.9→27.8)
   beamY: 3.52, beamLen: 3.7, beamW: 0.16,          // 顶梁 (A 字架顶)
   apexX: 1.62, footX: 1.72, footZ: 1.22, legW: 0.16,     // A 字架: 顶在 z=0, 两脚前后撇开
   roofZ: 0.42, roofY: 3.76,                        // 棚架前后梁
-  garlandTop: 4.5,                                 // 0.2.38 花球拱最高点 (中排花球顶)
+  garlandTop: 4.7,                                 // 0.2.38 花球拱最高点 (顶上那层小花球)
   seatY: 0.82, benchW: 3.1, benchD: 0.82, ropeX: 1.45, armY: 1.06,   // 0.2.35 座椅加宽 2.6 → 3.1; 0.2.36 进深 0.62 → 0.82 (用户: 坐的面积搞深一点, 侧面看也要宽点)
 };
 /** 图集分区 (px, 原点左上, 512x512) —— 由 _reports/make_swing_tex.ps1 生成 */
@@ -2695,7 +2864,7 @@ function swingBall(list, c, r, face, o = {}) {
     d.set(Math.cos(th) * rad, y, Math.sin(th) * rad);
     if (d.dot(face) < cut) continue;
     p.copy(c).addScaledVector(d, r * (0.9 + swingRnd() * 0.12));
-    swingCard(list, p, d, r * (o.sizeK ?? 0.92) * (0.82 + swingRnd() * 0.34),
+    swingCard(list, p, d, r * (o.sizeK ?? 1.02) * (0.82 + swingRnd() * 0.34),
       G.flowers[(swingRnd() * NF) | 0], 1.0 + swingRnd() * 0.18, swingRnd() * 6.283, swingRnd() < 0.5);
   }
   for (let i = 0, m = o.inner ?? 5; i < m; i++) {                     // 内芯: 深一点的大片, 挡缝
@@ -2709,7 +2878,7 @@ function swingBall(list, c, r, face, o = {}) {
     if (d.dot(face) < -0.1) d.negate();
     const n2 = d.clone().add(_gT1.set(swingRnd() - 0.5, swingRnd() - 0.5, swingRnd() - 0.5).multiplyScalar(0.7)).normalize();
     p.copy(c).addScaledVector(d, r * (1.0 + swingRnd() * 0.18));
-    swingCard(list, p, n2, r * (0.72 + swingRnd() * 0.3), G.leaves[(swingRnd() * NL) | 0], 0.82 + swingRnd() * 0.2, swingRnd() * 6.283, swingRnd() < 0.5);
+    swingCard(list, p, n2, r * (0.72 + swingRnd() * 0.3), G.leaves[(swingRnd() * NL) | 0], 0.62 + swingRnd() * 0.2, swingRnd() * 6.283, swingRnd() < 0.5);
   }
 }
 function mergeSwingCards(list) {
@@ -2816,55 +2985,65 @@ function buildHomeSwing() {
   place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 1.02, 1.04, -0.14, -0.28, 0.10);               // 右: 绿白格子
   for (const g of st) g.translate(0, -S.beamY, 0);
 
-  // ---- ③ 花球拱 (0.2.38: 删掉原来的贴纸花藤; 顶梁上一排大小不一的花球 + 两头爆花垂下去 + 叶子塞缝)
+  // ---- ③ 花球拱 (0.2.38: 删掉原来的贴纸花藤; 顶梁上几排大小不一的花球 + 两头爆花垂下去 + 叶子塞缝)
   const cards = [];
   const ball = (x, y, z, r, face, o) => swingBall(cards, V(x, y, z), r, face, o);
-  for (let i = 0; i < 6; i++) {                                    // 顶梁中排: 最高, 压住棚架
-    ball(-1.62 + i * 0.648 + (swingRnd() - 0.5) * 0.1, 4.0 + swingRnd() * 0.1, (swingRnd() - 0.5) * 0.14,
-      0.31 + swingRnd() * 0.12, UPV, { n: 42 });
+  for (let i = 0; i < 6; i++) {                                    // 顶梁中排: 压住棚架
+    ball(-1.62 + i * 0.648 + (swingRnd() - 0.5) * 0.1, 4.06 + swingRnd() * 0.1, (swingRnd() - 0.5) * 0.14,
+      0.33 + swingRnd() * 0.12, UPV, { n: 34 });
+  }
+  for (let i = 0; i < 4; i++) {                                    // 顶上再顶一层小的, 把"鼓包"堆出来
+    ball(-1.2 + i * 0.8 + (swingRnd() - 0.5) * 0.2, 4.38 + swingRnd() * 0.08, (swingRnd() - 0.5) * 0.2,
+      0.24 + swingRnd() * 0.08, UPV, { n: 30, inner: 3, leaves: 4 });
   }
   for (const sz of [1, -1]) {
-    for (let i = 0; i < 6; i++) {                                  // 前后两排: 压住前后梁
-      ball(-1.76 + i * 0.704 + (swingRnd() - 0.5) * 0.1, 3.83 + swingRnd() * 0.08, sz * (0.42 + swingRnd() * 0.1),
-        0.25 + swingRnd() * 0.1, V(0, 0.55, sz * 0.83).normalize(), { n: 38 });
+    for (let i = 0; i < 7; i++) {                                  // 前后两排: 压住前后梁
+      ball(-1.8 + i * 0.6 + (swingRnd() - 0.5) * 0.1, 3.9 + swingRnd() * 0.08, sz * (0.44 + swingRnd() * 0.1),
+        0.28 + swingRnd() * 0.1, V(0, 0.55, sz * 0.83).normalize(), { n: 34 });
     }
-    for (let i = 0; i < 5; i++) {                                  // 檐口垂花: 挡住棚架边
-      ball(-1.6 + i * 0.8 + (swingRnd() - 0.5) * 0.16, 3.56 + swingRnd() * 0.1, sz * (0.64 + swingRnd() * 0.08),
-        0.18 + swingRnd() * 0.08, V(0, 0.25, sz).normalize(), { n: 32, inner: 3, leaves: 4 });
+    for (let i = 0; i < 7; i++) {                                  // 檐口: 把棚架边挡住
+      ball(-1.86 + i * 0.62 + (swingRnd() - 0.5) * 0.1, 3.66 + swingRnd() * 0.08, sz * (0.7 + swingRnd() * 0.08),
+        0.22 + swingRnd() * 0.08, V(0, 0.2, sz).normalize(), { n: 30, inner: 3, leaves: 4 });
+    }
+    for (let i = 0; i < 4; i++) {                                  // 再往下垂几颗 (避开三盏灯笼的位置)
+      ball([-1.5, -0.35, 0.45, 1.5][i] + (swingRnd() - 0.5) * 0.12, 3.4 + swingRnd() * 0.08, sz * (0.78 + swingRnd() * 0.06),
+        0.16 + swingRnd() * 0.06, V(0, -0.1, sz).normalize(), { n: 26, inner: 2, leaves: 3 });
     }
   }
   for (const sx of [-1, 1]) {                                      // 两头爆花 + 顺着 A 字架垂下去
-    ball(sx * 2.04, 3.9, 0.04 * sx, 0.42 + swingRnd() * 0.05, V(sx * 0.45, 0.89, 0).normalize(), { n: 44 });
-    ball(sx * 2.18, 3.44, 0.34, 0.33 + swingRnd() * 0.05, V(sx * 0.8, 0.35, 0.5).normalize(), { n: 38 });
-    ball(sx * 2.16, 3.42, -0.34, 0.31 + swingRnd() * 0.05, V(sx * 0.8, 0.35, -0.5).normalize(), { n: 38 });
-    const yBot = sx < 0 ? 1.05 : 1.5;                              // 效果图: 左边那串垂到快落地, 右边垂到扶手高
-    for (let y = 3.0; y >= yBot; y -= 0.4) {
-      const t = (3.0 - y) / (3.0 - yBot);
-      ball(sx * (1.98 + t * 0.08), y + (swingRnd() - 0.5) * 0.08, (swingRnd() - 0.5) * 0.6 * (1 - t * 0.5),
-        0.31 - t * 0.12 + swingRnd() * 0.05, V(sx, 0.2, 0).normalize(), { n: 36 });
+    ball(sx * 2.04, 3.92, 0.04 * sx, 0.44 + swingRnd() * 0.05, V(sx * 0.45, 0.89, 0).normalize(), { n: 36 });
+    ball(sx * 2.2, 3.5, 0.36, 0.35 + swingRnd() * 0.05, V(sx * 0.8, 0.35, 0.5).normalize(), { n: 34 });
+    ball(sx * 2.18, 3.48, -0.36, 0.33 + swingRnd() * 0.05, V(sx * 0.8, 0.35, -0.5).normalize(), { n: 34 });
+    const yBot = sx < 0 ? 1.0 : 1.5;                               // 效果图: 左边那串垂到快落地, 右边垂到扶手高
+    for (let y = 3.05; y >= yBot; y -= 0.36) {                     // 中间一串 (最粗)
+      const t = (3.05 - y) / (3.05 - yBot);
+      ball(sx * (2.0 + t * 0.08), y + (swingRnd() - 0.5) * 0.08, (swingRnd() - 0.5) * 0.3,
+        0.33 - t * 0.13 + swingRnd() * 0.05, V(sx, 0.2, 0).normalize(), { n: 32 });
     }
-    for (const sz of [1, -1]) {                                    // 两条腿上也缠一串
+    for (const sz of [1, -1]) {                                    // 前后各一串, 顺着腿往下
       for (let k = sx < 0 ? 0 : 1; k < 3; k++) {                   // 沿腿: 0 = 脚, 1 = 顶 (右边那串短一截)
         const t = 0.2 + k * 0.2;
-        ball(sx * (1.72 - 0.1 * t + 0.16), 3.52 * t, sz * (1.22 * (1 - t) + 0.14), 0.22 - k * 0.03 + swingRnd() * 0.04,
-          V(sx * 0.9, 0.2, sz * 0.4).normalize(), { n: 30, inner: 3, leaves: 4 });
+        ball(sx * (1.72 - 0.1 * t + 0.18), 3.52 * t, sz * (1.22 * (1 - t) + 0.16), 0.24 - k * 0.03 + swingRnd() * 0.04,
+          V(sx * 0.9, 0.2, sz * 0.4).normalize(), { n: 28, inner: 3, leaves: 4 });
       }
+      ball(sx * 2.02, 2.75, sz * 0.42, 0.26 + swingRnd() * 0.05, V(sx * 0.9, 0.15, sz * 0.4).normalize(), { n: 28, inner: 3, leaves: 4 });
+      ball(sx * 2.04, 2.2, sz * 0.62, 0.22 + swingRnd() * 0.04, V(sx * 0.9, 0.15, sz * 0.4).normalize(), { n: 26, inner: 3, leaves: 4 });
     }
   }
   const NL = SWING_GARLAND.leaves.length;
   const leaf = (x, y, z, n, size, bright) => swingCard(cards, V(x, y, z), n, size,
     SWING_GARLAND.leaves[(swingRnd() * NL) | 0], bright, swingRnd() * 6.283, swingRnd() < 0.5);
-  for (let i = 0; i < 46; i++) {                                   // 顶面花球之间的缝
-    leaf((swingRnd() - 0.5) * 3.9, 3.72 + swingRnd() * 0.42, (swingRnd() - 0.5) * 1.15,
-      V(swingRnd() - 0.5, 0.75 + swingRnd() * 0.5, swingRnd() - 0.5).normalize(), 0.2 + swingRnd() * 0.12, 0.8 + swingRnd() * 0.2);
+  for (let i = 0; i < 60; i++) {                                   // 顶面花球之间的缝
+    leaf((swingRnd() - 0.5) * 4.0, 3.75 + swingRnd() * 0.6, (swingRnd() - 0.5) * 1.3,
+      V(swingRnd() - 0.5, 0.75 + swingRnd() * 0.5, swingRnd() - 0.5).normalize(), 0.18 + swingRnd() * 0.12, 0.62 + swingRnd() * 0.2);
   }
-  for (const sz of [1, -1]) for (let i = 0; i < 12; i++) {          // 檐口往下垂的叶子
-    leaf((swingRnd() - 0.5) * 3.7, 3.34 + swingRnd() * 0.16, sz * (0.66 + swingRnd() * 0.08),
-      V(swingRnd() - 0.5, 0.15, sz).normalize(), 0.16 + swingRnd() * 0.1, 0.78 + swingRnd() * 0.2);
+  for (const sz of [1, -1]) for (let i = 0; i < 16; i++) {          // 檐口往下垂的叶子
+    leaf((swingRnd() - 0.5) * 3.9, 3.3 + swingRnd() * 0.2, sz * (0.74 + swingRnd() * 0.1),
+      V(swingRnd() - 0.5, 0.1, sz).normalize(), 0.15 + swingRnd() * 0.1, 0.6 + swingRnd() * 0.2);
   }
-  for (const sx of [-1, 1]) for (let i = 0; i < 10; i++) {          // 两侧垂花末梢的叶子
-    leaf(sx * (2.02 + swingRnd() * 0.12), 0.9 + swingRnd() * 1.9, (swingRnd() - 0.5) * 0.8,
-      V(sx, swingRnd() - 0.5, swingRnd() - 0.5).normalize(), 0.17 + swingRnd() * 0.1, 0.78 + swingRnd() * 0.2);
+  for (const sx of [-1, 1]) for (let i = 0; i < 14; i++) {          // 两侧垂花末梢的叶子
+    leaf(sx * (2.04 + swingRnd() * 0.14), 0.85 + swingRnd() * 2.1, (swingRnd() - 0.5) * 0.9,
+      V(sx, swingRnd() - 0.5, swingRnd() - 0.5).normalize(), 0.16 + swingRnd() * 0.1, 0.6 + swingRnd() * 0.2);
   }
 
   const frame = new THREE.Mesh(mergeTexGeos(fr), mat);
@@ -2899,8 +3078,11 @@ function buildPlace(p) {
   const scale = p.scale || 1;
   let approachDist = 4.7, obstacleR = 2.9, clickR = 4.1, clickH = 6.4;
   if (p.kind === 'castle') {
+    // 0.2.39: 只建门头 (小尖顶塔 + 垛口矮墙 + 拱门 + 两侧城墙); 大圆蘑菇挪到 CASTLE_MUSH 单独建 (见下);
+    //   obstacleR 0 = 不再用一颗 r=7 的大圆把整个门洞堵死 (以前人走到拱门就被顶回来 → 提示「那边过不去」);
+    //   障碍改成沿垛口矮墙 / 四角塔 / 大圆蘑菇分别补小圆 (见下面 castle 那段)。
     buildCastle(g);
-    approachDist = 9.5; obstacleR = 7.0; clickR = 7.2; clickH = 11;
+    approachDist = 9.5; obstacleR = 0; clickR = 7.2; clickH = 11;
   } else if (p.style === 'mushroom') {
     buildMushroomHouse(g);
     clickH = 6.6;
@@ -2934,7 +3116,7 @@ function buildPlace(p) {
   g.userData.placeId = p.id;                            // 0.2.28: 烘焙时按顶点区间记下「这块面属于哪间房」
   bakeRoot.add(g);
 
-  obstacles.push({ x: p.x, z: p.z, r: obstacleR * scale });
+  if (obstacleR > 0) obstacles.push({ x: p.x, z: p.z, r: obstacleR * scale });
   // 糖果树屋伸到院子里的东西 (滑梯落地段 / 滑梯柱子 / 邮箱) 补障碍圆, 别让人从上面穿过去
   if (p.style === 'candytree') {
     g.updateMatrixWorld(true);
@@ -2951,15 +3133,40 @@ function buildPlace(p) {
       obstacles.push({ x: w.x, z: w.z, r });
     }
   }
-  // 城堡两侧新加的米色城墙伸到了圆形障碍圈 (obstacleR 7.0) 外面 → 沿墙补小圆障碍, 别让人穿墙
-  //   局部: 墙在 z=R(6.5)、|x| 2.3~21.6 (含尽头墩子); 世界 = p.x ± wx*scale, p.z + 6.5*scale
+  // 城堡两侧新加的米色城墙 → 沿墙补小圆障碍, 别让人穿墙 (直墙从拱门柱外侧 x0 = half-0.36 开始, 所以障碍从 wx 4.7 起)
+  //   局部: 墙在 z=R(6.5)、|x| 4.9~21.6 (含尽头墩子); 世界 = p.x ± wx*scale, p.z + 6.5*scale
   if (p.kind === 'castle') {
     const wz = p.z + 6.5 * scale;
     for (const sx of [-1, 1]) {
-      for (let wx = 2.6; wx <= 22.1; wx += 1.0) {
+      for (let wx = 4.7; wx <= 22.1; wx += 1.0) {
         obstacles.push({ x: p.x + sx * wx * scale, z: wz, r: 0.62 });
       }
     }
+    // 0.2.39: 门头 (大圆蘑菇挪走以后) 的障碍 —— 中间的院子 + 拱门洞 (0.2.39 加宽到 10m 宽) 都是能走的地方:
+    //   · 垛口矮墙 (半径 6.5*scale): 除了正面加宽的拱门洞口 (castleWallOpen) 和背面洞口以外, 每段墙补一个小圆 (r 0.7; 段距 ≈1.29 → 相邻重叠穿不过);
+    //   · 四角小尖顶塔 (CASTLE_TOWERS): 各一颗 r 1.25 (前面两座门塔在拱门两侧外面);
+    //   · 拱门两根柱子 (局部 ±half = ±5.263, z=R): 只堵柱子本身 → 中间约 8.3m 宽的口子能走;
+    //   · 大圆蘑菇: 单独建一组挂进 bakeRoot (跟着烘焙), 摆在 CASTLE_MUSH, 自己一颗 r 3.8*scale 的障碍圆 (buildProps 的 free() 查 obstacles → 随机花草会让开)。
+    const RR = 6.5 * scale, NN = 30;
+    for (let i = 0; i < NN; i++) {
+      const a = (i / NN) * Math.PI * 2;
+      if (castleWallOpen(a)) continue;
+      obstacles.push({ x: p.x + Math.sin(a) * RR, z: p.z + Math.cos(a) * RR, r: 0.7 });
+    }
+    for (const [lx, lz] of CASTLE_TOWERS) {
+      obstacles.push({ x: p.x + lx * scale, z: p.z + lz * scale, r: 1.25 });
+    }
+    for (const sx of [-1, 1]) {
+      obstacles.push({ x: p.x + sx * CASTLE_GATE.half * scale, z: p.z + 6.5 * scale, r: 0.6 });
+    }
+    const mg = new THREE.Group();
+    buildCastleMushroom(mg);
+    mg.position.set(CASTLE_MUSH.x, 0, CASTLE_MUSH.z);
+    mg.rotation.y = CASTLE_MUSH.yaw;
+    mg.scale.setScalar(scale);
+    mg.userData.placeId = p.id;
+    bakeRoot.add(mg);
+    obstacles.push({ x: CASTLE_MUSH.x, z: CASTLE_MUSH.z, r: 3.8 * scale });
   }
   const zone = new THREE.Mesh(
     new THREE.CylinderGeometry(clickR * scale, clickR * scale, clickH * scale, 16),
@@ -3333,6 +3540,7 @@ function buildProps() {
   while (n < 9 && guard++ < 600) {
     const a = rnd() * Math.PI * 2, r = 12 + rnd() * 18;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (Math.abs(x) < 7.6 && z > -15 && z < -7.5) continue;      // 0.2.39: 门头正门口留空 (拱门加宽后, 原来长在门口左边的棒棒糖树会杵在门洞前)
     if (!free(x, z, 1.3)) continue;
     addProp(lollipopGeo, x, z, 0.75 + rnd() * 0.5, rnd() * 6.28);
     lollies.push({ x, z, c: candy[n % candy.length] });
@@ -5394,7 +5602,13 @@ function weatherUiInit() {
   setInterval(weatherUiRefresh, 1500);
 }
 
-// ---------------------------------------------------------------- Lumière 游乐园融合层 (0.2.38)
+// ---------------------------------------------------------------- Lumière 游乐园融合层 (0.2.38 / 0.2.39)
+//
+// 0.2.39 (2027-01-01, 用户: 「从正门进, 点进入游乐场, 却进不去, 卡在门缝里」「小尖顶蘑菇不挪走要做门头, 大圆蘑菇挪走」):
+//   · 病根: buildCastle 原来把大圆蘑菇建在拱门正后方, 门口一颗 r=7.0*scale 的障碍圆把整个门洞堵死 → 走到拱门被顶回 + toast「那边过不去」;
+//   · 修法: 门头只留四角小尖顶塔 + 垛口矮墙 (正面 / 背面各留洞口) + 拱门 + 两侧城墙 + 卡通「游乐园」招牌;
+//     大圆蘑菇搬到 CASTLE_MUSH (门头东侧城墙后, 单独一组进烘焙, 自己一颗 r=3.8*scale 障碍圆);
+//     routeVia 加门头正面 / 背面两个路点 (PARK_ARCH_FRONT / PARK_ARCH_BACK): 镇上来 → 先穿门头再到园门口, 出园 → 穿门头再回镇上。
 //
 // Lumière Park (astra-1) 不再是覆盖层页面, 而是小镇北边同一片草地上的一个园区 (位置见上面的 PARK_Z / PARK_Y / PARK_RECT)。
 //   · 建造: buildPark() 把 astra1-park.js 建好的整座园挂进 scene, 障碍圆折成世界坐标并进 obstacles, 会动的组关投影;
@@ -5406,8 +5620,12 @@ function weatherUiInit() {
 function parkW(lx, lz) { return new THREE.Vector3(lx, 0, lz + PARK_Z); }
 
 /** 门外 / 门里 (世界坐标): 公园南侧围栏世界 z = PARK_Z + 27.5 = -27.5, 缺口世界 x ∈ [-7.2, 1.2], 拱门本地 (-3, 27.1) */
-const PARK_GATE_OUT = new THREE.Vector3(-3, 0, PARK_Z + 28.9);     // (-3, -26.1) 围栏外 (城堡北侧那条巷道)
+const PARK_GATE_OUT = new THREE.Vector3(-3, 0, PARK_Z + 28.9);     // (-3, -26.1) 围栏外 (门头背后的小院, 0.2.39 起拱门前后打通能直接穿过去)
 const PARK_GATE_IN = new THREE.Vector3(-3, 0, PARK_Z + 24.6);      // (-3, -30.4) 围栏里
+// 0.2.39: 门头 (原游乐场城堡 —— 大圆蘑菇挪走后只剩门头) 的正面拱门 / 背面洞口两个路点 (世界坐标):
+//   · 正面 = 奶油路尽头 (0, -8.7); 背面 = 门头背后的小院 (0, -24.3), 再往前 3 米就是园门口的 GATE_OUT (-3, -26.1)。
+const PARK_ARCH_FRONT = new THREE.Vector3(0, 0, -8.7);
+const PARK_ARCH_BACK = new THREE.Vector3(0, 0, -24.3);
 /**
  * 游乐园路点 (本地 x, z; 前两个是门外 / 门里) —— 按公园模块实测的障碍圆挑的净空点:
  *   入口主路 → 旋转木马上客点 (-21, 22.8) / 摩天轮上客点 (-21, 4.0) / 过山车上客点 (5, 21) / 喷泉南 (-3, 5.4),
@@ -5463,12 +5681,18 @@ function segClear(ax, az, bx, bz) {
 function routeVia(from, to) {
   const fromPark = inParkRect(from.x, from.z), toPark = inParkRect(to.x, to.z);
   if (!fromPark && !toPark) return [];
+  // 0.2.39: 走门头拱门 —— 从镇上来 (站在门头南边) 先到拱门正前方 → 穿门到门头背后 → 再接着走园区的路点;
+  //   出园去镇上 (终点在门头南边) 反过来: 园门口 → 门头背后 → 穿门 → 拱门正前方 → 直奔终点。
+  //   (现在门头前后都留了洞口, 一趟能直接穿过去, 不用再绕城墙 / 也不会卡在拱门里)
+  const prefix = [], suffix = [];
+  if (!fromPark && from.z > PARK_ARCH_FRONT.z + 0.8) prefix.push(PARK_ARCH_FRONT.clone(), PARK_ARCH_BACK.clone());
+  if (!toPark && to.z > PARK_ARCH_FRONT.z + 0.8) suffix.push(PARK_ARCH_BACK.clone(), PARK_ARCH_FRONT.clone());
   const n = PARK_NODES.length;
   const startIdx = [], endIdx = [];
   if (fromPark) {
     for (let i = 0; i < n; i++) if (segClear(from.x, from.z, PARK_NODES[i].x, PARK_NODES[i].z)) startIdx.push(i);
   } else {
-    startIdx.push(0);                      // 从镇上来: 先到门外 (再远也强制走; 绕城堡靠贴墙滑行)
+    startIdx.push(0);                      // 从镇上来: 先到园门外 (前面还有 prefix 的「门头正面 → 穿拱门 → 门头背后」两个路点)
   }
   if (toPark) {
     for (let i = 0; i < n; i++) if (segClear(PARK_NODES[i].x, PARK_NODES[i].z, to.x, to.z)) endIdx.push(i);
@@ -5492,10 +5716,10 @@ function routeVia(from, to) {
   }
   let end = -1, endD = Infinity;
   for (const i of endIdx) if (dist[i] < endD) { endD = dist[i]; end = i; }
-  if (end < 0 || !Number.isFinite(endD)) return fromPark ? [] : [PARK_GATE_OUT.clone(), PARK_GATE_IN.clone()];
+  if (end < 0 || !Number.isFinite(endD)) return fromPark ? [] : prefix.concat([PARK_GATE_OUT.clone(), PARK_GATE_IN.clone()]);
   const path = [];
   for (let cur = end; cur >= 0; cur = prev[cur]) path.unshift(PARK_NODES[cur].clone());
-  return path;
+  return prefix.concat(path, suffix);
 }
 
 // ---- 乘坐 (旋转木马 / 摩天轮 / 过山车) ----

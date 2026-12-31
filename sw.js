@@ -6730,7 +6730,24 @@
 //   · ?v= bump: 宿主 index.html 里 room-host.js?v=0.4.45→0.4.46; mushroom-town-host.js?v=0.2.13→0.2.14
 //     (SANDBOX_URL ?v=0.2.10→0.2.11); 沙盒 mushroom-town/index.html 里 town.js?v=0.2.37→0.2.38。
 //   ⚠️ CACHE_VERSION 必须 bump: URLS_TO_CACHE 新增 parks/astra1-park.js 且 mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.452.0';
+// v0.2.453.0 (2027-01-01): 游乐场正门 (门头) 打通 + 拱门加宽到跟园区绿色门一样宽 + 「游 乐 园」三个立体字挂在外面拱门上 (town.js 0.2.38→0.2.39)。
+//   · 用户: 「从正门进, 点进入游乐场, 却进不去, 卡在门缝里」「小尖顶蘑菇不挪走要做门头, 大圆蘑菇挪走」「游乐园三字能做成立体字吗? 一个一个地放到外面的拱门上面去,
+//     不要卡在绿色门上, 外面的拱门才是游乐园的正门」「外面拱门的宽度和里面原游乐园的门宽度不一致, 给外面的加宽, 和绿色门一致」。
+//   · town.js 0.2.39: buildCastle 只建门头 (四角小尖顶塔 + 垛口矮墙 ± 前后各留洞口 + 加宽的粉拱门 + 两侧城墙);
+//     原来那颗大圆蘑菇拆成 buildCastleMushroom, 摆到门头东侧城墙后 (CASTLE_MUSH 14.6,-18.4), 单独一组进烘焙 + 自己一颗 r=3.8*scale 障碍圆;
+//     拱门加宽: CASTLE_GATE { half:5.263, postH:2.842, tube:0.26 } (局部 = 世界/0.95) → 世界柱距 10m、拱圈半径 5m, 跟园区绿色门 (本地 x=-3, 柱 ±5) 一致;
+//       castleWallOpen(a) 拆掉正面整段矮墙, CASTLE_TOWERS 把前面两座门塔挪到拱门两侧外面 (±6.85, 6.5), 两侧直墙从 half-0.36 开始接上,
+//       障碍: 正面只堵柱子 (r0.6 @ ±5.0) + 门塔 r1.25 → 中间约 6.6m 净宽能走; 门头正门口不再长棒棒糖树 (buildProps lollipop 跳过 |x|<7.6, z -15..-7.5);
+//     「游 乐 园」三个【立体字】: glyphLoopsPx (canvas 画字 → marching squares 取轮廓含内孔 → 环劈两半 RDP 抽稀) + extrudeGlyph (ExtrudeGeometry, 厚 0.4 局部 ≈ 0.38m),
+//       CASTLE_LETTERS [游 粉, 乐 黄, 园 蓝] 沿拱顶弧线逐个排开 (中间「乐」最高), 字高 1.62 局部 ≈ 1.54m, 带 emissive 0.28 夜里也看得清, castShadow false, noBake 留实物;
+//       ⚠️ 坑: 闭合折线首尾同点直接 RDP 基线长 0 → 点全被扔光 → 字变成空网格, 已先劈成两段再抽;
+//     绿色门 (大圆蘑菇那扇原来的入口, 公园本地 x=-3) 不再挂招牌 (去掉 LUMIÈRE 牌, parks/astra1-park.js 1 行改动); 门头小木牌「游乐场」挂到右门塔 (6.85, 3.3, 6.5);
+//     PLACES playground 门热点 gate [0,4.0,6.5] / gateSize [9.9, 7.8, 1.0] (整扇大门能点);
+//     routeVia 新增 PARK_ARCH_FRONT (0,-8.7) / PARK_ARCH_BACK (0,-24.3): 从镇上去园区先穿门头拱门, 出园回镇上反过来穿。
+//   · ?v= bump: 宿主 index.html 里 mushroom-town-host.js?v=0.2.14→0.2.15 (SANDBOX_URL ?v=0.2.11→0.2.12);
+//     沙盒 mushroom-town/index.html 里 town.js?v=0.2.38→0.2.39。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= 走 cache-first; astra1-park.js 预缓存 URL 不带 ?v= (模块里 import 带 ?v=1 → 去 query 匹配)。
+const CACHE_VERSION = 'v0.2.453.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
