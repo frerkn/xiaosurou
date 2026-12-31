@@ -6747,7 +6747,26 @@
 //   · ?v= bump: 宿主 index.html 里 mushroom-town-host.js?v=0.2.14→0.2.15 (SANDBOX_URL ?v=0.2.11→0.2.12);
 //     沙盒 mushroom-town/index.html 里 town.js?v=0.2.38→0.2.39。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= 走 cache-first; astra1-park.js 预缓存 URL 不带 ?v= (模块里 import 带 ?v=1 → 去 query 匹配)。
-const CACHE_VERSION = 'v0.2.453.0';
+// v0.2.454.0 (2027-01-01): 游乐园门头挪到园门线 + 长城围墙包住全园 + 圆体立体字 + 二楼阳台月季 + 走路改网格 A* / 点门穿门洞 (town.js 0.2.39→0.2.41)。
+//   · 用户: 「用正门的长城围墙把后面的游乐园全部包围起来」「整个围墙向后推进」「小尖顶蘑菇不挪走要做门头, 大圆蘑菇挪走」
+//     「三个字改用系统圆体 (iPhone 圆体-简 / Windows 幼圆)…胖胖的糖霜字」「既然你都修到这里来, 那就把走路一起修一下…
+//      从外面走进游乐场, 不管点任何地点, 小人都会先大老远回一趟正门口的位置再去; 出就更出不去了, 每次走到门口想出去,
+//      点门就会弹进入游乐园, 出不去又给小人放门口, 等于是把从里面点击游乐园的门当成从外面点击了」。
+//   · town.js 0.2.41:
+//     ① 门头 (buildCastle) 挪到园门线: PLACES.playground x/z = (-3,-33.675), scale 0.95 → 局部 R=6.5 正好压在公园南围栏 z=-27.5 上;
+//        圆弧低墙删掉、四座小尖顶塔留门口、绿色灯带拱门 (PARK_GREEN_ARCH) 外移替换粉拱、大圆蘑菇单独建在 CASTLE_MUSH (14.6,-18.4);
+//        长城围墙 南 z=-27.5 / 西 x=-40.2 / 东 x=40.2 / 北 z=-85.2 + 8 座墙塔; 门洞 = 绿色拱门两柱之间 (x∈[-7.2,1.2]);
+//        buildPlace 城堡障碍圈按南/西/东/北墙段 + 门塔 + 墙塔 + 拱门两柱 + 大圆蘑菇逐一补 (obstacles 637 个);
+//     ② 「游 乐 园」三个圆体立体字 (系统圆体轮廓 + 圆头描边, 方案B 粉/奶黄/天蓝) 按绿色拱门弧顶重排, 字高 1.69m; 气球/招牌跟着门塔挪;
+//     ③ 走路: routeVia 里的旧门头路点 PARK_ARCH_FRONT/BACK(0,-8.7)/(0,-24.3) + 19 点路点图 PARK_NODES 全删 → 园内 0.5m 网格 A*
+//        (navGetGrid / navGridPath, 障碍现栅格化 margin 0.26, segClear 抽稀), 镇上的贪心直走不变;
+//        实测 门口→旋转木马 45.6m→31.1m、园内(-3,-40)→游乐场落点 20m 绕→7.8m 直走、旋转木马→镇上 70.7m→36.1m;
+//     ④ 点游乐场门头/城堡不再 goPlace(playground): passParkGate() 园外点→走到园里 (-3,-30.4), 园里点→走到门外 (-3,-26.1) (无 toast);
+//        pg.zoneR=0 → 点门口草地 = 普通走到那块地;
+//     ⑤ 0.2.40: 二楼阳台月季花球 buildBalconyRoses (tex/rose-garland.png) + 秋千花球换新图集 (tex/swing-garland.png)。
+//   · ?v= bump: 沙盒 mushroom-town/index.html 里 town.js?v=0.2.39→0.2.41。
+//   ⚠️ CACHE_VERSION 必须 bump: URLS_TO_CACHE 新增 swing-garland.png / rose-garland.png 且 mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.454.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6771,6 +6790,9 @@ const URLS_TO_CACHE = [
   // v0.2.443.0 (2026-12-31): 院落花藤秋千的两张 512 贴图 (木纹/布纹图集 + 花藤图集, 共约 1MB)。
   './mushroom-town/tex/swing-atlas.png',
   './mushroom-town/tex/swing-flowers.png',
+  // v0.2.454.0 (2027-01-01): 花藤拱 / 二楼阳台月季的新图集 (town.js 0.2.41 起加载; 旧的 swing-flowers.png 已不再被引用, 仍留清单里)。
+  './mushroom-town/tex/swing-garland.png',
+  './mushroom-town/tex/rose-garland.png',
   // v0.2.451.0 (2026-12-31): 游乐场 (两个 Astra 版本的游乐园, satsuki-c6s/ai-3d-amusement-park MIT)。
   //   页面带 ?v=1 走 network-first (断网回落预缓存); vendor/ 与缩略图不带 ?v= → 必须在这里才能离线可用。
   './mushroom-town/parks/astra-1.html',
