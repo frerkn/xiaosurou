@@ -6718,7 +6718,19 @@
 //   ?v= bump: 宿主 index.html 里 mushroom-town-host.js?v=0.2.12→0.2.13; 沙盒 index.html 里 town.js?v=0.2.36→0.2.37;
 //     mushroom-town-host.js 里 SANDBOX_URL ?v=0.2.9→0.2.10。
 //   ⚠️ CACHE_VERSION 必须 bump: URLS_TO_CACHE 新增 parks/* 且 mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.451.0';
+// v0.2.452.0 (2026-12-31): Lumière 游乐园 (astra-1) 融进蘑菇小镇同一场景 (town.js 0.2.37→0.2.38)。
+//   · 用户: 「怎么才能像蘑菇小镇一样让我们进去走动, 乘坐游乐设施, 还要 AI 能去巡视」
+//     → 不再是城堡拱门弹「选一版」全屏覆盖层, 而是小镇北边同一片草地上的园区 (PARK_Z=-55), 点拱门 / 点地面就走进去。
+//   · town.js 0.2.38: import ./parks/astra1-park.js (buildAstraPark) 挂进 scene; 公园障碍圆折成世界坐标并进 obstacles;
+//     进园 / 出园 / 园内绕行在「门外 + 门里 + 园内 17 个路点」上跑可见性图 + Dijkstra (routeVia), 镇上走路一点不变;
+//     点旋转木马 / 摩天轮 / 过山车 (ridePick 不可见代理) → 走到上客点 → 坐下 → 每帧跟着座位走, 再点一次下车;
+//     PLACES 末尾加 carousel / ferris / coaster / fountain 四条 (park:true, 只登记地方不建房) → 猫 / 男娃能被叫去巡视;
+//     园里没有一盏 PointLight (只调自发光 + 光晕 sprite 显隐), 会动的组不投影, 太阳阴影范围不变, 手机不加灯。
+//   · modules/room-host.js 0.4.45→0.4.46: TOWN_PLACES_STATIC + COMPANION_TOWN_WORDS 补 4 个园内地点 + 「游乐园」(playground)。
+//   · ?v= bump: 宿主 index.html 里 room-host.js?v=0.4.45→0.4.46; mushroom-town-host.js?v=0.2.13→0.2.14
+//     (SANDBOX_URL ?v=0.2.10→0.2.11); 沙盒 mushroom-town/index.html 里 town.js?v=0.2.37→0.2.38。
+//   ⚠️ CACHE_VERSION 必须 bump: URLS_TO_CACHE 新增 parks/astra1-park.js 且 mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.452.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6750,6 +6762,9 @@ const URLS_TO_CACHE = [
   './mushroom-town/parks/vendor/controls/OrbitControls.js',
   './mushroom-town/parks/thumb-1.png',
   './mushroom-town/parks/thumb-2.png',
+  // v0.2.452.0 (2026-12-31): Lumière 游乐园融进小镇 (town.js import 的公园模块, 不带 ?v= → 必须进预缓存) + 许可证/署名
+  './mushroom-town/parks/astra1-park.js',
+  './mushroom-town/parks/LICENSE',
   './modules/mushroom-town-host.js',
   // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩。
   //   父页面 + 330--main/index.html 两边都要用 —— 断网时相册也得能看/能存。

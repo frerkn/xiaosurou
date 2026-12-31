@@ -81,15 +81,30 @@
  *   草莓 / 蛋糕 / 拐杖糖 / 花 / 草 全用 InstancedMesh。整场 draw call 20 个上下。
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
+// 0.2.38: Lumière 游乐园 (astra-1) 融进小镇 —— 公园模块只负责「建造 + 动画」, 接线在下面的「游乐园融合层」
+import { buildAstraPark } from './parks/astra1-park.js?v=1';
 
-const VERSION = '0.2.37';
+const VERSION = '0.2.38';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
 // ---------------------------------------------------------------- 常量
 
 const TOWN_RADIUS = 32;      // 布景散布半径 (2026-12-28 收小: 一圈房子就够, 不用大公园) —— 0.2.25 起只管花草 / 棒棒糖撒在哪, 不再管走路
-const WALK_RADIUS = 50;      // 0.2.25: 走路能到的半径 (放开到后方整片绿草坪; 远山脚下在 51~61, 草地圆铺到 58)
+const WALK_RADIUS = 96;      // 0.2.25: 走路能到的半径 50 → 0.2.38: 96 (放开到整片绿草坪 + 北边融进来的 Lumière 游乐园: 公园占 z −85..−25, 最远角半径 ~94; 草地圆铺到 104)
+/**
+ * 0.2.38: 游乐园 (astra-1) 的位置 —— 公园模块用本地坐标 (x ±40, z ±29, 入口拱门在南侧本地 (-3, 27.1), 围栏南线本地 z=27.5)。
+ *   不旋转不缩放, 整体挪到小镇北边: 世界 z = 本地 z + PARK_Z; 世界 y = 本地 y + PARK_Y。
+ *   PARK_Y = -0.27: 公园草板块顶面在本地 y = 0.28 (挤出的 bevel 让顶面抬高 0.18) → 世界 y ≈ 0.01,
+ *   比小镇草地 (y=0) 高 1cm (不 z-fight), 又还在积雪层 (y=0.02) 下面 (冬天下雪公园也盖雪)。
+ *   PARK_RECT = 公园占的世界矩形 (含边缘草带): 小镇随机花草 / 远山要让开, 走路路由也靠它判「在不在园里」。
+ */
+const PARK_Z = -55;
+const PARK_Y = -0.27;
+const PARK_RECT = { x0: -40.2, x1: 40.2, z0: -85.2, z1: -25.2 };
+function inParkRect(x, z) { return x > PARK_RECT.x0 && x < PARK_RECT.x1 && z > PARK_RECT.z0 && z < PARK_RECT.z1; }
+/** 公园模块实例 (buildAstraPark() 的返回); start() 里 buildPark() 之后才有 */
+let park = null;
 const WALK_SPEED = 5.0;      // 米/秒
 const CHAR_HEIGHT = 2.4;     // 角色牌子的世界高度 (画布 192x304) —— 0.2.5: 1.9→2.4 (用户「人物贴图再放大一点」)
 const CANVAS_W = 192, CANVAS_H = 304, ANCHOR_X = 96, ANCHOR_Y = 296;
@@ -162,6 +177,15 @@ const PLACES = [
   { id: 'playground', kind: 'castle', name: '游乐场',
     x: 0, z: -17.5, rot: 0, scale: 0.95, target: 'playground', ready: true,
     gate: [0, 1.7, 6.5], gateSize: [3.6, 3.5, 0.9] },
+  // 0.2.38 (2026-12-31): Lumière 游乐园 (astra-1) 融进小镇同一场景 —— 园里的 4 个「地方」。
+  //   · 它们不是房子 (没有墙 / 门 / 近景机位): start() 的 PLACES 循环看到 park:true 就只登记成「地方」, 不调 buildPlace;
+  //   · x/z = 设施中心的世界坐标 (公园本地 z + PARK_Z = -55); ax/az = 上客点 / 站位 (世界坐标) ——
+  //     既是玩家走到就上设施的触发点 (PARK_RIDES.board), 也是猫 / 男娃被叫来巡视时的落脚点;
+  //   · id 必须跟 room-host.js 的 TOWN_PLACES_STATIC / COMPANION_TOWN_WORDS 对得上 (probe_town_bring P4 会按 id 对账)。
+  { id: 'carousel', kind: 'ride', name: '旋转木马', x: -21, z: -42, ready: true, target: 'carousel', park: true, ax: -21, az: -32.2 },
+  { id: 'ferris', kind: 'ride', name: '摩天轮', x: -21, z: -64, ready: true, target: 'ferris', park: true, ax: -21, az: -51 },
+  { id: 'coaster', kind: 'ride', name: '过山车', x: 5, z: -39.4, ready: true, target: 'coaster', park: true, ax: 5, az: -34 },
+  { id: 'fountain', kind: 'fountain', name: '喷泉', x: -3, z: -55, ready: true, target: 'fountain', park: true, ax: -3, az: -49.6 },
 ];
 
 /** 奶油路 (折线)。第一段: 拱门 → 广场, 一直铺到 z=46 (镜头跟着人往回退也在路上) */
@@ -698,6 +722,12 @@ function buildGround() {
     const r = 22 + rnd() * 9;
     hv.set(Math.cos(a) * 80, -6, Math.sin(a) * 80);
     hs.set(r, r * 0.55, r);
+    // 0.2.38: 北边的远山原先落在公园里面 → 沿各自方向往外推, 直到山脚 (半径 r, 再留 2m) 让开公园矩形
+    for (let push = 0; push < 40
+      && hv.x + r + 2 > PARK_RECT.x0 && hv.x - r - 2 < PARK_RECT.x1
+      && hv.z + r + 2 > PARK_RECT.z0 && hv.z - r - 2 < PARK_RECT.z1; push++) {
+      hv.x *= 1.05; hv.z *= 1.05;
+    }
     hm.compose(hv, hq, hs);
     hills.setMatrixAt(i, hm);
     hills.setColorAt(i, hc.setHex(hillColors[i % 3]));
@@ -2548,25 +2578,24 @@ function doorPad(approach, scale) {
   scene.add(m);
 }
 
-// ============================================================ 院落花藤秋千 (2026-12-31, 按用户给的效果图做)
+// ============================================================ 院落花球秋千 (2026-12-31, 按用户给的效果图做)
 /**
  * 独立 Group, 【不进烘焙】—— 整架秋千只花 3 个 draw call:
  *   swingFrame   木架 + 棚架 + 灯笼 (静态)                     ← 图集材质 (MeshLambert; 灯笼入夜自发光)
- *   swingFlowers 花藤 (顶面 / 前后檐 / 两侧垂帘 / 四条腿)       ← 花贴图 alphaTest, 每片正反各一份
+ *   swingGarland 花球拱 (顶梁一排 + 两头垂花 + 叶子塞缝)        ← 花/叶贴图 alphaTest, 卡片 DoubleSide
  *   swingSeat    吊绳 + 长椅 + 坐垫 + 抱枕 (跟着摆)              ← 跟木架共用同一个材质
  * swingSeatGroup 的原点就在顶梁上 (摆动轴) → 以后要「正弦摆动」只要改它的 rotation.x。
  * interaction_sit = 坐下锚点 (座垫上表面, 稍靠前)。
- * 花朵【不用十字交叉纸片】: 每一片都贴着顶棚 / 檐口 / 立柱的【面】朝外铺, 正反各一份,
- *   所以不管从哪面看过去, 视线碰到的都是完整的正面花朵, 看不到纸片的侧边。
+ * 0.2.38: 原来的「贴纸花藤」(顶面 / 前后檐 / 两侧垂帘 / 四条腿那几片平面贴图) 全删了,
+ *   改成用户要的花球: 一颗颗大小不一的花球紧挨着堆在顶梁上, 两头往外爆开再顺着 A 字架垂下去,
+ *   球与球之间 + 球自己的缝里塞叶子 (用户: 「切叶子出来塞」)。
  */
 const SWING = {
   x: -29.4, z: 26.9, yaw: Math.PI / 2,            // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙 z=22.25 之外 1.75m); 0.2.35 再往左往后挪一点 (离房子 4.65m)
   beamY: 3.52, beamLen: 3.7, beamW: 0.16,          // 顶梁 (A 字架顶)
   apexX: 1.62, footX: 1.72, footZ: 1.22, legW: 0.16,     // A 字架: 顶在 z=0, 两脚前后撇开
   roofZ: 0.42, roofY: 3.76,                        // 棚架前后梁
-  topY: 4.28, faceZ: 0.66, inZ: 0.26, outZ: 0.62, botY: 3.47,   // 花顶: 顶面高度 / 顶面半深 / 檐帘上沿 z / 檐帘下沿 z / 檐帘底高
-  halfW: 1.88,                                     // 花顶半宽 (两侧垂帘所在的 x)
-  sideW: 1.40, sideBot: 2.45,                      // 两侧垂帘: 宽 (z 方向) / 底边高度
+  garlandTop: 4.5,                                 // 0.2.38 花球拱最高点 (中排花球顶)
   seatY: 0.82, benchW: 3.1, benchD: 0.82, ropeX: 1.45, armY: 1.06,   // 0.2.35 座椅加宽 2.6 → 3.1; 0.2.36 进深 0.62 → 0.82 (用户: 坐的面积搞深一点, 侧面看也要宽点)
 };
 /** 图集分区 (px, 原点左上, 512x512) —— 由 _reports/make_swing_tex.ps1 生成 */
@@ -2578,14 +2607,15 @@ const SWING_ATLAS = {
   glass: { x: 384, y: 64, w: 64, h: 64 },          // 灯笼玻璃 (入夜自发光就靠这一块)
   dark: { x: 448, y: 64, w: 64, h: 64 },           // 灯笼铜帽
 };
-const SWING_FLOWERS = {
-  band: { x: 0, y: 0, w: 512, h: 132 },            // 前后檐斜垂帘
-  top: { x: 0, y: 132, w: 512, h: 88 },            // 顶面
-  sideL: { x: 0, y: 220, w: 152, h: 212 },         // 左侧垂帘
-  sideR: { x: 152, y: 220, w: 152, h: 212 },       // 右侧垂帘
-  vineA: { x: 304, y: 220, w: 74, h: 212 },        // 立柱藤蔓
-  vineB: { x: 378, y: 220, w: 74, h: 212 },
-  vineC: { x: 452, y: 220, w: 60, h: 212 },
+/** 花球拱图集 (px, 原点左上, 1024x1024) —— 0.2.38: 用户的「蘑菇镇秋千花朵素材」切出来的单花 + 叶子 */
+const SWING_GARLAND = {
+  flowers: [                                       // 14 格, 每格 256px (前 12 格原花/改色, 底排右侧 2 格)
+    ...Array.from({ length: 12 }, (_, i) => ({ x: (i % 4) * 256, y: Math.floor(i / 4) * 256, w: 256, h: 256 })),
+    { x: 512, y: 768, w: 256, h: 256 }, { x: 768, y: 768, w: 256, h: 256 },
+  ],
+  leaves: [                                        // 8 格, 每格 128px (底排左半)
+    ...Array.from({ length: 8 }, (_, i) => ({ x: (i % 4) * 128, y: 768 + Math.floor(i / 4) * 128, w: 128, h: 128 })),
+  ],
 };
 let swingSeed = 20261231;
 function swingRnd() { swingSeed = (swingSeed * 1664525 + 1013904223) % 4294967296; return swingSeed / 4294967296; }
@@ -2619,37 +2649,70 @@ function swingBoxGeo(w, h, d, rect, wood = false) {
   return geo;
 }
 
+const _gUp = new THREE.Vector3(), _gT1 = new THREE.Vector3(), _gT2 = new THREE.Vector3();
 /**
- * 花藤片 (梯形): 底边中心 B → 顶边中心 T, 底宽 wb / 顶宽 wt, 朝外法线 n。
- *   · 正反各一份 (背面暗一点) —— 不用 DoubleSide: 那会把背面的法线翻过来, 背面一片死黑。
- *   · 法线统一「朝上偏外」→ 不管从哪个角度看花朵亮度都一样, 不会一面亮一面暗。
- *   · 顶边变窄时 UV 只取中间那一段 (裁掉, 不把花挤扁)。
+ * 一片花 / 叶卡片 (正方形四边形, 材质是 DoubleSide):
+ *   P = 中心, n = 朝外法线 (单位向量), size = 边长, rect = 图集里的格子, bright = 顶点亮度, rot = 绕法线转角, flip = 左右镜像
  */
-function swingSheet(list, B, T, wb, wt, n, rect, shade = 1) {
-  const up = new THREE.Vector3().subVectors(T, B).normalize();
-  const r = new THREE.Vector3().crossVectors(up, n).normalize();
-  const u0 = rect.x / 512, u1 = (rect.x + rect.w) / 512;
-  const v0 = 1 - (rect.y + rect.h) / 512, v1 = 1 - rect.y / 512;
-  const k = Math.min(1, wt / wb), uc = (u0 + u1) / 2, uh = ((u1 - u0) * k) / 2;
-  const P = [
-    B.clone().addScaledVector(r, -wb / 2), B.clone().addScaledVector(r, wb / 2),
-    T.clone().addScaledVector(r, wt / 2), T.clone().addScaledVector(r, -wt / 2),
-  ];
-  const UV = [[u0, v0], [u1, v0], [uc + uh, v1], [uc - uh, v1]];
-  for (const s of [1, -1]) {
-    const pos = new Float32Array(12), nor = new Float32Array(12), uv = new Float32Array(8), col = new Float32Array(12);
-    const nx = n.x * 0.25 * s, nz = n.z * 0.25 * s, nl = Math.hypot(nx, 1, nz);
-    const c = shade * (s > 0 ? 1 : 0.72);
-    for (let i = 0; i < 4; i++) {
-      pos[i * 3] = P[i].x; pos[i * 3 + 1] = P[i].y; pos[i * 3 + 2] = P[i].z;
-      nor[i * 3] = nx / nl; nor[i * 3 + 1] = 1 / nl; nor[i * 3 + 2] = nz / nl;
-      uv[i * 2] = UV[i][0]; uv[i * 2 + 1] = UV[i][1];
-      col[i * 3] = c; col[i * 3 + 1] = c; col[i * 3 + 2] = c;
-    }
-    list.push({ pos, nor, uv, col, idx: s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2] });
+function swingCard(list, P, n, size, rect, bright, rot, flip) {
+  const up = Math.abs(n.y) > 0.9 ? _gUp.set(1, 0, 0) : _gUp.set(0, 1, 0);
+  const t1 = _gT1.crossVectors(up, n).normalize();
+  const t2 = _gT2.crossVectors(n, t1).normalize();
+  const cs = Math.cos(rot), sn = Math.sin(rot);
+  const ux = t1.x * cs + t2.x * sn, uy = t1.y * cs + t2.y * sn, uz = t1.z * cs + t2.z * sn;
+  const vx = n.y * uz - n.z * uy, vy = n.z * ux - n.x * uz, vz = n.x * uy - n.y * ux;      // v = n × u → 正面朝外
+  const h = size / 2;
+  const u0 = rect.x / 1024, u1 = (rect.x + rect.w) / 1024, v1 = 1 - rect.y / 1024, v0 = 1 - (rect.y + rect.h) / 1024;
+  const ua = flip ? u1 : u0, ub = flip ? u0 : u1;
+  const K = [[-1, -1, ua, v0], [1, -1, ub, v0], [1, 1, ub, v1], [-1, 1, ua, v1]];
+  const pos = new Float32Array(12), nor = new Float32Array(12), uv = new Float32Array(8), col = new Float32Array(12);
+  for (let i = 0; i < 4; i++) {
+    const k = K[i];
+    pos[i * 3] = P.x + (ux * k[0] + vx * k[1]) * h;
+    pos[i * 3 + 1] = P.y + (uy * k[0] + vy * k[1]) * h;
+    pos[i * 3 + 2] = P.z + (uz * k[0] + vz * k[1]) * h;
+    nor[i * 3] = n.x; nor[i * 3 + 1] = n.y; nor[i * 3 + 2] = n.z;
+    uv[i * 2] = k[2]; uv[i * 2 + 1] = k[3];
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = bright;
+  }
+  list.push({ pos, nor, uv, col, idx: [0, 1, 2, 0, 2, 3] });
+}
+
+/**
+ * 一颗花球: 只铺「朝向 face 的那一半」(另一半埋在梁里 / 被邻居挡住, 不浪费三角),
+ *   中间垫几片深色大花片当内芯挡缝, 叶子比花片靠外一点斜着戳出来。
+ *   o.n = 整球花片数 (按半径平方缩放) / o.cut = 只留 dot(d, face) > cut 的那部分
+ *   o.inner = 内芯片数 / o.leaves = 叶子片数 / o.sizeK = 花片边长 ÷ 半径
+ */
+function swingBall(list, c, r, face, o = {}) {
+  const G = SWING_GARLAND, NF = G.flowers.length, NL = G.leaves.length;
+  const nFull = Math.max(10, Math.round((o.n ?? 40) * (r / 0.32) * (r / 0.32)));
+  const cut = o.cut ?? -0.2;
+  const golden = Math.PI * (3 - Math.sqrt(5)), ph = swingRnd() * 6.283;
+  const d = new THREE.Vector3(), p = new THREE.Vector3();
+  for (let i = 0; i < nFull; i++) {
+    const y = 1 - (2 * (i + 0.5)) / nFull, rad = Math.sqrt(Math.max(0, 1 - y * y)), th = i * golden + ph;
+    d.set(Math.cos(th) * rad, y, Math.sin(th) * rad);
+    if (d.dot(face) < cut) continue;
+    p.copy(c).addScaledVector(d, r * (0.9 + swingRnd() * 0.12));
+    swingCard(list, p, d, r * (o.sizeK ?? 0.92) * (0.82 + swingRnd() * 0.34),
+      G.flowers[(swingRnd() * NF) | 0], 1.0 + swingRnd() * 0.18, swingRnd() * 6.283, swingRnd() < 0.5);
+  }
+  for (let i = 0, m = o.inner ?? 5; i < m; i++) {                     // 内芯: 深一点的大片, 挡缝
+    d.set(swingRnd() - 0.5, swingRnd() - 0.5, swingRnd() - 0.5).normalize();
+    if (d.dot(face) < 0) d.negate();
+    p.copy(c).addScaledVector(d, r * (0.45 + swingRnd() * 0.25));
+    swingCard(list, p, d, r * 1.15, G.flowers[(swingRnd() * NF) | 0], 0.6 + swingRnd() * 0.14, swingRnd() * 6.283, swingRnd() < 0.5);
+  }
+  for (let i = 0, m = o.leaves ?? 6; i < m; i++) {                    // 叶子: 比花片靠外, 斜着戳出来
+    d.set(swingRnd() - 0.5, swingRnd() - 0.5, swingRnd() - 0.5).normalize();
+    if (d.dot(face) < -0.1) d.negate();
+    const n2 = d.clone().add(_gT1.set(swingRnd() - 0.5, swingRnd() - 0.5, swingRnd() - 0.5).multiplyScalar(0.7)).normalize();
+    p.copy(c).addScaledVector(d, r * (1.0 + swingRnd() * 0.18));
+    swingCard(list, p, n2, r * (0.72 + swingRnd() * 0.3), G.leaves[(swingRnd() * NL) | 0], 0.82 + swingRnd() * 0.2, swingRnd() * 6.283, swingRnd() < 0.5);
   }
 }
-function mergeSwingSheets(list) {
+function mergeSwingCards(list) {
   const n = list.length;
   const pos = new Float32Array(n * 12), nor = new Float32Array(n * 12), uv = new Float32Array(n * 8), col = new Float32Array(n * 12);
   const idx = new Uint16Array(n * 6);
@@ -2671,8 +2734,8 @@ function buildHomeSwing() {
   const S = SWING;
   // ---- 贴图 / 材质 (灯笼自发光贴图: 只有「灯笼玻璃」那一块是亮的, 其它全黑 → 不多花 draw call)
   const atlas = new THREE.TextureLoader().load('./tex/swing-atlas.png', (t) => { if (TOUCH_ONLY) shrinkTexImage(t, 256); });
-  const flowers = new THREE.TextureLoader().load('./tex/swing-flowers.png', (t) => { if (TOUCH_ONLY) shrinkTexImage(t, 384); });
-  for (const t of [atlas, flowers]) {
+  const garlandTex = new THREE.TextureLoader().load('./tex/swing-garland.png', (t) => { if (TOUCH_ONLY) shrinkTexImage(t, 512); });
+  for (const t of [atlas, garlandTex]) {
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
     t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
@@ -2685,7 +2748,7 @@ function buildHomeSwing() {
   const glowTex = new THREE.CanvasTexture(gc);
   glowTex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshLambertMaterial({ map: atlas, emissive: 0xffc45c, emissiveMap: glowTex, emissiveIntensity: 0 });
-  const fmat = new THREE.MeshLambertMaterial({ map: flowers, alphaTest: 0.42, vertexColors: true });
+  const gmat = new THREE.MeshLambertMaterial({ map: garlandTex, alphaTest: 0.42, vertexColors: true, side: THREE.DoubleSide });
   swingLanternMat = mat;
 
   const group = new THREE.Group();
@@ -2701,7 +2764,7 @@ function buildHomeSwing() {
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const UPV = V(0, 1, 0);
   const W = SWING_ATLAS.wood;
-  const fr = [], st = [], legFaces = [];
+  const fr = [], st = [];
   const place = (list, geo, x, y, z, rx = 0, ry = 0, rz = 0) => {
     if (rx || ry || rz) geo.applyMatrix4(_hm.compose(_hv.set(x, y, z), _hq.setFromEuler(_he.set(rx, ry, rz)), _hs.set(1, 1, 1)));
     else geo.translate(x, y, z);
@@ -2719,9 +2782,8 @@ function buildHomeSwing() {
     const g = swingBoxGeo(S.legW, A.distanceTo(F), S.legW, W, true);
     g.applyMatrix4(new THREE.Matrix4().makeBasis(side, u, fb).setPosition(F.clone().lerp(A, 0.5)));
     fr.push(g);
-    legFaces.push({ sx, sz, F, A, u, side, fb });
   }
-  for (const sx of [-1, 1]) place(fr, swingBoxGeo(0.1, 0.1, S.roofZ * 2 + 0.1, W, true), sx * S.apexX, S.beamY + 0.13, 0);   // 挑梁 (比檐帘短, 不戳出花外)
+  for (const sx of [-1, 1]) place(fr, swingBoxGeo(0.1, 0.1, S.roofZ * 2 + 0.1, W, true), sx * S.apexX, S.beamY + 0.13, 0);   // 挑梁 (比花球拱短, 不戳出花外)
   for (const sz of [-1, 1]) place(fr, swingBoxGeo(S.beamLen, 0.12, 0.12, W, true), 0, S.roofY, sz * S.roofZ);
   for (let i = 0; i < 7; i++) place(fr, swingBoxGeo(0.08, 0.06, S.roofZ * 2 + 0.08, W, true), -S.apexX + i * (S.apexX / 3), S.roofY + 0.09, 0);
   const lantern = (x, z, drop) => {                                  // 效果图: 两盏挂前梁, 一盏挂后梁
@@ -2754,30 +2816,55 @@ function buildHomeSwing() {
   place(st, swingBoxGeo(0.46, 0.46, 0.18, plaid), 1.02, 1.04, -0.14, -0.28, 0.10);               // 右: 绿白格子
   for (const g of st) g.translate(0, -S.beamY, 0);
 
-  // ---- ③ 花藤: 顶面 (前后两张, 压住所有竖片的顶边) + 前后檐斜垂帘 + 两侧垂帘 + 四条腿 (每片正反两份)
-  const sh = [], FL = SWING_FLOWERS;
-  const tW = S.halfW * 2 + 0.24;                                   // 顶面比两侧垂帘各宽出 0.12 → 垂帘顶边全压在顶面下面
-  swingSheet(sh, V(0, S.topY + 0.012, S.faceZ), V(0, S.topY + 0.012, -0.06), tW, tW, V(0, 1, 0), FL.top, 1);   // 前半张 (高 1.2cm, 盖住中间接缝)
-  swingSheet(sh, V(0, S.topY, -S.faceZ), V(0, S.topY, 0.06), tW, tW, V(0, 1, 0), FL.top, 1);                  // 后半张转 180° → 跟前半张不是镜像
-  const nF = V(0, S.outZ - S.inZ, S.topY - S.botY).normalize();    // 前檐斜垂帘的朝外法线 (朝上偏前)
-  swingSheet(sh, V(0, S.botY, S.outZ), V(0, S.topY, S.inZ), S.halfW * 2, S.halfW * 2, nF, FL.band, 1);
-  swingSheet(sh, V(0, S.botY, -S.outZ), V(0, S.topY, -S.inZ), S.halfW * 2, S.halfW * 2, V(0, nF.y, -nF.z), FL.band, 0.94);
-  for (const sx of [-1, 1]) {                                       // 两侧垂帘: 整幅矩形, 四边靠贴图波浪淡出 (封住前后檐帘的角)
-    swingSheet(sh, V(sx * S.halfW, S.sideBot, 0), V(sx * S.halfW, S.topY, 0), S.sideW, S.sideW, V(sx, 0, 0), sx < 0 ? FL.sideL : FL.sideR, 0.97);
+  // ---- ③ 花球拱 (0.2.38: 删掉原来的贴纸花藤; 顶梁上一排大小不一的花球 + 两头爆花垂下去 + 叶子塞缝)
+  const cards = [];
+  const ball = (x, y, z, r, face, o) => swingBall(cards, V(x, y, z), r, face, o);
+  for (let i = 0; i < 6; i++) {                                    // 顶梁中排: 最高, 压住棚架
+    ball(-1.62 + i * 0.648 + (swingRnd() - 0.5) * 0.1, 4.0 + swingRnd() * 0.1, (swingRnd() - 0.5) * 0.14,
+      0.31 + swingRnd() * 0.12, UPV, { n: 42 });
   }
-  for (const L of legFaces) {
-    const off = S.legW / 2 + 0.09;
-    const outer = L.side.x * L.sx > 0;                                    // 朝外那面放到侧垂帘下面, 才露得出来
-    const faces = [
-      { n: L.fb, rect: FL.vineA, tb: 0.60, tt: 0.92 },                    // 腿所在平面内的两个面 (朝前 / 朝后)
-      { n: L.fb.clone().negate(), rect: FL.vineC, tb: 0.60, tt: 0.92 },
-      { n: L.side, rect: FL.vineB, tb: outer ? 0.32 : 0.55, tt: outer ? 0.64 : 0.87 },
-      { n: L.side.clone().negate(), rect: FL.vineA, tb: outer ? 0.55 : 0.32, tt: outer ? 0.87 : 0.64 },
-    ];
-    for (const f of faces) {
-      swingSheet(sh, L.F.clone().lerp(L.A, f.tb).addScaledVector(f.n, off), L.F.clone().lerp(L.A, f.tt).addScaledVector(f.n, off),
-        0.42, 0.42, f.n, f.rect, 0.95);
+  for (const sz of [1, -1]) {
+    for (let i = 0; i < 6; i++) {                                  // 前后两排: 压住前后梁
+      ball(-1.76 + i * 0.704 + (swingRnd() - 0.5) * 0.1, 3.83 + swingRnd() * 0.08, sz * (0.42 + swingRnd() * 0.1),
+        0.25 + swingRnd() * 0.1, V(0, 0.55, sz * 0.83).normalize(), { n: 38 });
     }
+    for (let i = 0; i < 5; i++) {                                  // 檐口垂花: 挡住棚架边
+      ball(-1.6 + i * 0.8 + (swingRnd() - 0.5) * 0.16, 3.56 + swingRnd() * 0.1, sz * (0.64 + swingRnd() * 0.08),
+        0.18 + swingRnd() * 0.08, V(0, 0.25, sz).normalize(), { n: 32, inner: 3, leaves: 4 });
+    }
+  }
+  for (const sx of [-1, 1]) {                                      // 两头爆花 + 顺着 A 字架垂下去
+    ball(sx * 2.04, 3.9, 0.04 * sx, 0.42 + swingRnd() * 0.05, V(sx * 0.45, 0.89, 0).normalize(), { n: 44 });
+    ball(sx * 2.18, 3.44, 0.34, 0.33 + swingRnd() * 0.05, V(sx * 0.8, 0.35, 0.5).normalize(), { n: 38 });
+    ball(sx * 2.16, 3.42, -0.34, 0.31 + swingRnd() * 0.05, V(sx * 0.8, 0.35, -0.5).normalize(), { n: 38 });
+    const yBot = sx < 0 ? 1.05 : 1.5;                              // 效果图: 左边那串垂到快落地, 右边垂到扶手高
+    for (let y = 3.0; y >= yBot; y -= 0.4) {
+      const t = (3.0 - y) / (3.0 - yBot);
+      ball(sx * (1.98 + t * 0.08), y + (swingRnd() - 0.5) * 0.08, (swingRnd() - 0.5) * 0.6 * (1 - t * 0.5),
+        0.31 - t * 0.12 + swingRnd() * 0.05, V(sx, 0.2, 0).normalize(), { n: 36 });
+    }
+    for (const sz of [1, -1]) {                                    // 两条腿上也缠一串
+      for (let k = sx < 0 ? 0 : 1; k < 3; k++) {                   // 沿腿: 0 = 脚, 1 = 顶 (右边那串短一截)
+        const t = 0.2 + k * 0.2;
+        ball(sx * (1.72 - 0.1 * t + 0.16), 3.52 * t, sz * (1.22 * (1 - t) + 0.14), 0.22 - k * 0.03 + swingRnd() * 0.04,
+          V(sx * 0.9, 0.2, sz * 0.4).normalize(), { n: 30, inner: 3, leaves: 4 });
+      }
+    }
+  }
+  const NL = SWING_GARLAND.leaves.length;
+  const leaf = (x, y, z, n, size, bright) => swingCard(cards, V(x, y, z), n, size,
+    SWING_GARLAND.leaves[(swingRnd() * NL) | 0], bright, swingRnd() * 6.283, swingRnd() < 0.5);
+  for (let i = 0; i < 46; i++) {                                   // 顶面花球之间的缝
+    leaf((swingRnd() - 0.5) * 3.9, 3.72 + swingRnd() * 0.42, (swingRnd() - 0.5) * 1.15,
+      V(swingRnd() - 0.5, 0.75 + swingRnd() * 0.5, swingRnd() - 0.5).normalize(), 0.2 + swingRnd() * 0.12, 0.8 + swingRnd() * 0.2);
+  }
+  for (const sz of [1, -1]) for (let i = 0; i < 12; i++) {          // 檐口往下垂的叶子
+    leaf((swingRnd() - 0.5) * 3.7, 3.34 + swingRnd() * 0.16, sz * (0.66 + swingRnd() * 0.08),
+      V(swingRnd() - 0.5, 0.15, sz).normalize(), 0.16 + swingRnd() * 0.1, 0.78 + swingRnd() * 0.2);
+  }
+  for (const sx of [-1, 1]) for (let i = 0; i < 10; i++) {          // 两侧垂花末梢的叶子
+    leaf(sx * (2.02 + swingRnd() * 0.12), 0.9 + swingRnd() * 1.9, (swingRnd() - 0.5) * 0.8,
+      V(sx, swingRnd() - 0.5, swingRnd() - 0.5).normalize(), 0.17 + swingRnd() * 0.1, 0.78 + swingRnd() * 0.2);
   }
 
   const frame = new THREE.Mesh(mergeTexGeos(fr), mat);
@@ -2786,9 +2873,9 @@ function buildHomeSwing() {
   const seat = new THREE.Mesh(mergeTexGeos(st), mat);
   seat.name = 'swingSeat'; seat.castShadow = true; seat.receiveShadow = false;
   seatGroup.add(seat);
-  const fl = new THREE.Mesh(mergeSwingSheets(sh), fmat);
-  fl.name = 'swingFlowers'; fl.castShadow = false; fl.receiveShadow = false;
-  group.add(fl);
+  const garland = new THREE.Mesh(mergeSwingCards(cards), gmat);
+  garland.name = 'swingGarland'; garland.castShadow = false; garland.receiveShadow = false;
+  group.add(garland);
   const sit = new THREE.Object3D();
   sit.name = 'interaction_sit';
   sit.position.set(0, S.seatY - S.beamY, 0.12);
@@ -2799,8 +2886,8 @@ function buildHomeSwing() {
   group.updateMatrixWorld(true);
   const wp = sit.getWorldPosition(new THREE.Vector3());
   swingInfo = {
-    x: S.x, z: S.z, yaw: S.yaw, top: S.topY, seatY: S.seatY, meshes: 3,
-    tris: (frame.geometry.index.count + seat.geometry.index.count + fl.geometry.index.count) / 3,
+    x: S.x, z: S.z, yaw: S.yaw, top: S.garlandTop, seatY: S.seatY, meshes: 3,
+    tris: (frame.geometry.index.count + seat.geometry.index.count + garland.geometry.index.count) / 3,
     sit: { x: +wp.x.toFixed(2), y: +wp.y.toFixed(2), z: +wp.z.toFixed(2) },
   };
   if (window.__town) window.__town.swing = group;
@@ -3129,6 +3216,7 @@ function buildProps() {
   const occupied = [];
   for (const s of ACTOR_STARTS) occupied.push({ x: s.x, z: s.z, r: 1.2 });
   const free = (x, z, r) => {
+    if (inParkRect(x, z)) return false;           // 0.2.38: 游乐园的地盘 (z −32..−25 那一截) 不撒小镇随机花草
     if (Math.hypot(x, z) > TOWN_RADIUS - 1.5) return false;
     if (Math.hypot(x, z) < PLAZA_R + 0.5) return false;
     if (distToPaths(x, z) < ROAD_W / 2 + r * 0.6 + 0.25) return false;
@@ -3456,6 +3544,10 @@ async function loadCharacters() {
       dir: s.role === 'owner' ? 'up' : 'down', walkT: 0, vel: { x: 0, z: 0 },
       pendingPlace: null,
       onArrive: [],
+      // 0.2.38: 游乐园 —— via = 进园 / 出园 / 园内绕行的路点队列 (routeVia 算出来的, 到了就弹); 队伍空 = 直奔 target
+      via: [],
+      pendingRide: null,     // 'carousel' | 'ferris' | 'coaster': 正走去这件设施的上客点, 到了就坐上去 (mountActor)
+      riding: null,          // { rideId, seat }: 正坐在设施上 (stepActor 不走, updateRiders 每帧摆到座位上)
       /**
        * 2026-12-29: 他【现在在不在镇上】。
        *   以前三个人永远都在镇上 (加载时就建好) → 跟 2D 小屋里那份一叠加,
@@ -3497,20 +3589,26 @@ function pushOutOfObstacles(v) {
 function walkTo(x, z) {
   if (!owner) return;
   exitLook();                       // 点地面 → 回到「跟着人」的视角
+  dismountActor(owner);             // 0.2.38: 在游乐设施上 → 先下来 (回到上客点再走)
   const t = new THREE.Vector3(x, 0, z);
   pushOutOfObstacles(t);
   owner.target = t;
+  owner.via = routeVia(owner.pos, t);   // 0.2.38: 目标 / 起点在游乐园里 → 固定路点; 镇上照旧返回 [] (原来的贪心直走)
   owner.stopDist = 0.12;
   owner.pendingPlace = null;
+  owner.pendingRide = null;
   owner.onArrive = [];
 }
 
 function goPlace(place) {
   if (!owner) return;
   enterLook(place);                 // 点房子 → 镜头推近看门脸 (人同时往门口走)
+  dismountActor(owner);             // 0.2.38: 在游乐设施上 → 先下来
   owner.target = place.approach.clone();
+  owner.via = routeVia(owner.pos, owner.target);   // 0.2.38: 游乐场 / 园里的设施 → 走固定路点进园
   owner.stopDist = 0.15;
   owner.pendingPlace = place;
+  owner.pendingRide = null;
   owner.onArrive = [];
   toast(place.ready ? `去${place.name}…` : `去${place.name}门口看看…`);
 }
@@ -3528,11 +3626,15 @@ function walkActorAndWait(a, dest, timeoutMs = 20000) {
     };
     const waiter = () => finish(true);
     const timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+    dismountActor(a);                 // 0.2.38: 在游乐设施上 → 先下来
     a.onArrive.push(waiter);
     a.target = dest;
+    a.via = routeVia(a.pos, dest);    // 0.2.38: 目标 / 起点在游乐园里 → 固定路点; 镇上照旧 []
     a.stopDist = 0.15;
+    a.pendingRide = null;
     if (Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z) <= 0.25) {
       a.target = null;
+      a.via = [];
       finish(true);
     }
   });
@@ -3547,6 +3649,8 @@ function reportActorPos(a) {
 function stopActor(a, why = 'stopped') {
   if (!a) return;
   a.target = null;
+  a.via = [];                       // 0.2.38: 叫停也清掉公园路点 (不然下次走路会先拐去旧路点)
+  a.pendingRide = null;
   a.moving = false;
   reportActorPos(a);
   const waiters = a.onArrive;
@@ -3572,16 +3676,28 @@ const _slideProbe = new THREE.Vector3();
  */
 function stepActor(a, dt) {
   if (!a.target) { a.moving = false; return; }
-  const dx = a.target.x - a.pos.x, dz = a.target.z - a.pos.z;
+  // 0.2.38: 游乐园路点队列 —— 先依次走到 via[0], 走到 0.6m 以内就弹掉 (不触发到达回调), 队列空了再直奔 target
+  if (a.via && a.via.length) {
+    const w = a.via[0];
+    if (Math.hypot(w.x - a.pos.x, w.z - a.pos.z) <= 0.6) { a.via.shift(); a._stuck = null; }
+  }
+  const goal = (a.via && a.via.length) ? a.via[0] : a.target;
+  const dx = goal.x - a.pos.x, dz = goal.z - a.pos.z;
   const dist = Math.hypot(dx, dz);
   if (dist <= a.stopDist) {
     a.pos.x = a.target.x; a.pos.z = a.target.z;
     a.target = null; a.moving = false;
+    a.via = [];
     a._stuck = null;
     reportActorPos(a);
     const waiters = a.onArrive;
     a.onArrive = [];
     for (const w of waiters) w(true);
+    if (a.pendingRide) {                    // 0.2.38: 走到上客点 → 坐上设施
+      const rid = a.pendingRide;
+      a.pendingRide = null;
+      mountActor(a, rid);
+    }
     if (a === owner && a.pendingPlace) {
       const place = a.pendingPlace;
       a.pendingPlace = null;
@@ -3613,7 +3729,7 @@ function stepActor(a, dt) {
         pushOutOfObstacles(_slideProbe);
         const mv = Math.hypot(_slideProbe.x - bx, _slideProbe.z - bz);
         if (mv < 0.01) continue;                      // 完全被顶回来 → 换方向
-        const score = -Math.hypot(a.target.x - _slideProbe.x, a.target.z - _slideProbe.z) + mv * 1.5;
+        const score = -Math.hypot(goal.x - _slideProbe.x, goal.z - _slideProbe.z) + mv * 1.5;   // 0.2.38: 走向当前路点 (goal), 不是最终 target
         if (score > bestScore) { bestScore = score; outX = _slideProbe.x; outZ = _slideProbe.z; }
       }
     }
@@ -3628,6 +3744,8 @@ function stepActor(a, dt) {
     a._stuck.x = a.pos.x; a._stuck.z = a.pos.z; a._stuck.t = 0;
   } else if (a._stuck.t > 2.0) {
     a.target = null; a.moving = false; a._stuck = null;
+    a.via = [];                            // 0.2.38: 卡住兜底也清掉公园路点 / 待乘坐
+    a.pendingRide = null;
     reportActorPos(a);
     const waiters = a.onArrive;
     a.onArrive = [];
@@ -3639,6 +3757,11 @@ function stepActor(a, dt) {
 }
 
 function arriveAtPlace(place) {
+  // 0.2.38: 游乐园 (城堡 / 园里的设施) 已经融进小镇同一场景 → 走到就是到了, 不再发 mushroom:open 弹「选一版」覆盖层面板
+  if (place.park) {
+    toast(place.id === 'playground' ? `到${place.name}了 —— 点里面的旋转木马 / 摩天轮 / 过山车可以乘坐` : `到${place.name}了`);
+    return;
+  }
   if (!place.ready) { toast(place.closedText || `${place.name}还没开张`); return; }
   toast(`正在打开${place.name}…`);
   postHost({ type: 'mushroom:open', target: place.target, place: place.id });
@@ -3650,7 +3773,10 @@ function arriveAtPlace(place) {
  *   宿主那边 openTarotRoom() / openCoveWalk() 的语义是「再点一次 = 退出」, 刚开的沙盒会被自己关掉。
  */
 function jumpIntoPlace(place) {
-  if (!place || !place.ready) return;
+  if (!place) return;
+  // 0.2.38: 城堡拱门 (游乐场) 不再跳覆盖层 —— 跟点别的房子一样走进去 (走到园门口就算到)
+  if (place.park) { goPlace(place); return; }
+  if (!place.ready) return;
   if (owner) {
     owner.pendingPlace = null;
     owner.target = null;
@@ -3834,9 +3960,12 @@ async function handleCommand(cmd) {
               && (Math.abs(a.pos.x - x) > 0.05 || Math.abs(a.pos.z - z) > 0.05)) {
               a.pos.set(x, 0, z);
               if (a.sprite) a.sprite.position.set(x, 0, z);
+              a.riding = null;             // 0.2.38: 被宿主挪到别处了 → 不再挂在游乐设施上
             }
             a.moving = false;
             a.pendingPlace = null;
+            a.pendingRide = null;
+            a.via = [];
             a._stuck = null;
           }
           if (wasPresent || a.present) a.sprite.visible = true;
@@ -3846,6 +3975,9 @@ async function handleCommand(cmd) {
           a.target = null;
           a.moving = false;
           a.pendingPlace = null;
+          a.pendingRide = null;
+          a.riding = null;
+          a.via = [];
           a.onArrive = [];
         }
       }
@@ -3887,7 +4019,10 @@ async function handleCommand(cmd) {
       } else {
         return fail('unsupported_target_in_town');   // 小镇没有「格子」, 2D 的 tile 坐标在这儿没意义
       }
-      const r = await walkActorAndWait(a, dest, 20000);
+      // 0.2.38: 游乐园融进来以后, 从镇上一路走到园里最远 80~100m (要绕城堡) → 等待时间按距离放宽;
+      //   封顶 23s: 给宿主那边 25s (猫巡视 petMove) / 15s (默认) 的超时留出余量, 别让小镇先报超时
+      const waitMs = Math.min(23000, Math.max(20000, (Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z) / WALK_SPEED) * 1000 * 1.6 + 6000));
+      const r = await walkActorAndWait(a, dest, waitMs);
       return r.ok ? { ok: true, state: snapshot() } : fail(r.why || 'walk_failed');
     }
     case 'petWander': {
@@ -4110,6 +4245,9 @@ function pickAt(clientX, clientY) {
   if (hits.length && hits[0].object.userData.pet) return { kind: 'pet', n: hits.length };
   const door = findDoorHit(hits);
   if (door) return { kind: 'door', place: door.place, spot: door.spot, n: hits.length };
+  // 0.2.38: 游乐园的设施 (旋转木马 / 摩天轮 / 过山车) —— 点中不可见的代理网格 (ridePick) 就去坐, 优先于房子热区 / 地面
+  const ride = rideHit();
+  if (ride) return { kind: 'ride', rideId: ride, n: hits.length };
   // 0.2.28: 隐形圆柱一个都没穿过 (hits 空) → 地面落点必然在所有 zoneR 圈外, 不用再射整片烘焙网格
   //   (省掉每次点地面 ~15ms, 手机上 ~50ms 的迟滞); 穿过圆柱才拿真几何确认到底点在哪儿。
   if (hits.length) {
@@ -4142,6 +4280,7 @@ function onTap(clientX, clientY) {
   const r = pickAt(clientX, clientY);
   if (r.kind === 'pet') { focusPetChat(); return; }
   if (r.kind === 'door') { jumpIntoPlace(r.place); return; }      // 点门 = 直接跳沙盒
+  if (r.kind === 'ride') { onRideTap(r.rideId); return; }         // 0.2.38: 点游乐设施 = 走过去坐 / 再点一次下车
   if (r.kind === 'place') {
     // 0.2.28: 已经在看这间房的近景 → 再点它一次 = 退回「跟着人」的视角 (以前会重新 goPlace + 重新锁定近景, 像走不出去)
     if (look && look.placeId === r.place.id) { exitLook(); return; }
@@ -4599,6 +4738,9 @@ function envApply() {
   // 雨 / 雪 粒子开关 (晴天两边都 visible=false → 一个 draw call 都不花)
   if (R.rain) { R.rain.pts.visible = rk > 0.01; R.rain.pts.material.opacity = 0.5 * rk; }
   if (R.snow) { R.snow.pts.visible = sk > 0.01; R.snow.pts.material.opacity = 0.95 * sk; }
+
+  // 0.2.38: 游乐园的夜间灯光强度 (园里没有一盏 PointLight —— 只调自发光强度和光晕 sprite 的显隐, 手机不额外背灯)
+  if (park) park.setNightLevel(n);
 }
 
 function envSnap() {
@@ -5252,6 +5394,284 @@ function weatherUiInit() {
   setInterval(weatherUiRefresh, 1500);
 }
 
+// ---------------------------------------------------------------- Lumière 游乐园融合层 (0.2.38)
+//
+// Lumière Park (astra-1) 不再是覆盖层页面, 而是小镇北边同一片草地上的一个园区 (位置见上面的 PARK_Z / PARK_Y / PARK_RECT)。
+//   · 建造: buildPark() 把 astra1-park.js 建好的整座园挂进 scene, 障碍圆折成世界坐标并进 obstacles, 会动的组关投影;
+//   · 走进去 / 出来: 起点或终点落进公园矩形时才走「固定路点 + 可见性图 + Dijkstra」(routeVia),
+//     别的行走一律返回 [], 镇上原来的贪心直走 + 贴墙滑行一点不动;
+//   · 乘坐: 3 件设施用不可见的低模代理网格 (ridePick) 给射线点中 → 走到上客点 → mountActor 坐上去 → updateRiders 每帧跟着座位走;
+//   · 巡视: 园里的设施在 PLACES 里是静态条目 (park:true) → snapshot().places 带出去 → 猫 / 男娃的「去某地」命令就能落到这里。
+
+function parkW(lx, lz) { return new THREE.Vector3(lx, 0, lz + PARK_Z); }
+
+/** 门外 / 门里 (世界坐标): 公园南侧围栏世界 z = PARK_Z + 27.5 = -27.5, 缺口世界 x ∈ [-7.2, 1.2], 拱门本地 (-3, 27.1) */
+const PARK_GATE_OUT = new THREE.Vector3(-3, 0, PARK_Z + 28.9);     // (-3, -26.1) 围栏外 (城堡北侧那条巷道)
+const PARK_GATE_IN = new THREE.Vector3(-3, 0, PARK_Z + 24.6);      // (-3, -30.4) 围栏里
+/**
+ * 游乐园路点 (本地 x, z; 前两个是门外 / 门里) —— 按公园模块实测的障碍圆挑的净空点:
+ *   入口主路 → 旋转木马上客点 (-21, 22.8) / 摩天轮上客点 (-21, 4.0) / 过山车上客点 (5, 21) / 喷泉南 (-3, 5.4),
+ *   加上西侧和东侧大空地的拐点。路点之间「谁能直着走到谁」由 segClear 现算 (不写死边), 设施一挪障碍圆一变路线自动跟着变。
+ */
+const PARK_NODES = [
+  [PARK_GATE_OUT.x, 28.9], [PARK_GATE_IN.x, 24.6],
+  [-3, 19], [0, 22],                                       // 入口里 → 广场北
+  [-16, 23], [-21, 22.8], [-25, 22], [-28, 22],            // 旋转木马上客点 / 西侧
+  [-10, 10], [-15, 4], [-21, 4.0], [-24, 4], [-32, 12],    // 西主路 → 摩天轮上客点
+  [-3, 5.4], [-3, -6],                                     // 喷泉南 / 北
+  [10, 4], [5, 21.0], [8, 21.5], [22, -6],                 // 过山车上客点 / 东侧大空地
+].map(([x, z]) => new THREE.Vector3(x, 0, z + PARK_Z));
+const PARK_ROUTE_MARGIN = 0.3;     // 路点连线离障碍圆至少留 0.3m 净空
+
+/**
+ * 0.2.38: 线段 a→b 是不是一路通畅 (离所有障碍圆都 ≥ r + 0.3)。
+ *   · 两端各缩 0.45m: 人贴着障碍被 pushOut 顶到 r 上时, 起步那一下不该判成「被挡」;
+ *   · 最近点落在端点外 (t≤0 / t≥1) 的障碍在身后 / 前方, 不算挡路 (只管真正横在中间的那些);
+ *   · 端点本身不能在障碍里。
+ */
+function segClear(ax, az, bx, bz) {
+  const dx0 = bx - ax, dz0 = bz - az;
+  const L = Math.hypot(dx0, dz0);
+  if (L < 1e-4) return true;
+  const trim = Math.min(0.45, L * 0.3);
+  ax += (dx0 / L) * trim; az += (dz0 / L) * trim;
+  bx -= (dx0 / L) * trim; bz -= (dz0 / L) * trim;
+  const dx = bx - ax, dz = bz - az;
+  const L2 = dx * dx + dz * dz;
+  for (const o of obstacles) {
+    const t = L2 > 0 ? ((o.x - ax) * dx + (o.z - az) * dz) / L2 : 0;
+    if (t > 0 && t < 1) {
+      const px = ax + dx * t - o.x, pz = az + dz * t - o.z;
+      const rr = o.r + PARK_ROUTE_MARGIN;
+      if (px * px + pz * pz < rr * rr) return false;
+    } else {
+      const ex = (t <= 0 ? ax : bx) - o.x, ez = (t <= 0 ? az : bz) - o.z;
+      if (ex * ex + ez * ez < o.r * o.r) return false;     // 端点在障碍里
+    }
+  }
+  return true;
+}
+
+/**
+ * 0.2.38: 游乐园寻路 —— 起点或终点在公园矩形里时, 在「门外 / 门里 + 园内路点」上跑可见性图 + Dijkstra,
+ *   返回途经路点数组 (不含 from 和最终 target 本身; 调用方把它塞给 actor.via, stepActor 依次走过去)。
+ *   · 起点和终点都不在公园 → [] (调用方保持原来的贪心直走 + 贴墙滑行, 镇上行为一点不变);
+ *   · 从镇上来: 第一站固定是 PARK_GATE_OUT (绕城堡靠 stepActor 贴墙滑行), 再从门外进园;
+ *   · 出园: 末站是 PARK_GATE_OUT (门外), 之后再直接去镇上的 target;
+ *   · 算不出路线: 起点在园里 → [] (保持贪心), 从镇上来 → [GATE_OUT, GATE_IN] (至少先到门口)。
+ */
+function routeVia(from, to) {
+  const fromPark = inParkRect(from.x, from.z), toPark = inParkRect(to.x, to.z);
+  if (!fromPark && !toPark) return [];
+  const n = PARK_NODES.length;
+  const startIdx = [], endIdx = [];
+  if (fromPark) {
+    for (let i = 0; i < n; i++) if (segClear(from.x, from.z, PARK_NODES[i].x, PARK_NODES[i].z)) startIdx.push(i);
+  } else {
+    startIdx.push(0);                      // 从镇上来: 先到门外 (再远也强制走; 绕城堡靠贴墙滑行)
+  }
+  if (toPark) {
+    for (let i = 0; i < n; i++) if (segClear(PARK_NODES[i].x, PARK_NODES[i].z, to.x, to.z)) endIdx.push(i);
+  } else {
+    endIdx.push(0);                        // 出园: 先到门外, 再直接去镇上的终点
+  }
+  // 路点只有 19 个, 邻接每条现算 (最多 ~350 次线段检查, 只在起点 / 终点在公园时算一次)
+  const dist = new Array(n).fill(Infinity), prev = new Array(n).fill(-1), done = new Array(n).fill(false);
+  for (const i of startIdx) dist[i] = 0;
+  for (;;) {
+    let u = -1, best = Infinity;
+    for (let i = 0; i < n; i++) if (!done[i] && dist[i] < best) { best = dist[i]; u = i; }
+    if (u < 0) break;
+    done[u] = true;
+    for (let v = 0; v < n; v++) {
+      if (done[v] || v === u) continue;
+      if (!segClear(PARK_NODES[u].x, PARK_NODES[u].z, PARK_NODES[v].x, PARK_NODES[v].z)) continue;
+      const d = dist[u] + Math.hypot(PARK_NODES[u].x - PARK_NODES[v].x, PARK_NODES[u].z - PARK_NODES[v].z);
+      if (d < dist[v]) { dist[v] = d; prev[v] = u; }
+    }
+  }
+  let end = -1, endD = Infinity;
+  for (const i of endIdx) if (dist[i] < endD) { endD = dist[i]; end = i; }
+  if (end < 0 || !Number.isFinite(endD)) return fromPark ? [] : [PARK_GATE_OUT.clone(), PARK_GATE_IN.clone()];
+  const path = [];
+  for (let cur = end; cur >= 0; cur = prev[cur]) path.unshift(PARK_NODES[cur].clone());
+  return path;
+}
+
+// ---- 乘坐 (旋转木马 / 摩天轮 / 过山车) ----
+
+/**
+ * 三件能坐的设施: 上客点 board = 公园本地 (x, z) —— 跟 PLACES 里那几条的 ax/az (世界) 是同一个点, 也跟路点一致。
+ *   (上客点都是实测净空 ≥0.8m 的位置; 点设施 → 走到这里 → 坐上离上客点最近的那个座位)
+ */
+const PARK_RIDES = {
+  carousel: { name: '旋转木马', board: [-21, 22.8] },
+  ferris: { name: '摩天轮', board: [-21, 4.0] },
+  coaster: { name: '过山车', board: [5, 21.0] },
+};
+function rideBoardWorld(rideId) {
+  const rd = PARK_RIDES[rideId];
+  return rd ? { x: rd.board[0], z: rd.board[1] + PARK_Z } : null;
+}
+
+/** 不可见的乘坐代理网格 (Raycaster 不看 visible → 点中它们 = 点中设施; 低模 + 隐藏, 不花 draw call) */
+let ridePick = [];
+function buildRidePicks() {
+  const grp = new THREE.Group();
+  grp.name = 'ridePick';
+  park.root.add(grp);
+  const mat0 = new THREE.MeshBasicMaterial({ visible: false });
+  const add = (id, geo, x, y, z) => {
+    const m = new THREE.Mesh(geo, mat0);
+    m.position.set(x, y, z);
+    m.userData.rideId = id;
+    m.visible = false;
+    grp.add(m);
+    ridePick.push(m);
+  };
+  // 摩天轮: 竖着的大圆环 + 小圆环 + 轮毂 (中间掏空 → 不会把环后面的地面误判成点中摩天轮)
+  add('ferris', new THREE.TorusGeometry(12.2, 1.5, 8, 30), -21, 17.6, -9);
+  add('ferris', new THREE.TorusGeometry(6.2, 1.5, 8, 20), -21, 17.6, -9);
+  add('ferris', new THREE.SphereGeometry(3.0, 10, 8), -21, 17.6, -9);
+  // 旋转木马: 一根竖圆柱 (底座 → 顶篷, 半径 6.9 ≈ 顶篷 7.15)
+  add('carousel', new THREE.CylinderGeometry(6.9, 6.9, 9.4, 20), -21, 4.8, 13);
+  // 过山车: 沿轨道每 1/56 放一个小球 (包住轨道 + 车厢) + 站台棚一个盒子
+  const pts = 56, sph = new THREE.SphereGeometry(1.7, 6, 4);
+  for (let i = 0; i < pts; i++) {
+    const p = park.coasterCurve.getPointAt(i / pts);
+    add('coaster', sph, p.x, p.y, p.z);
+  }
+  add('coaster', new THREE.BoxGeometry(8.8, 3.6, 4.0), 5, 4.9, 15.8);
+}
+
+/** 这一次点击的射线打中了哪件游乐设施的代理网格 (没打中 → null) */
+function rideHit() {
+  if (!ridePick.length) return null;
+  const occ = raycaster.intersectObjects(ridePick, false);
+  return occ.length ? occ[0].object.userData.rideId : null;
+}
+
+/** 世界坐标 → 座位 (sprite 脚底的位置, 世界坐标); 公式跟公园模块 updateAnimation 的转动一致 */
+const _rideV = new THREE.Vector3(), _rideOff = new THREE.Vector3();
+function rideSeatWorld(a, out) {
+  const r = a.riding;
+  if (!r || !park) return out.set(a.pos.x, 0, a.pos.z);
+  const ang = park.angles, TAU = Math.PI * 2;
+  if (r.rideId === 'carousel') {
+    const s = park.seats.carousel, a0 = (r.seat * TAU) / s.n - ang.carousel;      // 木马: a = seat*Δ − θ (绕 y 正转)
+    out.set(s.x + s.r * Math.cos(a0),
+      s.y + s.horseY + s.bob * Math.sin(elapsed * s.bobSpeed + (r.seat * TAU) / s.n) + s.lift,
+      s.z + s.r * Math.sin(a0));
+  } else if (r.rideId === 'ferris') {
+    const s = park.seats.wheel, a0 = (r.seat * TAU) / s.n + ang.wheel;           // 吊舱: a = seat*Δ + θ (绕 z 正转), 舱在 z = s.z 的轮面上
+    out.set(s.x + s.r * Math.cos(a0), s.y + s.r * Math.sin(a0) + s.lift, s.z);
+  } else {
+    const s = park.seats.coaster, car = park.cars[r.seat % park.cars.length];   // 过山车: 车厢位置 + 车厢朝向里的座位偏移 (lift 上 / 0.45 前)
+    _rideOff.set(0, s.lift, 0.45).applyQuaternion(car.quaternion);
+    out.copy(car.position).add(_rideOff);
+  }
+  out.y += PARK_Y; out.z += PARK_Z;
+  return out;
+}
+
+/** 0.2.38: 坐上设施 —— 选离上客点最近的座位 (木马 8 匹 / 吊舱 12 个 / 过山车坐中间那节 cars[1]) */
+function mountActor(a, rideId) {
+  if (!park || !a || !PARK_RIDES[rideId]) return false;
+  let seat = 1;
+  if (rideId === 'carousel') {
+    const n = park.seats.carousel.n, step = (Math.PI * 2) / n;
+    seat = ((Math.round((Math.PI / 2 + park.angles.carousel) / step) % n) + n) % n;   // 座位角 a = seat*step − θ ≈ π/2 (最靠南 = 上客点)
+  } else if (rideId === 'ferris') {
+    const n = park.seats.wheel.n, step = (Math.PI * 2) / n;
+    seat = ((Math.round((-Math.PI / 2 - park.angles.wheel) / step) % n) + n) % n;    // 座位角 a = seat*step + θ ≈ −π/2 (最底下)
+  }
+  a.riding = { rideId, seat };
+  a.target = null; a.via = []; a.moving = false; a._stuck = null;
+  a.pendingPlace = null; a.pendingRide = null; a.onArrive = [];
+  if (a === owner) exitLook();
+  const p = rideSeatWorld(a, _rideV);        // 立刻摆上去 (同一帧别闪一下)
+  a.pos.x = p.x; a.pos.z = p.z;
+  a.sprite.position.copy(p);
+  reportActorPos(a);
+  return true;
+}
+
+/** 0.2.38: 下车 —— 回到这件设施的上客点 (世界坐标) + 推出障碍 */
+function dismountActor(a) {
+  if (!a || !a.riding) return false;
+  const b = rideBoardWorld(a.riding.rideId);
+  a.riding = null;
+  if (b) {
+    a.pos.x = b.x; a.pos.z = b.z;
+    pushOutOfObstacles(a.pos);
+    a.sprite.position.set(a.pos.x, 0, a.pos.z);
+    reportActorPos(a);
+  }
+  return true;
+}
+
+/** 0.2.38: 每帧把坐在设施上的角色摆到座位上 (park.update 之后调; 同时同步 a.pos 的 x/z → 气泡 / 上报都用它) */
+function updateRiders() {
+  for (const a of actors) {
+    if (!a.riding) continue;
+    // 主人 (owner) 没有 present 标记 (一直算在镇上); 只有猫 / 男娃被宿主收回屋里 (present:false) 才下车
+    if (a !== owner && !a.present) { a.riding = null; continue; }
+    const p = rideSeatWorld(a, _rideV);
+    a.pos.x = p.x; a.pos.z = p.z;
+    a.sprite.position.copy(p);
+  }
+}
+
+/** 点中设施 / 被叫去坐: 走到这件设施的上客点, 到了自动坐上去 (stepActor → mountActor) */
+function rideTo(a, rideId) {
+  const rd = PARK_RIDES[rideId];
+  if (!a || !rd || (a !== owner && !a.present)) return;
+  dismountActor(a);                  // 已经在别的设施上 → 先下来
+  exitLook();
+  const b = rideBoardWorld(rideId);
+  const t = new THREE.Vector3(b.x, 0, b.z);
+  pushOutOfObstacles(t);
+  if (Math.hypot(t.x - a.pos.x, t.z - a.pos.z) <= 0.3) {   // 就站在上客点上 → 直接坐
+    a.target = null; a.via = []; a.moving = false; a._stuck = null;
+    mountActor(a, rideId);
+    return;
+  }
+  a.target = t;
+  a.via = routeVia(a.pos, t);
+  a.stopDist = 0.2;
+  a.pendingPlace = null;
+  a.pendingRide = rideId;
+  a.onArrive = [];
+  toast('去坐' + rd.name + '…');
+}
+
+function onRideTap(rideId) {
+  if (!owner || !PARK_RIDES[rideId]) return;
+  if (owner.riding && owner.riding.rideId === rideId) {    // 已经在坐这件 → 再点一下 = 下车
+    dismountActor(owner);
+    toast('从' + PARK_RIDES[rideId].name + '下来啦');
+    return;
+  }
+  rideTo(owner, rideId);
+}
+
+/** 0.2.38: 把 Lumière 游乐园建出来挂进小镇 (start() 里 buildHomeSwing() 之后、envInit() 之前调一次) */
+function buildPark() {
+  park = buildAstraPark();
+  park.root.position.set(0, PARK_Y, PARK_Z);
+  scene.add(park.root);
+  // 障碍圆折成世界坐标并进小镇的 obstacles (本地 z + PARK_Z) → 走路的 pushOutOfObstacles / 寻路 segClear 共用同一份
+  for (const o of park.obstacles) obstacles.push({ x: o.x, z: o.z + PARK_Z, r: o.r });
+  // 会动的组不投影: 太阳阴影只烘一次 (shadowMap.autoUpdate=false), 组动了就会在草地上留一块不动的假影子
+  const moving = [park.wheel, park.carousel, ...park.gondolas, ...park.cars,
+    ...park.horses.map((h) => h.object), ...park.walkers.map((w) => w.object)];
+  for (const g of moving) g.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+  buildRidePicks();
+  // 点拱门 / 点城堡 = 走到游乐园里去 (不再弹「选一版」覆盖层面板): 游乐场的落点挪到园里入口内侧, 不再锁近景
+  const pg = places.find((p) => p.id === 'playground');
+  if (pg) { pg.park = true; pg.approach.copy(parkW(-3, 22.8)); pg.look = null; }
+  park.setNightLevel(Math.max(0, 1 - 2 * env.dayK));
+}
 // ---------------------------------------------------------------- 启动
 
 const clock = new THREE.Clock();
@@ -5346,6 +5766,7 @@ function frame() {
   elapsed += dt;
   for (const a of actors) stepActor(a, dt);
   for (const a of actors) animateActor(a, dt);
+  if (park) { park.update(elapsed); updateRiders(); }   // 0.2.38: 游乐园动画 (同一套 elapsed) + 乘坐中的角色跟着座位走
   updateFlow(dt, elapsed);
   // 0.2.18: 昼夜 + 天气 (收起来只跑逻辑时跳过 —— 看不到, 省 CPU; 摆回用户面前第一帧再追上)
   if (!hostHidden) { envUpdate(dt); envUpdateFall(dt, elapsed); }
@@ -5374,6 +5795,8 @@ async function start() {
   buildGround();
   buildRoads();
   for (const p of PLACES) {
+    // 0.2.38: 游乐园里的设施 (park:true) 不是房子: 只登记成一个「地方」(AI 巡视 / 寻路的落点), 不建房
+    if (p.park) { places.push({ ...p, approach: new THREE.Vector3(p.ax, 0, p.az), look: null, zoneR: 0 }); continue; }
     const { approach, look, zoneR } = buildPlace(p);
     places.push({ ...p, approach, look, zoneR });
   }
@@ -5381,6 +5804,7 @@ async function start() {
   buildProps();
   bakeAll();
   buildHomeSwing();               // 0.2.30: 院落花藤秋千 (独立 3 个 draw call, 不进烘焙; 必须在 envInit 之前, 灯笼要跟着入夜亮)
+  buildPark();                    // 0.2.38: Lumière 游乐园 (astra-1) 融进小镇北边同一场景 (障碍 / 乘坐代理 / 夜间灯光都在这里面接好)
   envInit();                      // 0.2.18: 昼夜 + 天气 —— 先摆到"现在"该有的样子 (跟花园小屋同一个钟)
   weatherUiInit();                // 0.2.23: 右上角「天气地点」按钮 + 城市面板 (成都看不到雪 → 手动选雪城)
 
@@ -5413,6 +5837,10 @@ window.__town = {
   /** 2026-12-29: 探针/调试用 —— 猫的点击热点 (跟着猫走, 要能看到它在不在这) */
   get petZone() { return petZone; },
   walkTo, goPlace, toast, showBubble,
+  /** 0.2.38: 游乐园 —— 模块实例 / 乘坐代理 / 上客点表 / 寻路 (探针用; 也方便调) */
+  get park() { return park; },
+  get ridePick() { return ridePick; },
+  PARK_RIDES, routeVia, mountActor, dismountActor,
   /** 探针用: 点猫那个动作 (输入框预填 @名字) */
   focusPetChat,
   /** 探针用: 手动停 / 恢复渲染循环 (跟「被沙盒盖住」走的是同一对函数) */
@@ -5448,7 +5876,12 @@ window.__town = {
       /** 现在是不是「近景看某间房」(点房子 → 门脸近景), 没在近景就是 null */
       lookingAt: look ? look.placeId : null,
       cam: { yaw: +view.yaw.toFixed(3), pitch: +view.pitch.toFixed(3), dist: +view.dist.toFixed(2) },
-      owner: owner ? { x: owner.pos.x, z: owner.pos.z, moving: owner.moving, dir: owner.dir } : null,
+      owner: owner ? {
+        x: owner.pos.x, z: owner.pos.z, moving: owner.moving, dir: owner.dir,
+        // 0.2.38: 游乐园 —— 正走去哪件设施 (pendingRide) / 正坐在哪件设施上 (riding) / 还剩几个路点 (via)
+        pendingRide: owner.pendingRide, via: owner.via ? owner.via.length : 0,
+        riding: owner.riding ? { rideId: owner.riding.rideId, seat: owner.riding.seat } : null,
+      } : null,
       /** 女娃脚底下是不是奶油路 (不是草地) —— 用户 2026-12-28: 「一点开就要站在路面上」 */
       ownerOnRoad: owner ? (Math.hypot(owner.pos.x, owner.pos.z) <= PLAZA_R
         || distToPaths(owner.pos.x, owner.pos.z) <= ROAD_W / 2) : false,
@@ -5456,6 +5889,8 @@ window.__town = {
         role: a.role, x: a.pos.x, z: a.pos.z, moving: a.moving, dir: a.dir,
         // 2026-12-29: 在不在镇上 + 画没画 (「一个世界一个坐标」的现场证据)
         present: a.present, visible: a.sprite.visible,
+        y: a.riding ? +a.sprite.position.y.toFixed(2) : 0,
+        riding: a.riding ? a.riding.rideId : null,
       })),
       /**
        * 2026-12-29: 宿主把小镇【收起来】了 (用户离开了, 但场景留着给 AI 用)。
@@ -5468,7 +5903,7 @@ window.__town = {
       renderPaused: !!hostHidden,
       /** 真正【画】了多少帧 (Three.js 的计数) —— 收起来时它【不动】, 而 frames 照走 */
       renderFrames: renderer.info.render.frame,
-      places: places.map((p) => ({ id: p.id, name: p.name, ready: p.ready, kind: p.kind, ax: p.approach.x, az: p.approach.z })),
+      places: places.map((p) => ({ id: p.id, name: p.name, ready: p.ready, kind: p.kind, x: p.x, z: p.z, ax: p.approach.x, az: p.approach.z, park: !!p.park })),
       /** 房门热点 (2026-12-28, 0.2.9): 只有开了张的店有; x/y/z = 门热点世界中心, nx/nz = 门朝外的方向 */
       doors: Object.entries(doorSpots).map(([id, s]) => ({
         id, x: s.x, y: s.y, z: s.z, nx: Math.sin(s.yaw), nz: Math.cos(s.yaw),
@@ -5480,6 +5915,12 @@ window.__town = {
       triangles: renderer.info.render.triangles,
       /** 0.2.30: 院落花藤秋千 (位置 / 顶高 / 座高 / 三角数 / 坐下锚点世界坐标); 没建出来 = null */
       swing: swingInfo,
+      /** 0.2.38: 游乐园 (融进小镇的 Lumière Park) —— 障碍圆数 / 设施转角 / 谁正坐在哪件设施上; 没建出来 = null */
+      park: park ? {
+        x: 0, y: PARK_Y, z: PARK_Z, obstacleCount: park.obstacles.length,
+        angles: { wheel: +park.angles.wheel.toFixed(3), carousel: +park.angles.carousel.toFixed(3) },
+        riders: actors.filter((a) => a.riding).map((a) => ({ role: a.role, rideId: a.riding.rideId, seat: a.riding.seat })),
+      } : null,
       /** 0.2.18: 当前昼夜 / 天气 (hour 小时, day 1=白天 0=夜, weather sunny/rain/snow) */
       env: envState(),
       /** 渲染了多少帧 (探针用: 停了就冻结) */
@@ -5498,6 +5939,7 @@ window.__town = {
     const r = pickAt(clientX, clientY);
     if (r.kind === 'pet' || r.kind === 'none') return { kind: r.kind, n: r.n || 0 };
     if (r.kind === 'door') return { kind: 'door', placeId: r.place.id, n: r.n };
+    if (r.kind === 'ride') return { kind: 'ride', rideId: r.rideId, n: r.n };
     if (r.kind === 'place') return { kind: 'place', placeId: r.place.id, n: r.n };
     return { kind: 'ground', x: r.x, z: r.z };
   },

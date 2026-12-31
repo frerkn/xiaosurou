@@ -1339,7 +1339,12 @@
     { id: 'adventure', name: '冒险馆' },
     { id: 'candy', name: '糖果屋' },
     { id: 'candytree', name: '糖果树屋' },
-    { id: 'playground', name: '游乐场' }
+    { id: 'playground', name: '游乐场' },
+    // 0.2.452.0 (2026-12-31): Lumière 游乐园融进小镇 (town.js 0.2.38) —— 园里 4 个地方 (旋转木马 / 摩天轮 / 过山车 / 喷泉)
+    { id: 'carousel', name: '旋转木马' },
+    { id: 'ferris', name: '摩天轮' },
+    { id: 'coaster', name: '过山车' },
+    { id: 'fountain', name: '喷泉' }
   ];
 
   /**
@@ -2372,7 +2377,12 @@
     //     所以这里给树屋单独的叫法「糖果树屋 / 树屋」, 别跟糖果屋抢词。
     { id: 'candytree', name: '糖果树屋', words: ['糖果树屋', '树屋', '糖果树'] },
     { id: 'candy', name: '糖果屋', words: ['糖果屋', '糖果'] },
-    { id: 'playground', name: '游乐场', words: ['游乐场', '乐园', '城堡'] }
+    { id: 'playground', name: '游乐场', words: ['游乐场', '游乐园', '乐园', '城堡'] },
+    // 0.2.452.0: Lumière 游乐园里的设施 / 喷泉 (id 跟 town.js PLACES 的 park 条目 + TOWN_PLACES_STATIC 对得上)
+    { id: 'carousel', name: '旋转木马', words: ['旋转木马', '木马'] },
+    { id: 'ferris', name: '摩天轮', words: ['摩天轮'] },
+    { id: 'coaster', name: '过山车', words: ['过山车'] },
+    { id: 'fountain', name: '喷泉', words: ['喷泉', '许愿池'] }
   ];
 
   /**
