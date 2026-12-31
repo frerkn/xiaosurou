@@ -82,7 +82,7 @@
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
 
-const VERSION = '0.2.28';
+const VERSION = '0.2.29';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -598,17 +598,21 @@ const chatInput = document.getElementById('chat-input');
 const chatSend = document.getElementById('chat-send');
 const CHAT_PLACEHOLDER = '跟他说点什么…';
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 // 2026-12-28 降负 ③ (用户: 「手机上像素比上限 2 → 1.5 (省约 44% 像素)」):
 //   手机 dpr 3 → 上限 2 时画布 780×1688; 上限 1.5 时 585×1266 → 像素量约少 44%。
 //   桌面显示器 dpr 一般 ≤2, 卡到 1.5 会明显发糊 → 桌面保留 2。
 //   判据: 主指针是「粗的」(触屏) 或者有触点; 无头探针是鼠标 → 走桌面那支 (2)。
+// 0.2.29 (用户 2026-12-31 iPhone 11「频繁缩放旋转看小屋就闪退, 不频繁就只是卡顿」): 判据挪到 renderer 之前,
+//   因为 MSAA 要在 new WebGLRenderer 的时候就定 (创建后再改没用)。
 const TOUCH_ONLY = (() => {
   try {
     if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
   } catch (e) { /* noop */ }
   return (navigator.maxTouchPoints || 0) > 0;
 })();
+// 0.2.29: 手机关 MSAA。dpr 2.625 的物理像素下锯齿本来就不明显, 而 4x MSAA 在白屏/大面积填充上
+//   要多占一整套多重采样缓冲 (带宽 + 显存), 是「缩放旋转时整屏重绘」最容易顶不住的一项。
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !TOUCH_ONLY, powerPreference: 'high-performance' });
 const PIXEL_RATIO_CAP = TOUCH_ONLY ? 1.5 : 2;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_CAP));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -629,7 +633,10 @@ sun.position.set(22, 40, 26);
 sun.castShadow = true;
 // 0.2.25: 房子退到 x = -32、走路半径放到 50 → 阴影相机 ±32 → ±48 (不放大就会把新家切在阴影图外面, 影子没了);
 //   mapSize 1024 → 2048: 原来 16 像素/米 → 现在 21 像素/米, 范围变大反而更细
-sun.shadow.mapSize.set(2048, 2048);
+// 0.2.29: 手机【只降贴图分辨率, 不缩范围】(相机 ±48 必须保留, 不然新家掉出阴影图);
+//   2048² 深度图 + PCFSoft(9 次采样) 在手机上是每帧每像素的固定开销 → 手机降到 1024²
+//   (10.7 像素/米, 隔着几米看阴影边缘略软, 白天几乎看不出来), 桌面仍 2048²。
+sun.shadow.mapSize.set(TOUCH_ONLY ? 1024 : 2048, TOUCH_ONLY ? 1024 : 2048);
 sun.shadow.camera.left = -48; sun.shadow.camera.right = 48;
 sun.shadow.camera.top = 48; sun.shadow.camera.bottom = -48;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 130;
@@ -1741,13 +1748,34 @@ function homeNormalFromImage(img, S = 512) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+/** 0.2.29: 手机上把贴图缩到 max 像素 (换掉 t.image → GPU 按新尺寸上传, 显存按 4 倍省) */
+function shrinkTexImage(t, max) {
+  const img = t.image;
+  if (!img || !img.width || img.width <= max) return false;
+  const w = max, h = Math.max(1, Math.round(img.height * max / img.width));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(img, 0, 0, w, h);
+  t.image = c;
+  t.needsUpdate = true;
+  return true;
+}
 const homeTexCache = {};
 function homeTex(name) {
   let e = homeTexCache[name];
   if (e) return e;
   e = homeTexCache[name] = { tex: null, nrm: null, users: [], ready: false };
   e.tex = new THREE.TextureLoader().load('./tex/' + name + '.webp', (t) => {
-    try { e.nrm = homeNormalFromImage(t.image, 512); } catch (err) { e.nrm = null; }
+    try {
+      /**
+       * 0.2.29 手机降负 (用户 2026-12-31 iPhone 11:「频繁缩放旋转看小屋就闪退, 不频繁就只是卡顿」)
+       *   这 9 张 webp 全是 1024²(有一张 1536×1024), 在 412pt 宽的手机屏上一张要铺 6.3 米墙 →
+       *   每米 162 像素, 而屏幕实际只需要约 25 像素/米, 多出 6 倍纯属白烧显存。
+       *   9 张合计 10 MP ≈ 51 MB, 降到 512² 后 ≈ 13 MB。iPhone 11 (4GB) 上这就是「缩放旋转 = 整屏重绘
+       *   → 显存不够 → 被系统杀掉」的根源, 而桌面保留原图 (大屏近看确实能看出差别)。
+       */
+      if (TOUCH_ONLY) shrinkTexImage(t, 512);
+      e.nrm = homeNormalFromImage(t.image, TOUCH_ONLY ? 256 : 512);
+    } catch (err) { e.nrm = null; }
     e.ready = true;
     for (const m of e.users) {
       if (e.nrm) { m.normalMap = e.nrm; m.needsUpdate = true; }
@@ -3293,6 +3321,22 @@ function stopActor(a, why = 'stopped') {
   for (const w of waiters) w(false, why);
 }
 
+// 0.2.29: 贴墙滑行用的临时对象 (别每帧 new —— 手机上 GC 会卡)
+const _slideProbe = new THREE.Vector3();
+
+/**
+ * 0.2.29 走路防卡死 (用户 2026-12-31: 「走几步就开始有的道路不能走了, 退出去再进来又能走了」)
+ *
+ *   病根: pushOutOfObstacles 是【单遍顺序推】(见 3208 行), 障碍圆一多就会形成「凹兜」——
+ *     人走进去之后, 每帧朝目标走一步又被推回来, 位置永远不变, 但 dist 永远 > stopDist,
+ *     → 永远卡在「走路中」。而点地面走的 walkTo() 没有超时, 所以这一卡就是永久,
+ *     只有退出小镇重新进来 (重生到出生点) 才恢复。
+ *
+ *   两条对策:
+ *     ① 贴墙滑行: 被顶回来时, 沿切线方向 ±34°/63°/89° 试走, 挑「走得动 + 更接近目标」的那个
+ *        —— 大多数凹兜能自己蹭过去 (真机实测从「永远卡住」变「绕着走」)
+ *     ② 卡住兜底: 1.6 秒还挪不动 → 停下来 + 提示 (宁可明确失败, 也别让用户以为整个镇子坏了)
+ */
 function stepActor(a, dt) {
   if (!a.target) { a.moving = false; return; }
   const dx = a.target.x - a.pos.x, dz = a.target.z - a.pos.z;
@@ -3300,6 +3344,7 @@ function stepActor(a, dt) {
   if (dist <= a.stopDist) {
     a.pos.x = a.target.x; a.pos.z = a.target.z;
     a.target = null; a.moving = false;
+    a._stuck = null;
     const waiters = a.onArrive;
     a.onArrive = [];
     for (const w of waiters) w(true);
@@ -3311,10 +3356,50 @@ function stepActor(a, dt) {
     return;
   }
   const step = Math.min(dist, WALK_SPEED * dt);
-  a.vel.x = dx / dist; a.vel.z = dz / dist;
-  a.pos.x += a.vel.x * step;
-  a.pos.z += a.vel.z * step;
+  const ux = dx / dist, uz = dz / dist;
+  const px = a.pos.x, pz = a.pos.z;
+  a.vel.x = ux; a.vel.z = uz;                       // 朝向永远朝目标 (贴墙侧身走时也别面向墙)
+  a.pos.x += ux * step;
+  a.pos.z += uz * step;
   pushOutOfObstacles(a.pos);
+  let adv = Math.hypot(a.pos.x - px, a.pos.z - pz);
+
+  // ---- ① 贴墙滑行 ----
+  //   ⚠️ 判据不能看「推回来的位移够不够大」: 贴着圆走时 pushOut 必然把每步压扁,
+  //     拿 step * 0.6 当阈值会把「正常贴墙滑行」误判成「走不动」(实测剩 1.4m 就卡死)。
+  //     改成「这个方向完全没挪」才换方向, 然后按「离目标近 + 走得动」打分挑一个。
+  if (adv < step * 0.55) {
+    const bx = a.pos.x, bz = a.pos.z;                 // 被障碍顶到的位置
+    let bestScore = -Infinity, outX = bx, outZ = bz;
+    for (const sgn of [1, -1]) {
+      for (const ang of [0.5, 0.95, 1.4, 1.9]) {
+        const c = Math.cos(sgn * ang), s = Math.sin(sgn * ang);
+        const tx = ux * c - uz * s, tz = ux * s + uz * c;
+        _slideProbe.set(bx + tx * step * 2.5, 0, bz + tz * step * 2.5);   // 探远一点, 压扁了也量得出来
+        pushOutOfObstacles(_slideProbe);
+        const mv = Math.hypot(_slideProbe.x - bx, _slideProbe.z - bz);
+        if (mv < 0.01) continue;                      // 完全被顶回来 → 换方向
+        const score = -Math.hypot(a.target.x - _slideProbe.x, a.target.z - _slideProbe.z) + mv * 1.5;
+        if (score > bestScore) { bestScore = score; outX = _slideProbe.x; outZ = _slideProbe.z; }
+      }
+    }
+    if (outX !== bx || outZ !== bz) { a.pos.x = outX; a.pos.z = outZ; adv = Math.hypot(a.pos.x - px, a.pos.z - pz); }
+  }
+
+  // ---- ② 卡住兜底: 只看「位置有没有在动」, 不看「有没有更接近目标」 ----
+  //   绕喷泉 / 绕房子时本来就会先远离目标, 按「没更接近」判死会把正常绕路杀掉。
+  if (!a._stuck) a._stuck = { x: a.pos.x, z: a.pos.z, t: 0 };
+  a._stuck.t += dt;
+  if (Math.hypot(a.pos.x - a._stuck.x, a.pos.z - a._stuck.z) > 0.7) {
+    a._stuck.x = a.pos.x; a._stuck.z = a.pos.z; a._stuck.t = 0;
+  } else if (a._stuck.t > 2.0) {
+    a.target = null; a.moving = false; a._stuck = null;
+    const waiters = a.onArrive;
+    a.onArrive = [];
+    for (const w of waiters) w(false, 'stuck');
+    if (a === owner) toast('那边过不去，点旁边空一点的地方');
+    return;
+  }
   a.moving = true;
 }
 
