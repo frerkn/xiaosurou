@@ -6696,7 +6696,14 @@
 //   HOME.yard z1 24.2→28.6), 0.2.32 的花团/抱枕/木料改动全部回退 (花又变回原来的花片)。
 //   ?v= bump: mushroom-town/index.html 里 town.js?v=0.2.32→0.2.33。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.447.0';
+// v0.2.448.0 (2026-12-31): 蘑菇小镇新家外观 (手机 AI 改的, 由电脑端合并进 0.2.33 → town.js 0.2.34)。
+//   · 删掉全部蜂蜜滴 (檐口 / 山尖 / 烟囱挂滴)、阳台两侧石壁柱、门廊陶盆与花箱、栏杆花箱、藤蔓、墙脚花丛;
+//   · 左翼正面改 二层两个小拱窗 + 一层两个大拱窗; 左/右侧 阁楼小窗 + 二楼三窗 + 一层三窗;
+//     背面 一层三窗; 屋檐侧板法线参数修正; 老虎窗花箱删掉。
+//   · ⚠️ 手机那份是 0.2.29 的底 (没有秋千) → 用 git merge-file 三方合并到 0.2.33: 秋千 / 位置移动都保留。
+//   ?v= bump: mushroom-town/index.html 里 town.js?v=0.2.33→0.2.34。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first)。
+const CACHE_VERSION = 'v0.2.448.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
