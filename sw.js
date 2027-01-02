@@ -6789,7 +6789,98 @@
 //     竖屏 0.78/0.92 → 0.44/0.95; 月亮共用同一条弧线。
 //   · ?v= bump: 沙盒 mushroom-town/index.html 里 town.js?v=0.2.41→0.2.42。
 //   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= 走 cache-first, town.js 在预缓存清单里。
-const CACHE_VERSION = 'v0.2.455.0';
+// v0.2.456.0 (2027-01-02): 蘑菇小镇新家换模型 —— 「糖糖的蜂蜜华夫小屋」(薄荷绿墙 + 饼干/华夫屋顶的两层小屋 + 自带整座院子: 围栏/院门/秋千/锦鲤池/六人长桌/炭烤炉/绣球花境/串灯) (town.js 0.2.42→0.2.43)。
+//   · 用户: 「先把旧的『新家房子 + 旁边的秋千』暂时隐藏但不删除, 再把蜂蜜华夫小屋放到原来的小屋位置; 要融入蘑菇小镇, 角色能自行走进去, 不要它原自带的操作按钮」。
+//   · town.js 0.2.43: 模型 models/honey-house.glb (16MB, 444k 三角) 由新模块 honey-house.js (?v=2) 自己拆 glb (不引 GLTFLoader) → 66 个网格并成 2 个几何体
+//     (不透明 + 窗格) = 2 个 draw call; 节点 extras (原查看器的坐下/躺下交互点) 全丢掉, 查看器按钮一个都不接。模型不进烘焙 (bakeAll 之后单独挂 scene,
+//     castShadow/receiveShadow 照旧, 启动时一起进那张只烘一次的阴影图); MeshStandardMaterial + 顶点色 → 昼夜/天气/雾/影子跟镇上同一套。
+//     · 窗格入夜亮暖灯: 导出时「窗玻璃」材质没被任何网格引用 (窗格跟墙混在不透明堆里) → honey-house.js 按顶点色 (浅金黄 fff6a5 / ffcf68, 只有窗格用)
+//       把 2496 个窗格三角拆进第二桶, 套「白天金黄、入夜自发光」的 MeshStandardMaterial, emissiveIntensity 由 envApply 按 bakedMats.glow 驱动 (跟镇上窗面同步)。
+//   · 旧华夫洋楼 (buildHomeHouse) + 院落秋千 (buildHomeSwing) + 二楼阳台月季 (buildBalconyRoses) 隐藏不删: town.js 里 HOME_OLD = true 就整套恢复
+//     (旧代码/旧障碍/旧机位都在); 新模型加载失败也自动回退旧房子。新家地点仍叫「新家」, 热区圆柱/近景机位/地面落点判定都还以 HOME.x/z (-32, 16.3) 为准。
+//   · 摆放: 组在 (-27.92, 0, 16.3), yaw = π/2 (正面/院门朝主路), 缩放 0.8 → 房体中心正好落在旧房子那块, 院子世界范围 x[-39.3,-16.5] z[7.0,25.6]。
+//     点击: 444k 三角不进 solidExtras 射线 → 另放 12 面隐形代理盒 (pickPlace='home') 当「看得见的房子」。门口站位 approach 在本地 z=3.25 (世界 -25.32, 16.3)。
+//   · 障碍: HONEY_OBSTACLES (本地坐标, 按组变换转世界) 共 118 颗: 房体 7×6 / 两侧花境 2×12 / 前围栏门洞两侧各 11 (间距 0.9 半径 0.8, 相邻圆重叠 0.56 世界米) / 后围栏 3 / 秋千·锦鲤池·长桌 3;
+//     中间留直路 (院门 |本地 x|<1.0 → 前院 → 门廊台阶前), 点新家 → 近景推近 + 女娃沿石板路穿过院门走到门口站住。镇上石板路 HOME.path 缩短到院门口;
+//     新家预留地 HOME.yard (x -39.7~-16.0, z 6.7~25.9) / 门前通道 HOME.walk (x -18.0~-1.5) 按新院子改 → 随机花草/棒棒糖/奶油花边让开。
+//   · 走路 (探针抓到两个老毛病, 顺手修了):
+//     ① 低帧率穿墙/穿围栏: WALK_SPEED 5.0 × dt 夹 0.2 = 一步最 1.0 米, 径向推挤一旦落脚越过小圆圆心就把人推到圆心【另一侧】 → 从北边斜着走向新家会从围栏圆之间挤过去。
+//        改成 stepActor 用 sweepOutOfObstacles 按 0.2 米细分小步走、每小步推一次 (60fps 一步 0.08 米 → 1 步, 跟原来完全一样); 贴墙滑行的探针同样细分。
+//     ② 贴墙滑行在「目标正对圆心」的切点上来回换向原地抖 (院门柱圆切点): 加方向惯性 (上一帧的滑行方向轻微加分), 绕过去就结束。
+//     ③ 点新家时人不在「院门↔门口」直线上 → goPlace 追加路点: 先到院门正前方主路 (-14.4,16.3), 人在院子西/北/南侧再先绕外侧南北通道 (z 4.2 / 27.8), 然后直走穿院门到门口。
+//   · 预缓存: 新增 './mushroom-town/honey-house.js' (town.js import 带 ?v=2 → network-first, 预缓存那份是断网回落);
+//     glb (16MB) 【不进】预缓存 —— 跟花园 ground.png 一个道理, install 期拉 16MB 会拖垮安装; 它带 ?v=1 走 network-first, 第一次打开后由 fetch 拦截自动缓存。
+//   · ?v= bump: 沙盒 mushroom-town/index.html 里 town.js?v=0.2.42→0.2.43。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= 走 cache-first, town.js 在预缓存清单里。
+// v0.2.457.0 (2027-01-02): 蘑菇小镇游乐场换成 cloudtop-park (town.js 0.2.43→0.2.44)。
+//   · 用户: 「把原来那个游乐场删了, 只留大门和围墙, 然后把这个 cloudtop-park 融入蘑菇小镇, 只要他的游乐场, 那些引导页/操作按钮那些不要,
+//     需要我的小人能走得进去, 相机像外面一样跟随我的小人」+「岛就不要了, 直接游乐场落到地上」。
+//   · 旧 Lumière 游乐园 (astra-1/2 页面 + astra1-park.js + parks/vendor + 缩略图 + LICENSE) 删掉; 绿色灯带拱门搬到 town.js buildCastle 里重建;
+//     宿主 modules/mushroom-town-host.js 的「选一版」覆盖层面板整块删掉; 旧乘坐代理 (ridePick/mountActor/updateRiders) 也删了。
+//   · 新模块 mushroom-town/parks/cloudtop-park.js + cloudtop/* (9 件设施: 摩天轮/木马/过山车/茶杯/飞椅/海盗船/跳楼机/天鹅湖/城堡;
+//     本地 ×0.8 + (0.6,−51.8), 全部落地 y=0; 过山车打落地柱 15 根, 天鹅湖砍掉瀑布闭合; 障碍圆 48 颗进 town obstacles);
+//     frame() 里 park.update(elapsed, dt, env.dayK, 画布高) 驱动自转 + 夜间灯泡光晕。
+//   · PLACES 里的 9 件设施 + modules/room-host.js 的 TOWN_PLACES_STATIC / COMPANION_TOWN_WORDS 同步 (ferris/fountain 换成 wheel/cups/chairs/ship/tower/lake/castle)。
+//   · ?v= bump: 沙盒 mushroom-town/index.html 里 town.js?v=0.2.43→0.2.44。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= 走 cache-first, town.js 在预缓存清单里。
+// v0.2.458.0 (2027-01-02): 小镇门头绿色灯带拱门换成粉色 (town.js 0.2.44→0.2.45)。
+// v0.2.459.0 (2027-01-02): 蘑菇小镇新家【撤回】蜂蜜华夫小屋 —— 恢复旧华夫洋楼 (放大 1.4 倍: HOME.scale 1.0→1.4, 房子障碍圆半径跟着 ×1.4,
+//   阳台月季跟着放大, 近景机位 y 6.0 / 26.5 米) + 旧秋千 (房侧面 z 27.8→28.8) + 旧家具; 只留下蜂蜜院子的六人餐桌 (含 6 把椅子) + 炭烤炉 +
+//   门口彩色石板路 16 块搬进旧院子 (town.js 0.2.45→0.2.46)。
+//   · 新增模块 mushroom-town/home-extras.js (216KB): 餐桌 / 椅子 / 烤炉 三个网格离线量化 (三角 18216 / 顶点 7365, 6 把椅子 InstancedMesh);
+//     餐桌 (-21.6, 9.4) + 炭烤炉 (-24.4, 6.7), 缩放 0.8, bakeAll 之后挂 scene (3 draw call, 顶点色受光材质) 并补 6 颗障碍圆 (餐桌 5 + 烤炉 1)。
+//   · 彩色石板路: 16 块扁方砖跟蜂蜜 garden 层同参数摆 — 从旧房台阶前 (-24.2) 铺到 -14.7 (世界 x), 接上镇上旧石板路 (HOME.path 路尾 -16.9→-14.7),
+//     进烘焙 (0 draw call); 新家预留地 HOME.yard 改 { x -39.8~-15.8, z 5.6~32.2 }; 门口站位 = (-23.04, 16.3)。
+//   · 删掉: mushroom-town/honey-house.js + mushroom-town/models/honey-house.glb (16.4MB) + town.js 里 0.2.43 的 HONEY / HONEY_OBSTACLES /
+//     buildHoneyHome / 院门绕行路点 / 窗格夜灯 / import; (0.2.43 修的两个通用走路问题 sweepOutOfObstacles 细分小步 + 滑行方向惯性 保留)。
+//   · ?v= bump: 沙盒 mushroom-town/index.html 里 town.js?v=0.2.45→0.2.46; 预缓存删 './mushroom-town/honey-house.js',
+//     加 './mushroom-town/home-extras.js' (town.js import 带 ?v=1 → network-first, 预缓存那份是断网回落)。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= 走 cache-first, town.js 在预缓存清单里。
+// v0.2.460.0 (2027-01-02): cloudtop-park 补齐原版环境件 (town.js 仍 0.2.46 —— 同一版的另一半改动) + 园内点地面走回门口圆垫的修复。
+//   · 新模块 mushroom-town/parks/cloudtop/{meadow,garden,breeze,decor,clouds,fireworks}.js + volume.webp (187KB 云贴图):
+//     粉色地砖小路 (原版 land.js 的 rings/curves + 粉砖着色器) / 花圃 (花境 + 野花 + 蝴蝶 + 落英) / 路灯 + 玻璃灯罩 + 光晕 /
+//     白围栏 + 蝴蝶结花边 / 湖边鹅卵石 / 天上云朵 (原版 sky.js far 云) / 烟花 (原版 fireworks.js + effects.js 三连发) /
+//     城堡前彩虹瀑布 (lake.js 的 FALLS 分支重新接上);
+//   · frame() 里 park.update(..., camera) 多传相机 (花丛 LOD + 点城堡放烟花的方向); 点花丛放飞蝴蝶 (clickables 加 flowerTargets);
+//   · fix: findDoorHit 对 playground 门热点用 solidHit 校验 (只有射线真打在门头实物上才算点门, 穿洞打在园内地面 → 走 walkTo)。
+//   · ?v= 不用再 bump (index.html 已是 town.js?v=0.2.46); 但 URLS_TO_CACHE 新增 7 个文件 → CACHE_VERSION 必须再 bump。
+// v0.2.470.0 (2027-01-02, town.js 0.2.47): cloudtop-park 改回【整抬原版】—— 用户:「东西抬别人的, 只是他整个环境在一个云端岛上,
+//   你把他放地上就行了, 把我小人接进去」+「有的设施在云朵上放在高处, 所以有梯子, 那个水池还有波纹, 这些效果你都要照搬,
+//   只是不要把整个游乐场弄到空中」。
+//   · 原版 src 的 park.js (islands / bridges / collision / floorAt) / landings.js / lamps.js / land.js / garden.js / lake.js /
+//     coaster.js 整份抬进 cloudtop/ (只换 import 路径; coaster 多收一行 posts = 西侧落地柱坐标); meadow.js / decor.js 被 land.js 取代 → 删掉;
+//   · 7 座云岛 + 10 座云梯台阶 + 岛面地形 (粉色小路 / 桥口开口) + 花圃 / 围栏 / 路灯 / 鹅卵石 + 天鹅湖波纹 + 城堡前彩虹瀑布 +
+//     原版湖岸出水口瀑布 全按原版; 9 件设施回到各自岛顶高度; 云 = 天上 far + 云岛底 body (原版 sky.js, 高岛另补落地云柱到草地);
+//   · 布局: 本地 × 0.73 + (−1.54, −53.08) (园门 ↔ 原版入口); town.js 小人 / 镜头 / 0.5m 网格 A* 按 park.groundYWorld 走高度
+//     (上云梯 / 岛沿陡坎当墙), 点岛顶 / 云台 = 走上去 (park.pickSurfaces)。
+//   · ?v= bump: index.html town.js?v=0.2.46→0.2.47; 预缓存删 meadow.js / decor.js, 加 land.js / landings.js / lamps.js。
+// v0.2.490.0 (2027-01-02, town.js 0.2.49): 棉花糖小屋 (cotton-cottage) 接进蘑菇小镇 —— 替掉游乐场门口那间粉色蘑菇糖果屋 (candy)。
+//   · 用户: 「把这个 https://github.com/xiuchao0829/cotton-cottage 一个棉花糖小屋接进蘑菇小镇, 把游乐场门口那个粉色蘑菇糖果屋先删了,
+//     把这个放那里 … 你只搬草地和花草和上面的房屋, 那个彩虹湖和瀑布不要了 … 让我和AI, 宠物的小人能走进房子里就行」。
+//   · 新模块 mushroom-town/cotton-cottage.js (84KB): 原版 land.js (草地岛 + 石头小路) + garden.js (花草 / 花丛 / 蝴蝶) + cottage.js
+//     (双圆塔屋 / 门厅 / 琴房 / 三角琴 / 灯 / 软影) + three@0.170.0 的 RoundedBoxGeometry 内联; sky.js (volume.webp 云海) 与 river.js (彩虹湖 / 瀑布) 不要;
+//   · town.js: PLACES 的 candy → style 'cotton' / name「棉花糖小屋」/ ready:true, 坐标 (-8.4, -6.0) / rot 0.06 / scale 0.78 不动; buildCottonPlace 直接挂 scene
+//     (不进烘焙, 阴影进启动那一次烘焙); 隐形圆柱热区 + 两座圆塔的隐形代理圆柱进 solidExtras (pickPlace='candy');
+//   · 走进屋: cotton-cottage.js 的 allowedWorld / slide / clamp 接进 sweepOutOfObstacles · pushOutOfObstacles · groundYAt; routeVia 拼 cotton.via
+//     (门外 → 门里 → 门厅 → 过道 → 琴房, 背面绕外圈 16 点) → owner / companion / pet 三个人都能进屋;
+//   · 透视: 场上谁在屋里 → 墙体 (shell / gilt) 渐隐到 0.24, 出来恢复; 有人靠近门 → 门扇自动开; 入夜灯 / 蝴蝶照原版走;
+//   · modules/room-host.js: candy 的名字 / 词表 → 棉花糖小屋 (旧叫法 糖果屋 / 糖果 保留);
+//   · ?v= bump: mushroom-town/index.html town.js?v=0.2.47→0.2.49; URLS_TO_CACHE 加 './mushroom-town/cotton-cottage.js' (import 带 ?v=1 → network-first, 这份是断网回落)。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first); town.js / room-host.js 在预缓存清单里。
+// v0.2.500.0 (2027-01-02, town.js 0.2.50): 糖糖的草莓餐厅放到糖果屋 (棉花糖树屋) 街对面草地上 (用户: 「按钮交互不要, 内部空间要打通, 我和AI的小人, 宠物要能进的去」)。
+//   · 新模块 mushroom-town/strawberry-cafe.js + models/strawberry-cafe.bin (7.72MB, 12 块量化网格; 不进预缓存 —— 带 ?v=0.2.50 走 /mushroom-town/ 的 network-first 缓存);
+//   · town.js: PLACES 加 cafe (9.6, 25.0, rot 0.06, scale 0.78, 主路东侧正对糖果屋); buildCafePlace (隐形热区 + 屋身/屋顶代理, approach = 一楼门内, 无门热点);
+//     groundYAt / sweepOutOfObstacles / pushOutOfObstacles 带 hint 选层 (草地 / 一楼 / 楼梯坡道 / 二楼); routeVia 拼 cafe.via (本地 A* × 两层);
+//     pickAt: 店里点地板/楼梯/草地 = 走 (一楼不认二楼; 二楼点楼梯口 = 下楼), 店外点屋身 = 点中餐厅走进去; frame: 一楼有人 → 外墙 + 二楼整层渐隐, 二楼有人 → 只隐外墙, 靠近门自动开门;
+//   · ?v= bump: mushroom-town/index.html town.js?v=0.2.49→0.2.50; URLS_TO_CACHE 加 './mushroom-town/strawberry-cafe.js' (import 带 ?v=1 → network-first, 这份是断网回落)。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= (cache-first); town.js / room-host.js 在预缓存清单里。
+// v0.2.501.0 (2027-01-02, town.js 0.2.50 续 · 棉花糖小屋 0.2.49b): 屋顶棉花糖云朵 + 烟囱蒸汽补搬进 cotton-cottage.js。
+//   · 用户: 「看人家的效果图, 房顶上堆满了云朵, 你的房顶是空的, 不会是把云放天上去了吧」—— 屋顶粉云原版生成在 sky.js 的 roof() 里, 之前没搬。
+//   · cotton-cottage.js: 新增 buildRoofClouds (两座塔顶 102 朵粉云 + 24 朵烟囱白汽 + 2 个粉色内胆球; 原 sky.js 的 puff/roof/batch 着色器, seeded(4410) 顺序不变);
+//     贴图 './mushroom-town/cotton-clouds.webp' (= cotton-cottage/assets/volume.webp 原样复制, 187KB; 不带 ?v= → 走 /mushroom-town/ network-first, 预缓存作断网回落);
+//     town.js import 改 './cotton-cottage.js?v=2'; 云海 / 云枕 / 星星 / 彩虹湖 / 瀑布仍然不要。
+//   ⚠️ CACHE_VERSION 必须 bump: 预缓存清单加了 cotton-clouds.webp, cotton-cottage.js 内容变了。
+const CACHE_VERSION = 'v0.2.501.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [
@@ -6816,17 +6907,40 @@ const URLS_TO_CACHE = [
   // v0.2.454.0 (2027-01-01): 花藤拱 / 二楼阳台月季的新图集 (town.js 0.2.41 起加载; 旧的 swing-flowers.png 已不再被引用, 仍留清单里)。
   './mushroom-town/tex/swing-garland.png',
   './mushroom-town/tex/rose-garland.png',
-  // v0.2.451.0 (2026-12-31): 游乐场 (两个 Astra 版本的游乐园, satsuki-c6s/ai-3d-amusement-park MIT)。
-  //   页面带 ?v=1 走 network-first (断网回落预缓存); vendor/ 与缩略图不带 ?v= → 必须在这里才能离线可用。
-  './mushroom-town/parks/astra-1.html',
-  './mushroom-town/parks/astra-2.html',
-  './mushroom-town/parks/vendor/three.module.min.js',
-  './mushroom-town/parks/vendor/controls/OrbitControls.js',
-  './mushroom-town/parks/thumb-1.png',
-  './mushroom-town/parks/thumb-2.png',
-  // v0.2.452.0 (2026-12-31): Lumière 游乐园融进小镇 (town.js import 的公园模块, 不带 ?v= → 必须进预缓存) + 许可证/署名
-  './mushroom-town/parks/astra1-park.js',
-  './mushroom-town/parks/LICENSE',
+  // v0.2.457.0 (2027-01-02): 游乐场换成 cloudtop-park 融入版 (town.js 0.2.44) —— 旧 Astra 两版页面/模块/许可/缩略图全删了。
+  //   cloudtop 模块 (town.js import 的 cloudtop-park.js 与 cloudtop/*.js) 不带 ?v= → 必须进预缓存; three 已在上面的 mushroom-town/vendor 里。
+  './mushroom-town/parks/cloudtop-park.js',
+  './mushroom-town/parks/cloudtop/park.js',
+  './mushroom-town/parks/cloudtop/finishes.js',
+  './mushroom-town/parks/cloudtop/halos.js',
+  './mushroom-town/parks/cloudtop/roundrides.js',
+  './mushroom-town/parks/cloudtop/thrillrides.js',
+  './mushroom-town/parks/cloudtop/coaster.js',
+  './mushroom-town/parks/cloudtop/castle.js',
+  './mushroom-town/parks/cloudtop/lake.js',
+  // v0.2.460.0 (2027-01-02): 0.2.46 原版环境件 —— 花圃 / 云朵 / 烟花 模块 + 云体积贴图。
+  // v0.2.470.0 (town.js 0.2.47): 原版 land.js / landings.js / lamps.js / 原版 garden.js 整份抬回来 (meadow.js / decor.js 被 land.js 取代, 已从清单删掉)。
+  './mushroom-town/parks/cloudtop/land.js',
+  './mushroom-town/parks/cloudtop/landings.js',
+  './mushroom-town/parks/cloudtop/lamps.js',
+  './mushroom-town/parks/cloudtop/garden.js',
+  './mushroom-town/parks/cloudtop/breeze.js',
+  './mushroom-town/parks/cloudtop/clouds.js',
+  './mushroom-town/parks/cloudtop/fireworks.js',
+  './mushroom-town/parks/cloudtop/volume.webp',
+  './mushroom-town/parks/cloudtop/addons/RoundedBoxGeometry.js',
+  './mushroom-town/parks/cloudtop/addons/BufferGeometryUtils.js',
+  // v0.2.456.0 (2027-01-02): 新家蜂蜜华夫小屋的 glb 读取器 —— v0.2.459.0 (0.2.46) 撤掉蜂蜜小屋时整块删除 (honey-house.js + models/honey-house.glb 都删了),
+  //   换成新家院子留下的三件 (餐桌 + 椅子 + 烤炉) 的量化网格模块 (town.js import 带 ?v=1 → network-first, 这份预缓存是断网回落)。
+  './mushroom-town/home-extras.js',
+  // v0.2.490.0 (2027-01-02): 棉花糖小屋 (cotton-cottage 草地岛 + 花草 + 双圆塔屋, town.js 0.2.49 接入)。
+  //   town.js import 带 ?v=2 → network-first, 这份预缓存是断网回落。
+  './mushroom-town/cotton-cottage.js',
+  // v0.2.501.0 (2027-01-02): 棉花糖小屋屋顶粉云 / 烟囱蒸汽的云朵图集 (原 cotton-cottage/assets/volume.webp, 187KB; 不带 ?v= → network-first, 这份预缓存是断网回落)。
+  './mushroom-town/cotton-clouds.webp',
+  // v0.2.500.0 (2027-01-02): 草莓餐厅 (原包 scene.js 量化网格读取器, town.js 0.2.50 接入)。
+  //   town.js import 带 ?v=1 → network-first, 这份预缓存是断网回落; 模型数据 models/strawberry-cafe.bin 走 ?v=0.2.50 (network-first 缓存), 不进预缓存。
+  './mushroom-town/strawberry-cafe.js',
   './modules/mushroom-town-host.js',
   // v0.2.180.0 (2026-12-09): 情侣空间相册图片压缩。
   //   父页面 + 330--main/index.html 两边都要用 —— 断网时相册也得能看/能存。

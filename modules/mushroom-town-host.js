@@ -5,7 +5,7 @@
  *   1. 开 / 关沙盒 (花园花拱门点进来 → room-host 收到 room:open-target 'mushroomTown')
  *   2. 沙盒里点门 → 开【已有的】沙盒 (占卜屋 / 旅行社), 不重建
  *   3. 沙盒里点「回花园」→ 关掉
- *   3.5 (2026-12-31) 沙盒里点游乐场拱门 → 弹「选一版」→ 开两个 Astra 游乐园之一 (全屏覆盖层 iframe)
+ *   3.5 (2026-12-31 → 0.2.44 已删) 旧「选一版」Astra 游乐园覆盖层 —— 游乐场现在融在沙盒场景里 (cloudtop-park), 不再弹面板 / 开 iframe
  *   4. 【AI 命令通道】把 330 的家务指令 (move / say / stop / petWander / petCome) 转发进小镇
  *
  * 【为什么要有第 4 件】(用户 2026-12-27:「男娃不是跟班, 是AI控制的, 宠物也是, 你读一下原2D小屋的交互逻辑」)
@@ -308,10 +308,8 @@
         global.openTarotRoom();
       } else if (target === 'cove' && typeof global.openCoveWalk === 'function') {
         global.openCoveWalk();
-      } else if (target === 'playground') {
-        // 2026-12-31: 游乐场 —— 先弹「选一版」面板 (Lumière Park / LUNA PARK), 选了再开全屏覆盖层。
-        openParkPicker();
       }
+      // 0.2.44: 游乐场 (playground) 已融进小镇同一场景 (cloudtop-park) —— 不再有「选一版」/ 全屏覆盖层。
       // 'adventure' / 'bakery' / 'candy' 还没开张 —— 沙盒那边已经提示过了。
     } else if (d.type === 'mushroom:chat') {
       // 小镇里打的字 (2026-12-28): 跟 2D 小屋的 room:chat 走同一条路 ——
@@ -325,182 +323,8 @@
     }
   });
 
-  /* ================================================================
-   * 游乐场 (2026-12-31): 两个 Astra 版本的游乐园 —— 全屏 iframe 覆盖层
-   * ------------------------------------------------------------------
-   * 源文件: mushroom-town/parks/astra-1.html (Lumière Park) / astra-2.html (LUNA PARK)
-   *        来自 satsuki-c6s/ai-3d-amusement-park (MIT), 说明见 mushroom-town/parks/README.md。
-   *
-   * 【链路】
-   *   小镇里点城堡拱门 (或点城堡等女娃走到门口) → 小镇发 mushroom:open target 'playground'
-   *   → openParkPicker(): 弹「选一版」面板 (两张缩略图)
-   *   → 点哪一版 → openPark('astra1' | 'astra2'): 全屏覆盖层 iframe 盖在小镇上面
-   *   → 游乐园页面右上角「← 回蘑菇小镇」「换 … 看看」→ postMessage (park:back / park:swap) 回来这里
-   *
-   * 【小镇会自己让路】覆盖层和小镇同 z-index、DOM 顺序更晚 → 盖在上面;
-   *   小镇每 500ms 一次的 coveredByOtherFrame 巡检发现屏幕中心是别的 iframe 就 suspend(),
-   *   覆盖层一删就 resume()。所以这里【不】去动小镇的 frame / 渲染。
-   * 【独立场景】游乐园里的设施 / 小人 / 昼夜都是它自己的, 小镇的女娃 / 男娃 / 猫进不去,
-   *   也坐不了里面的游乐设施 (要那样得把设施拆进小镇场景并另写角色控制)。
-   * ================================================================ */
-  var PARK_PAGES = {
-    astra1: {
-      url: 'mushroom-town/parks/astra-1.html?v=1', name: 'Lumière Park',
-      tag: '薄荷青绿 · 珊瑚红', note: '蛋糕底座 + 薄荷色摩天轮', thumb: 'mushroom-town/parks/thumb-1.png',
-    },
-    astra2: {
-      url: 'mushroom-town/parks/astra-2.html?v=1', name: 'LUNA PARK',
-      tag: '粉嫩梦幻 · 粉白条纹', note: '粉色摩天轮 + 路上散步的小人', thumb: 'mushroom-town/parks/thumb-2.png',
-    },
-  };
-  var PARK_ORDER = ['astra1', 'astra2'];
-  var parkPick = null;      // 「选一版」面板 (div#park-picker)
-  var parkWrap = null;      // 游乐园覆盖层 (div#park-overlay, 里面一个 iframe)
-  var parkFrame = null;
-  var parkCurrent = null;   // 'astra1' | 'astra2' | null
-
-  function ensureParkStyle() {
-    if (document.getElementById('park-picker-style')) return;
-    var st = document.createElement('style');
-    st.id = 'park-picker-style';
-    st.textContent =
-      '#park-picker{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;' +
-        'padding:18px;background:rgba(35,72,77,.42);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);' +
-        'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}' +
-      '#park-picker .pp-card{width:min(660px,100%);max-height:100%;overflow:auto;background:#fff8ec;border-radius:26px;' +
-        'padding:22px 22px 18px;box-shadow:0 24px 60px rgba(20,50,55,.35);color:#3a2b22;text-align:center;box-sizing:border-box;}' +
-      '#park-picker .pp-card *{box-sizing:border-box;}' +
-      '#park-picker h3{margin:0 0 6px;font-size:20px;font-weight:800;letter-spacing:.5px;}' +
-      '#park-picker .pp-sub{margin:0 0 16px;font-size:13px;line-height:1.6;color:#7a6252;}' +
-      '#park-picker .pp-grid{display:flex;gap:14px;}' +
-      '#park-picker .pp-item{flex:1 1 0;min-width:0;margin:0;border:2px solid #f0d9c2;background:#fff;border-radius:18px;padding:0 0 13px;' +
-        'overflow:hidden;cursor:pointer;text-align:center;font:inherit;color:inherit;transition:border-color .2s,transform .2s,box-shadow .2s;}' +
-      '#park-picker .pp-item:hover,#park-picker .pp-item:focus-visible{border-color:#f2a65a;transform:translateY(-2px);' +
-        'box-shadow:0 10px 24px rgba(160,100,50,.18);outline:none;}' +
-      '#park-picker .pp-item img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;background:#cbdedb;}' +
-      '#park-picker .pp-name{font-size:17px;font-weight:800;margin-top:11px;line-height:1.2;}' +
-      '#park-picker .pp-tag{font-size:12px;font-weight:700;color:#c06a3a;margin-top:5px;}' +
-      '#park-picker .pp-note{font-size:11px;color:#9a8270;margin-top:3px;line-height:1.4;}' +
-      '#park-picker .pp-go{display:inline-block;margin-top:10px;padding:6px 16px;border-radius:999px;background:#f2a65a;' +
-        'color:#fff;font-size:12px;font-weight:800;letter-spacing:.5px;}' +
-      '#park-picker .pp-close{margin-top:15px;border:0;background:#f1e2cf;color:#6b5240;border-radius:999px;padding:9px 24px;' +
-        'font-size:13px;font-weight:700;cursor:pointer;}' +
-      '#park-picker .pp-close:hover{background:#e8d3b8;}' +
-      '@media(max-width:540px){#park-picker{padding:12px;}#park-picker .pp-card{padding:18px 14px 14px;border-radius:22px;}' +
-        '#park-picker .pp-grid{flex-direction:column;gap:10px;}#park-picker .pp-item{display:flex;align-items:center;text-align:left;padding:0 10px 0 0;}' +
-        '#park-picker .pp-item img{width:42%;flex:0 0 42%;aspect-ratio:16/11;border-radius:0 12px 12px 0;}' +
-        '#park-picker .pp-item .pp-text{flex:1 1 auto;min-width:0;padding-left:11px;}' +
-        '#park-picker .pp-name{margin-top:0;font-size:15px;}#park-picker .pp-go{margin-top:7px;padding:4px 13px;}}';
-    document.head.appendChild(st);
-  }
-
-  function closeParkPicker() {
-    if (parkPick) { try { parkPick.remove(); } catch (e) { /* noop */ } }
-    parkPick = null;
-  }
-
-  /**
-   * 弹「选一版」面板。两张卡片 = astra-1 / astra-2; 点卡片直接进, 点遮罩 / 「先不进去」回小镇。
-   * 卡片用 DOM API 拼 (名称 / 说明走 textContent), 不把字符串拼进 innerHTML。
-   */
-  function openParkPicker() {
-    closeParkPicker();
-    ensureParkStyle();
-    var el = document.createElement('div');
-    el.id = 'park-picker';
-    var card = document.createElement('div');
-    card.className = 'pp-card';
-    card.setAttribute('role', 'dialog');
-    card.setAttribute('aria-modal', 'true');
-    card.setAttribute('aria-label', '游乐场 · 选一个版本进去逛逛');
-    var h3 = document.createElement('h3');
-    h3.textContent = '游乐场 · 选一版进去逛逛';
-    var sub = document.createElement('p');
-    sub.className = 'pp-sub';
-    sub.textContent = '两个版本都是完整的 3D 游乐园：拖动旋转视角、滚轮缩放，右上角能切白天 / 夜晚。进去后右上角有「回蘑菇小镇」和「换一版」。';
-    var grid = document.createElement('div');
-    grid.className = 'pp-grid';
-    PARK_ORDER.forEach(function (id) {
-      var p = PARK_PAGES[id];
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pp-item';
-      btn.setAttribute('data-park', id);
-      var img = document.createElement('img');
-      img.src = p.thumb; img.alt = p.name + ' 预览'; img.loading = 'lazy';
-      var text = document.createElement('div');
-      text.className = 'pp-text';
-      var nm = document.createElement('div'); nm.className = 'pp-name'; nm.textContent = p.name;
-      var tg = document.createElement('div'); tg.className = 'pp-tag'; tg.textContent = p.tag;
-      var nt = document.createElement('div'); nt.className = 'pp-note'; nt.textContent = p.note;
-      var go = document.createElement('span'); go.className = 'pp-go'; go.textContent = '进去看看 →';
-      text.appendChild(nm); text.appendChild(tg); text.appendChild(nt); text.appendChild(go);
-      btn.appendChild(img); btn.appendChild(text);
-      btn.addEventListener('click', function () { openPark(id); });
-      grid.appendChild(btn);
-    });
-    var close = document.createElement('button');
-    close.type = 'button'; close.className = 'pp-close'; close.textContent = '先不进去，回小镇';
-    close.addEventListener('click', closeParkPicker);
-    card.appendChild(h3); card.appendChild(sub); card.appendChild(grid); card.appendChild(close);
-    el.appendChild(card);
-    el.addEventListener('click', function (ev) { if (ev.target === el) closeParkPicker(); });
-    document.body.appendChild(el);
-    parkPick = el;
-  }
-
-  /** 关掉游乐园覆盖层 (回小镇)。「换一版」也先走这里再开新的。 */
-  function closePark() {
-    if (parkWrap) { try { parkWrap.remove(); } catch (e) { /* noop */ } }
-    var stale = document.getElementById('park-overlay');     // 兜底: DOM 里还留着上一份
-    if (stale) { try { stale.remove(); } catch (e2) { /* noop */ } }
-    parkWrap = null;
-    parkFrame = null;
-    parkCurrent = null;
-  }
-
-  /**
-   * 打开某一版游乐园 (全屏覆盖层)。
-   * @param {string} id 'astra1' | 'astra2' (不认识的按 astra1 处理)
-   * ⚠️ 小镇 iframe 不动它 (不销毁不隐藏): 它自己的 coveredByOtherFrame 巡检发现被盖住 → suspend(),
-   *    覆盖层一删 → resume(); 期间 AI 命令照发, 只是画面冻在最后一帧。
-   */
-  function openPark(id) {
-    var key = PARK_PAGES[id] ? id : 'astra1';
-    var p = PARK_PAGES[key];
-    closeParkPicker();
-    closePark();
-    var wrap = document.createElement('div');
-    wrap.id = 'park-overlay';
-    wrap.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;z-index:2147483647;background:#cbdedb;';
-    var f = document.createElement('iframe');
-    f.src = p.url;
-    f.title = '蘑菇小镇 · 游乐场 · ' + p.name;
-    f.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
-    f.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;border:0;display:block;';
-    wrap.appendChild(f);
-    document.body.appendChild(wrap);
-    parkWrap = wrap;
-    parkFrame = f;
-    parkCurrent = key;
-  }
-
-  // 游乐园页面里「← 回蘑菇小镇」「换 … 看看」→ postMessage 过来 (见 parks/astra-*.html 顶部那段脚本)
-  global.addEventListener('message', function (e) {
-    if (!parkFrame || e.source !== parkFrame.contentWindow) return;
-    var d = e.data || {};
-    if (d.type === 'park:back') {
-      closePark();
-    } else if (d.type === 'park:swap') {
-      var i = PARK_ORDER.indexOf(parkCurrent);
-      openPark(PARK_ORDER[(i + 1) % PARK_ORDER.length]);
-    }
-  });
-
-  global.openPark = openPark;
-  global.closePark = closePark;
-  global.openParkPicker = openParkPicker;
-  global.closeParkPicker = closeParkPicker;
+  // 0.2.44 (2027-01-02): 旧游乐场「选一版」全屏覆盖层 (astra-1 / astra-2) 整块删掉 ——
+  //   游乐场已换成 cloudtop-park 融进小镇同一场景 (mushroom-town/parks/cloudtop-park.js), 点门头只是穿门洞走路。
 
   global.openMushroomTown = openMushroomTown;
   global.closeMushroomTown = closeMushroomTown;
@@ -531,15 +355,6 @@
      *   命令转发就靠这个判断 (不然用户在客厅喊人, 命令会全被投到后台小镇去)。
      */
     isUserFacing: function () { return userFacing; },
-    /** 2026-12-31: 游乐场 (两个 Astra 版本的全屏覆盖层) */
-    park: {
-      open: openPark,
-      close: closePark,
-      pick: openParkPicker,
-      closePicker: closeParkPicker,
-      current: function () { return parkCurrent; },
-      pages: PARK_PAGES,
-    },
     postToFrame: postToFrame,
     request: townRequest,
     command: townCommand,

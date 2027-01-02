@@ -1337,14 +1337,22 @@
     { id: 'bakery', name: '烘焙坊' },
     { id: 'travel', name: '旅行社' },
     { id: 'adventure', name: '冒险馆' },
-    { id: 'candy', name: '糖果屋' },
+    // 0.2.49 (2027-01-02): town.js 的 candy 换成 cotton-cottage 的「棉花糖小屋」(id 不变)
+    { id: 'candy', name: '棉花糖小屋' },
     { id: 'candytree', name: '糖果树屋' },
+    // 0.2.50 (2027-01-02): town.js 0.2.50 新加「草莓餐厅」(糖果屋街对面, 能走进去)
+    { id: 'cafe', name: '草莓餐厅' },
     { id: 'playground', name: '游乐场' },
-    // 0.2.452.0 (2026-12-31): Lumière 游乐园融进小镇 (town.js 0.2.38) —— 园里 4 个地方 (旋转木马 / 摩天轮 / 过山车 / 喷泉)
-    { id: 'carousel', name: '旋转木马' },
-    { id: 'ferris', name: '摩天轮' },
-    { id: 'coaster', name: '过山车' },
-    { id: 'fountain', name: '喷泉' }
+    // 0.2.44 (2027-01-02): 游乐场换成 cloudtop-park (落到地上, 不要云岛) —— 园里 9 件设施 (id + 名字跟 town.js PLACES 对齐)
+    { id: 'wheel', name: '星愿摩天轮' },
+    { id: 'carousel', name: '玫瑰旋转木马' },
+    { id: 'coaster', name: '穿云过山车' },
+    { id: 'cups', name: '午后旋转茶杯' },
+    { id: 'chairs', name: '彩虹飞椅' },
+    { id: 'ship', name: '天鹅海盗船' },
+    { id: 'tower', name: '星星跳楼机' },
+    { id: 'lake', name: '天鹅湖' },
+    { id: 'castle', name: '云顶城堡' }
   ];
 
   /**
@@ -1436,7 +1444,7 @@
       lines.push('- **不用坐标、也不用谁带你**: 在屋里挑一个下面的地点走出去, 你就会从花拱门自动走进小镇');
       lines.push('  (走到门口、在镇上溜一圈、顺路说句话, 都算这一轮的事)。');
     }
-    lines.push('- 镇上是露天的, 只能走到房子**门口**, 进不了屋子里面。');
+    lines.push('- 镇上是露天的, 大部分房子只能走到**门口**; 只有棉花糖小屋 (candy) 和草莓餐厅 (cafe) 可以走进去 (在屋里/店里待着)。');
     lines.push('- 镇上的地点:');
     for (var i = 0; i < places.length; i++) {
       var p = places[i];
@@ -2376,13 +2384,22 @@
     //   ⚠️ town.js 里 candy 和 candytree 的 name 都叫「糖果屋」(重名),
     //     所以这里给树屋单独的叫法「糖果树屋 / 树屋」, 别跟糖果屋抢词。
     { id: 'candytree', name: '糖果树屋', words: ['糖果树屋', '树屋', '糖果树'] },
-    { id: 'candy', name: '糖果屋', words: ['糖果屋', '糖果'] },
+    // 0.2.49 (2027-01-02): candy = 棉花糖小屋 (旧糖果屋删了); 旧叫法「糖果屋 / 糖果」留着, 用户说旧的词也照走
+    { id: 'candy', name: '棉花糖小屋', words: ['棉花糖小屋', '棉花糖', '糖果屋', '糖果'] },
+    // 0.2.50 (2027-01-02): 草莓餐厅 (糖果屋街对面)
+    { id: 'cafe', name: '草莓餐厅', words: ['草莓餐厅', '糖糖的草莓餐厅', '草莓屋', '甜品店', '餐厅'] },
     { id: 'playground', name: '游乐场', words: ['游乐场', '游乐园', '乐园', '城堡'] },
-    // 0.2.452.0: Lumière 游乐园里的设施 / 喷泉 (id 跟 town.js PLACES 的 park 条目 + TOWN_PLACES_STATIC 对得上)
-    { id: 'carousel', name: '旋转木马', words: ['旋转木马', '木马'] },
-    { id: 'ferris', name: '摩天轮', words: ['摩天轮'] },
-    { id: 'coaster', name: '过山车', words: ['过山车'] },
-    { id: 'fountain', name: '喷泉', words: ['喷泉', '许愿池'] }
+    // 0.2.44 (2027-01-02): 游乐场换成 cloudtop-park 的 9 件设施 (id 跟 town.js PLACES 的 park 条目 + TOWN_PLACES_STATIC 对得上)
+    //   ⚠️ 云顶城堡用「云顶城堡 / 云顶」, 别跟上面的「城堡」(= 游乐场大门) 抢词
+    { id: 'wheel', name: '星愿摩天轮', words: ['星愿摩天轮', '摩天轮'] },
+    { id: 'carousel', name: '玫瑰旋转木马', words: ['玫瑰旋转木马', '旋转木马', '木马'] },
+    { id: 'coaster', name: '穿云过山车', words: ['穿云过山车', '过山车'] },
+    { id: 'cups', name: '午后旋转茶杯', words: ['午后旋转茶杯', '旋转茶杯', '茶杯'] },
+    { id: 'chairs', name: '彩虹飞椅', words: ['彩虹飞椅', '飞椅'] },
+    { id: 'ship', name: '天鹅海盗船', words: ['天鹅海盗船', '海盗船'] },
+    { id: 'tower', name: '星星跳楼机', words: ['星星跳楼机', '跳楼机'] },
+    { id: 'lake', name: '天鹅湖', words: ['天鹅湖', '游船', '划船'] },
+    { id: 'castle', name: '云顶城堡', words: ['云顶城堡', '云顶'] }
   ];
 
   /**

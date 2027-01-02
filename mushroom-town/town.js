@@ -107,35 +107,119 @@
  *   ㉒ (0.2.42, 用户 2027-01-02 选 B) 太阳日弧拉高: 之前 y 只有 0.76→0.90 (600 高画布上全天只升 42px, 看着一直很低);
  *      现在 yBase 0.76→0.64 (早晚贴地平线)、yPeak 0.90→0.97 (12:30 正午顶到画面最上沿, 离顶 9px);
  *      竖屏 0.78/0.92 → 0.44/0.95; 月亮跟太阳共用同一条弧线。
+ *   ㉓ (0.2.43, 用户 2027-01-02; 0.2.46 已撤回, 见 ㉔) 新家换模型 —— 「糖糖的蜂蜜华夫小屋」(薄荷绿墙 + 饼干/华夫屋顶的两层小屋 + 自带整座院子):
+ *      · 用户原话: 「先把旧的『新家房子 + 旁边的秋千』暂时隐藏但不删除, 再把蜂蜜华夫小屋放到原来的小屋位置;
+ *        要融入蘑菇小镇, 角色能自行走进去, 不要它原自带的操作按钮」。
+ *      · 模型: room-mcp-kit/.../糖糖的蜂蜜华夫小屋-完整包.zip 里的 honey-house.glb → mushroom-town/models/honey-house.glb (16MB);
+ *        honey-house.js 自己拆 glb (不引 GLTFLoader): 66 个网格并成 2 个几何体 (不透明 + 窗格) = 2 个 draw call;
+ *        窗格 = 导出时跟墙混在一起、顶点色为浅金黄 (fff6a5 / ffcf68) 的 2496 个三角面, 解析时单独拆出来套自发光材质 (白天金黄, 入夜亮暖灯),
+ *        节点上的 extras (查看器的坐下/躺下交互点) 全丢掉 —— 原查看器的按钮 / 交互一个都不接, 只要模型本身。
+ *      · 旧华夫洋楼 (buildHomeHouse) + 院落秋千 (buildHomeSwing) + 阳台月季 (buildBalconyRoses) 隐藏不删:
+ *        HOME_OLD = true 恢复旧版 (整块旧代码 / 旧障碍 / 旧机位都在); 新模型加载失败也自动回退到旧的。
+ *      · 新模型不进烘焙 (444k 三角, bakeAll 之后单独挂 scene; castShadow/receiveShadow 照旧, 阴影贴图启动时一起烘);
+ *        受光材质 (MeshStandardMaterial + 顶点色) → 昼夜 / 天气 / 雾 / 影子都跟镇上同一套; 窗格入夜亮暖灯 (envApply 按 bakedMats.glow 驱动)。
+ *      · 摆放: 组原点 = HOME.x - bodyZ×缩放 (-27.92, 16.3), yaw = π/2 (院门 / 正面朝主路 +x), 缩放 0.8 →
+ *        房体中心正好在旧房子那块 (HOME.x, 16.3), 院子世界范围 x[-39.3,-16.5] z[7.0,25.6]。
+ *      · 院子围栏 / 花境 / 院内大件 → HONEY_OBSTACLES (本地坐标, 按组变换转世界); 中间留直路 (院门 |本地 x|<1.0 →
+ *        前院直路 → 门廊台阶前): 门口站位 approach 在本地 z=3.25 (世界 x = -25.32) —— 点新家 → 近景推近 + 女娃沿石板路
+ *        从院门走进去到门口站住。镇上石板路 (HOME.path) 缩短到院门口; 新家预留地 HOME.yard / 门前通道 HOME.walk 按新院子改。
+ *      · 点房子: 444k 三角不进 solidExtras 射线 → 另放一个 12 面隐形代理盒当「看得见的房子」(pickPlace='home')。
+ *      · 走进院门 (0.2.43 探针抓到后修的三个走路问题):
+ *        ① 低帧率穿墙/穿围栏: 一步最 1.0 米 (WALK_SPEED 5 × dt 夹 0.2), 径向推挤落脚越过圆心会被推到对面 → stepActor 改按 0.2 米细分小步扫
+ *           (sweepOutOfObstacles; 60fps 一步 0.08 米还是 1 步); 贴墙滑行的探针同样细分。
+ *        ② 贴墙滑行在「目标正对圆心」的切点来回换向原地抖 → 加方向惯性 (上一帧滑行方向轻微加分)。
+ *        ③ goPlace 去新家: 不在「院门↔门口」直线上的先到院门正前方主路 (-14.4,16.3), 人在院子西/北/南侧再先绕外侧南北通道 (z 4.2 / 27.8) → 直走穿院门。
+ *        围栏障碍同步收紧: 前围栏门洞两侧各 11 颗 (间距 0.9 半径 0.8, 重叠 0.56 世界米)。
+ *   ㉔ (0.2.46, 用户 2027-01-02) 【撤回】蜂蜜华夫小屋, 恢复旧华夫洋楼 + 旧秋千 + 旧家具 + 阳台月季, 并把旧房子放大到原来蜂蜜院子那么大:
+ *      · 用户原话: 「这个家也有点丑陋, 鱼池, 秋千花都很难看, 算了, 要不先删了, 恢复我原来的房子和家具, 就把他的外面那个餐桌和烧烤架,
+ *        门口那个彩色石板路留下, 加入我原来那个院子」「是恢复原来那个房子和秋千, 并且把原来的房子放大, 放到这个这么大的面积, 我发现原来那个有点小」。
+ *      · 蜂蜜小屋整套撤掉: 不再加载 models/honey-house.glb; 删掉 honey-house.js / models/honey-house.glb / 0.2.43 的 HONEY / HONEY_OBSTACLES /
+ *        buildHoneyHome / 院门绕行路点 / 窗格夜灯; 0.2.43 修的两个通用走路问题 (sweepOutOfObstacles 细分小步 + 滑行方向惯性) 保留。
+ *      · 旧房放大: HOME.scale 1.0 → 1.4 (房体面宽 9.4→13.2, 进深 5.0→7.0, 披檐世界 z 11.05~25.05, 山墙尖 9.74→13.64),
+ *        门前台阶前缘世界 x -25.66 → -24.55; 房子障碍圆半径跟着 ×scale (以前没乘, 放大会变太细); 阳台月季组跟着 ×scale;
+ *        近景机位 y 4.9→6.0 / dist 20→26.5 / pitch 0.09; 点击热区 6.8×10.6 ×1.4 → zoneR 9.52。
+ *      · 旧秋千回房侧面 (x=-32 侧墙中线), 房大了 → 往南让 1 米 (SWING.z 27.8 → 28.8), 秋千本身不放大。
+ *      · 蜂蜜院子只留三件放进旧院子 (数据见 home-extras.js, 摆放见 HOME_YARD / buildHomeYard / buildHomeSlabs):
+ *        ① 六人长桌 + 格纹桌旗 + 6 把原木软垫餐椅 → (-21.6, 9.4), 缩放 0.8, 长边沿世界 z (放房侧北边院地);
+ *        ② 翻盖炭烤炉 → (-24.4, 6.7), 缩放 0.8; ① ② 都在 bakeAll 之后单独挂 scene (3 个 draw call, 顶点色受光材质), 并补障碍圆;
+ *        ③ 门口彩色石板路 16 块扁方砖 (蜂蜜 garden 层同参数: 宽 1.471 / 进深 0.576 / 间距 0.633, z 方向 ±0.152 摆 + yaw ±0.06 随 sin(i·0.44)) →
+ *          从旧房台阶前 (-24.2) 铺到 -14.7, 颜色交替 f2d6aa / e8bc92; 跟旧石板路一起在 buildHomeEntrance 进烘焙 (0 draw call)。
+ *      · 石板路 + 主路: 旧石板路 HOME.path 路尾 -16.9 → -14.7 (接上彩色石板); 新家预留地 HOME.yard = { x -39.8~-15.8, z 5.6~32.0 } (罩住放大后的房 + 餐桌 + 秋千)。
+ *      · 文件: 新增 home-extras.js (216KB, 量化网格); 删除 honey-house.js + models/honey-house.glb (16.4MB, 源包 / temp 生成器可重建)。
+ *      · ?v= bump: town.js 0.2.45→0.2.46, 壳 index.html 的 town.js?v= 跟着 bump; sw.js CACHE_VERSION v0.2.458.0 → v0.2.459.0。
+ *   ㉕ (0.2.49, 用户 2027-01-02) 棉花糖小屋 (cotton-cottage) 接进蘑菇小镇 —— 替掉游乐场门口那间粉色蘑菇糖果屋:
+ *      · 用户原话: 「把这个 https://github.com/xiuchao0829/cotton-cottage 一个棉花糖小屋接进蘑菇小镇, 把游乐场门口那个粉色蘑菇糖果屋先删了,
+ *        把这个放那里, 这个原版也是在一个云端岛上, 我们不需要在天上, 所以你只搬草地和花草和上面的房屋, 那个彩虹湖和瀑布不要了,
+ *        也是改一下逻辑, 让我和AI, 宠物的小人能走进房子里就行」。
+ *      · 新模块 mushroom-town/cotton-cottage.js (84KB): cotton-cottage 的 land.js (草地岛 + 石头小路) + garden.js (花草 / 花丛 / 蝴蝶) + cottage.js
+ *        (双圆塔屋: 门厅 / 琴房 / 三角琴 / 灯 / 软影) + three@0.170.0 的 RoundedBoxGeometry 内联; sky.js (云海 volume.webp) / river.js (彩虹湖 · 瀑布) 不要;
+ *      · PLACES 的 candy 条目: style 'candy' → 'cotton', name 「糖果屋」→「棉花糖小屋」, id 仍 'candy' (宿主词表按 id 对账); 坐标 (-8.4, -6.0) / rot 0.06 / scale 0.78 不动;
+ *      · buildPlace 开头 style==='cotton' → buildCottonPlace(): 小屋直接挂 scene (不进 bakeRoot 烘焙; 阴影照常进启动时那一次烘焙),
+ *        隐形圆柱热区盖住整屋 (clickR 6.0 × 11 → zoneR 3.1), 两个圆塔的隐形代理圆柱进 solidExtras (pickPlace='candy', 点墙 / 屋顶算点中这间房);
+ *        approach = 门厅 (本地 -1.86, 0.22 → 世界 -8.14, -4.56): 点房子 / AI 叫「去棉花糖小屋」= 走进屋里站定; 不 push 大障碍圆 (碰撞走模块);
+ *      · 走进屋 (owner / companion / pet 通用): cotton-cottage.js 的 allowedWorld (照 journey.js allowed: 墙环 / 门洞走廊 / 过道 / 钢琴 · 沙发 · 书架)
+ *        → sweepOutOfObstacles 每小步 cotton.slide (单轴滑行), pushOutOfObstacles 末尾 cotton.clamp; groundYAt 叠 cotton.groundY
+ *        (岛面 0.02 / 屋内地板 0.207 / 门洞平滑坡); routeVia 拼 cotton.via (门外 → 门里 → 门厅 → 过道 → 琴房, 背面经外圈 16 点环绕);
+ *      · 透视: frame() 里任一场上角色进屋 → 墙体 (shell / gilt) 渐隐到 0.24, 出来恢复; 有人靠近门 → 门扇自动开; 入夜灯 / 玻璃 / 蝴蝶照原版走;
+ *      · ?v= bump: index.html town.js?v=0.2.47→0.2.49; sw.js CACHE_VERSION v0.2.470.0→v0.2.490.0 + URLS_TO_CACHE 加 './mushroom-town/cotton-cottage.js';
+ *        room-host.js 两处 candy 名字 / 叫法改成「棉花糖小屋」(0.2.48 = 另一窗口点云顶城堡放烟花的修复, 本窗口没碰)。
+ *   ㉖ (0.2.50, 用户 2027-01-02) 糖糖的草莓餐厅 (room-mcp-kit/local-assets/房屋素材/糖糖的草莓餐厅-完整包.zip) 放到糖果屋 (棉花糖树屋) 街对面:
+ *      · 用户原话: 「完了的话把这个放到棉花糖树屋街对面的空草地上, 按钮交互不要, 内部空间要打通, 我和AI的小人, 宠物要能进的去」。
+ *      · 新模块 mushroom-town/strawberry-cafe.js + models/strawberry-cafe.bin (7.72MB, 12 块: inner/shell/upper/glass/door/glow/upglow; 离线量化自原包 scene.js 84 个 part);
+ *        原包 viewer.js 的 整栋/一楼/二楼/复位 按钮、拖拽/滚轮视角、灯池 shader 一个都不接 (按钮交互不要);
+ *      · PLACES 新条目 cafe: (9.6, 25.0) rot 0.06 scale 0.78 —— 小镇主路 (x=0) 东侧, 正对西边糖果屋 (-9.4, 25.0); style 'cafe' → buildCafePlace():
+ *        模型直接挂 scene (不进烘焙), 隐形圆柱热区盖住整座花园 (clickR 5.6 × 11.4, zoneR 3.6×scale) + 屋身/屋顶 3 个隐形代理进 solidExtras (pickPlace='cafe', 点墙/屋顶算点中餐厅);
+ *        approach = 一楼门内 (本地 0, 2.3) = 点餐厅 / AI 叫「去草莓餐厅」→ 走进店里站定; 门口没热点 (不跳沙盒 / 不弹面板);
+ *      · 内部打通 (owner / companion / pet 通用): cafe.groundY(x,z,hint) 按脚底高选面 (草地 0.24 / 一楼 0.49 / 楼梯坡道 / 二楼 3.54, ×scale)
+ *        → groundYAt(x,z,hint) 带 hint (stepActor 每步传当前脚底高); sweepOutOfObstacles / pushOutOfObstacles 同理带 hint 调 cafe.slide / cafe.clamp;
+ *        routeVia 拼 cafe.via (本地 0.12m 网格 A* × 两层; 进门 / 上楼 / 下楼都在这一段; 世界路点带真实 y);
+ *        stepActor 弹路点加了高度条件 (w.y=0 的旧路点照旧只看水平距离 —— 公园 / 棉花糖小屋不受影响);
+ *      · 点地面: pickAt 里 cafe.pickGround(ray, 层) —— 店外只认抬高的花园草地 (0.24×scale, 免得 y=0 平面把落点算进屋里);
+ *        人在一楼 → 草地 / 楼梯 / 一楼地板 (不认二楼); 人在二楼 → 再加二楼地板 + 一楼地板 (点楼梯口/洞口 = 下楼);
+ *        人在屋里时点餐厅不再算「点中这处地方」→ 点哪走哪 (A* 自己出门 / 上楼);
+ *      · 渐隐: frame() 里谁在屋里 (cafe.level: 0 外面 / 1 一楼 / 2 二楼) → 一楼有人: 外墙+屋顶 (shell) + 二楼整层 (upper/upglow) 都渐隐;
+ *        二楼有人: 只隐 shell (俯看二楼); 有人靠近店门 (cafe.nearDoor) → 一楼弧顶玻璃门自动推开 (绕合页转); 入夜灯泡 glow / upglow 自发光;
+ *      · buildProps 的 free() 加 cafe.inSite(x, z, 0.6) → 花园一圈不撒随机花草 / 棒棒糖树; arriveAtPlace 加 style==='cafe' → toast「走进…啦」;
+ *      · ?v= bump: town.js 0.2.49→0.2.50, index.html town.js?v=0.2.49→0.2.50, sw.js CACHE_VERSION v0.2.490.0→v0.2.500.0 + URLS_TO_CACHE 加 './mushroom-town/strawberry-cafe.js'
+ *        (bin 带 ?v=0.2.50 走 network-first 缓存, 不进预缓存); room-host.js TOWN_PLACES_STATIC / COMPANION_TOWN_WORDS 加 cafe (草莓餐厅)。
  *
  * 【性能】所有静态布景 (房子 / 城堡 / 喷泉) 烘焙成 3 个带顶点色的网格 (0.2.18 起多 1 个「窗面」发光桶);
  *   草莓 / 蛋糕 / 拐杖糖 / 花 / 草 全用 InstancedMesh。整场 draw call 20 个上下。
  */
 import * as THREE from './vendor/three.module.min.js?v=1';
-// 0.2.38: Lumière 游乐园 (astra-1) 融进小镇 —— 公园模块只负责「建造 + 动画」, 接线在下面的「游乐园融合层」
-import { buildAstraPark } from './parks/astra1-park.js?v=1';
+// 0.2.44 (2027-01-02): 游乐场换成 cloudtop-park; 0.2.47: 原版云岛 / 云梯 / 花圃 / 湖波整份抬回来 (岛顶高矮不同, 小人按高度走路) ——
+//   模块只负责「建造 + 动画 + 脚底高度 groundYWorld / 可点的岛顶与云台 pickSurfaces」, 接线在下面的「cloudtop 游乐场融合层」
+import { buildCloudtopPark, CLOUDTOP_RIDES, cloudtopToWorld } from './parks/cloudtop-park.js?v=1';
+// 0.2.46: 新家院子留下的三件蜂蜜小屋物件 (六人餐桌 + 6 把椅子 + 炭烤炉, 离线量化好的网格; 彩色石板路直接在 town.js 里摆)
+import { buildHomeYardPieces, HOME_YARD_PIECES } from './home-extras.js?v=1';
+// 0.2.49: 棉花糖小屋 (cotton-cottage 的草地岛 + 花草 + 双圆塔屋 + 屋顶粉云; 不带云海 / 彩虹湖 / 瀑布) —— 替掉游乐场门口那间粉色蘑菇糖果屋
+// 0.2.49b (用户 2027-01-02 指出「房顶是空的, 云朵呢」): 屋顶棉花糖云朵 + 烟囱蒸汽在模块里补搬 (原 sky.js 的 roof(); 贴图 cotton-clouds.webp); import ?v=1→2
+import { buildCottonCottage } from './cotton-cottage.js?v=2';
+// 0.2.50: 糖糖的草莓餐厅 (原包 scene.js 离线量化成 models/strawberry-cafe.bin; 不接原查看器的按钮 / 拖拽 / 灯池)
+import { buildStrawberryCafe, loadStrawberryCafeData } from './strawberry-cafe.js?v=1';
 
-const VERSION = '0.2.42';
+const VERSION = '0.2.50';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
 // ---------------------------------------------------------------- 常量
 
 const TOWN_RADIUS = 32;      // 布景散布半径 (2026-12-28 收小: 一圈房子就够, 不用大公园) —— 0.2.25 起只管花草 / 棒棒糖撒在哪, 不再管走路
-const WALK_RADIUS = 96;      // 0.2.25: 走路能到的半径 50 → 0.2.38: 96 (放开到整片绿草坪 + 北边融进来的 Lumière 游乐园: 公园占 z −85..−25, 最远角半径 ~94; 草地圆铺到 104)
+const WALK_RADIUS = 96;      // 0.2.25: 走路能到的半径 50 → 0.2.38: 96 (放开到整片绿草坪 + 北边融进来的游乐场: 公园占 z −85..−25, 最远角半径 ~94; 草地圆铺到 104)
 /**
- * 0.2.38: 游乐园 (astra-1) 的位置 —— 公园模块用本地坐标 (x ±40, z ±29, 入口拱门在南侧本地 (-3, 27.1), 围栏南线本地 z=27.5)。
- *   不旋转不缩放, 整体挪到小镇北边: 世界 z = 本地 z + PARK_Z; 世界 y = 本地 y + PARK_Y。
- *   PARK_Y = -0.27: 公园草板块顶面在本地 y = 0.28 (挤出的 bevel 让顶面抬高 0.18) → 世界 y ≈ 0.01,
- *   比小镇草地 (y=0) 高 1cm (不 z-fight), 又还在积雪层 (y=0.02) 下面 (冬天下雪公园也盖雪)。
- *   PARK_RECT = 公园占的世界矩形 (含边缘草带): 小镇随机花草 / 远山要让开, 走路路由也靠它判「在不在园里」。
+ * 0.2.44 (2027-01-02): 游乐场 (cloudtop-park 融入, 位置 / 缩放见 parks/cloudtop-park.js 的 CLOUDTOP_LAYOUT) ——
+ *   9 件设施整体落在小镇北边长城围墙里 (世界 x −32.5..25.2, z −83.6..−28.7), 全部贴地 y=0 (云岛不要了), 不旋转不改坐标;
+ *   PARK_RECT = 园区占的世界矩形 (跟长城围墙内沿一致): 小镇随机花草 / 远山要让开, 走路路由也靠它判「在不在园里」。
  */
-const PARK_Z = -55;
-const PARK_Y = -0.27;
 const PARK_RECT = { x0: -40.2, x1: 40.2, z0: -85.2, z1: -25.2 };
 function inParkRect(x, z) { return x > PARK_RECT.x0 && x < PARK_RECT.x1 && z > PARK_RECT.z0 && z < PARK_RECT.z1; }
-/** 公园模块实例 (buildAstraPark() 的返回); start() 里 buildPark() 之后才有 */
+/** 公园模块实例 (buildCloudtopPark() 的返回); start() 里 buildPark() 之后才有 */
 let park = null;
+/** 0.2.49: 棉花糖小屋模块实例 (buildPlace 里 style==='cotton' 时建; 建好之前 null) */
+let cotton = null;
+/** 0.2.50: 草莓餐厅模块实例 (buildPlace 里 style==='cafe' 时建; 建好之前 null) + start() 里先拉下来的量化网格 ArrayBuffer */
+let cafe = null;
+let cafeData = null;
 const WALK_SPEED = 5.0;      // 米/秒
 const CHAR_HEIGHT = 2.4;     // 角色牌子的世界高度 (画布 192x304) —— 0.2.5: 1.9→2.4 (用户「人物贴图再放大一点」)
 const CANVAS_W = 192, CANVAS_H = 304, ANCHOR_X = 96, ANCHOR_Y = 296;
@@ -188,9 +272,11 @@ const PLACES = [
   { id: 'adventure', kind: 'house', style: 'cupcake', name: '冒险馆',
     x: 8.4, z: 1.4, rot: 0.12, scale: 0.84, target: 'adventure', ready: false,
     closedText: '冒险馆还没开张 —— 以后这里会开剧本杀 / 视觉小说' },
-  { id: 'candy', kind: 'house', style: 'candy', name: '糖果屋',
-    x: -8.4, z: -6.0, rot: 0.06, scale: 0.78, target: 'candy', ready: false,
-    closedText: '糖果屋还在布置 —— 以后再来' },
+  // 0.2.49 (用户 2027-01-02): 游乐场门口这间粉色蘑菇糖果屋 (buildCandyHouse) 删了, 换成 cotton-cottage 的「棉花糖小屋」
+  //   (草地岛 + 花草 + 双圆塔屋; 原版的彩虹湖 / 瀑布 / 天上云海不要)。id 仍是 'candy' (宿主 room-host.js 的地点表 / 词表按 id 对账),
+  //   style 'cotton' → buildPlace 走 buildCottonPlace (见下); 坐标 / 朝向 / 缩放不动; ready:true = 可以走进去 (没有门热点, 不会弹面板)。
+  { id: 'candy', kind: 'house', style: 'cotton', name: '棉花糖小屋',
+    x: -8.4, z: -6.0, rot: 0.06, scale: 0.78, target: 'candy', ready: true },
   // 糖果树屋 (2026-12-29, 用户给的参考图): 小路左边、占卜屋(第一间蘑菇房)前面那块草地后面。
   //   rot 不是「歪一点点」而是 -0.62: 门朝小路和花园出口(Spawn)那一侧, 从花园出来第一眼就能看到门脸和滑梯。
   //   0.2.14 用户「离旁边的蘑菇小屋再拉开一点距离」: (-8.6, 19.0) → (-8.8, 21.4) —— 离占卜屋 (-6.6, 12.6) 中心 6.7 → 9.1 米。
@@ -201,7 +287,13 @@ const PLACES = [
   { id: 'candytree', kind: 'house', style: 'candytree', name: '糖果屋',
     x: -9.4, z: 25.0, rot: -0.62, scale: 0.78, target: 'candytree', ready: false,
     closedText: '糖果屋还在布置 —— 以后再来' },
+  // 0.2.50 (用户 2027-01-02): 糖糖的草莓餐厅 —— 放到糖果屋 (棉花糖树屋, candytree -9.4, 25.0) 街对面的空草地上 (主路东侧 +x):
+  //   (9.6, 25.0) 跟糖果屋隔路正对; style 'cafe' → buildPlace 走 buildCafePlace (不弹面板 / 不跳沙盒, ready:true = 能走进去, 没有门热点);
+  //   模型花园半径 5.57×0.78≈4.34 → 靠路一侧草坪边在 x≈5.26, 离路沿 (x=1.7) 还有 3.5 米草地。
+  { id: 'cafe', kind: 'house', style: 'cafe', name: '草莓餐厅',
+    x: 9.6, z: 25.0, rot: 0.06, scale: 0.78, target: 'cafe', ready: true },
   // 0.2.37 (2026-12-31): 游乐场开张 —— 点拱门 (或点城堡, 女娃走到门口) → 宿主弹「选一版」→ 进 Astra 游乐园。
+  //   (0.2.44: 游乐园已融进小镇同一场景, 不再弹面板 —— 点拱门/城堡门头只是穿门洞走过去, 见 passParkGate)
   //   · ready: true → 才有拱门点击热点 + 到门口会发 mushroom:open;
   //   · 城堡没有 addDoor (不写 doorZ), 改由 gate: [本地 x, y, z] + gateSize: [宽, 高, 厚] 摆同一个门热点:
   //     0.2.39 拱门加宽: 柱 x=±5.263 / z=R=6.5 / 拱顶 y≈8.1 → 热点中心 (0, 4.0, 6.5), 宽 9.9 × 高 7.8 (整扇大门都能点)。
@@ -209,15 +301,22 @@ const PLACES = [
   { id: 'playground', kind: 'castle', name: '游乐场',
     x: -3, z: -33.675, rot: 0, scale: 0.95, target: 'playground', ready: true,
     gate: [0, 4.0, 6.5], gateSize: [9.9, 7.8, 1.0] },
-  // 0.2.38 (2026-12-31): Lumière 游乐园 (astra-1) 融进小镇同一场景 —— 园里的 4 个「地方」。
+  // 0.2.44 (2027-01-02): cloudtop-park 游乐场 (设施落到地上, 不要云岛) 融进小镇同一场景 —— 园里的 9 件设施各登记成一个「地方」。
   //   · 它们不是房子 (没有墙 / 门 / 近景机位): start() 的 PLACES 循环看到 park:true 就只登记成「地方」, 不调 buildPlace;
-  //   · x/z = 设施中心的世界坐标 (公园本地 z + PARK_Z = -55); ax/az = 上客点 / 站位 (世界坐标) ——
-  //     既是玩家走到就上设施的触发点 (PARK_RIDES.board), 也是猫 / 男娃被叫来巡视时的落脚点;
+  //   · x/z = 设施中心的世界坐标 (cloudtopToWorld: 本地 × 0.8 + (0.6, -51.8)); ax/az = 设施旁边站定的落脚点 (世界坐标, 障碍圈外) ——
+  //     猫 / 男娃被叫来「去某设施」就走到这儿;
   //   · id 必须跟 room-host.js 的 TOWN_PLACES_STATIC / COMPANION_TOWN_WORDS 对得上 (probe_town_bring P4 会按 id 对账)。
-  { id: 'carousel', kind: 'ride', name: '旋转木马', x: -21, z: -42, ready: true, target: 'carousel', park: true, ax: -21, az: -32.2 },
-  { id: 'ferris', kind: 'ride', name: '摩天轮', x: -21, z: -64, ready: true, target: 'ferris', park: true, ax: -21, az: -51 },
-  { id: 'coaster', kind: 'ride', name: '过山车', x: 5, z: -39.4, ready: true, target: 'coaster', park: true, ax: 5, az: -34 },
-  { id: 'fountain', kind: 'fountain', name: '喷泉', x: -3, z: -55, ready: true, target: 'fountain', park: true, ax: -3, az: -49.6 },
+  // 0.2.47: 云岛回来了 —— x/z = 设施中心的世界坐标, ax/az = 原版 main.js moveToEntry 的「设施旁边站定点」(在各自岛顶, 世界坐标);
+  //   站高不一样 (岛 0 = 0 / 岛 1,2,6 = 2.63 / 岛 3,5 = 5.84 / 岛 4 = 6.86), 小人沿云梯自己走上去 (高度见 cloudtop-park.js groundYWorld)。
+  { id: 'wheel', kind: 'ride', name: '星愿摩天轮', x: -17.6, z: -69.14, ready: true, target: 'wheel', park: true, ax: -16.29, az: -63.83 },
+  { id: 'carousel', kind: 'ride', name: '玫瑰旋转木马', x: -13.22, z: -54.91, ready: true, target: 'carousel', park: true, ax: -10.18, az: -49.98 },
+  { id: 'coaster', kind: 'ride', name: '穿云过山车', x: -4.09, z: -54.91, ready: true, target: 'coaster', park: true, ax: -2.54, az: -52.69 },
+  { id: 'cups', kind: 'ride', name: '午后旋转茶杯', x: -10.81, z: -38.33, ready: true, target: 'cups', park: true, ax: -6.24, az: -34.84 },
+  { id: 'chairs', kind: 'ride', name: '彩虹飞椅', x: 1.38, z: -43.66, ready: true, target: 'chairs', park: true, ax: -2.34, az: -40.15 },
+  { id: 'ship', kind: 'ride', name: '天鹅海盗船', x: 13.79, z: -53.37, ready: true, target: 'ship', park: true, ax: 10.33, az: -49.25 },
+  { id: 'tower', kind: 'ride', name: '星星跳楼机', x: 18.17, z: -66.07, ready: true, target: 'tower', park: true, ax: 17.35, az: -62.59 },
+  { id: 'lake', kind: 'ride', name: '天鹅湖', x: 7.07, z: -35.92, ready: true, target: 'lake', park: true, ax: 0.94, az: -35.55 },
+  { id: 'castle', kind: 'ride', name: '云顶城堡', x: 1.38, z: -69.87, ready: true, target: 'castle', park: true, ax: 1.38, az: -63.61 },
 ];
 
 /** 奶油路 (折线)。第一段: 拱门 → 广场, 一直铺到 z=46 (镜头跟着人往回退也在路上) */
@@ -1687,11 +1786,11 @@ function buildCastleMushroom(g) {
 // ================================================================ 0.2.41 门头 (原游乐场城堡 → 挪到游乐园正门)
 //   0.2.41 用户: 「门内两个圆弧低围墙删了, 把它们连接的两个尖顶塔挪到门口摆放, 里面原模型的绿色灯带拱门弄到外面来替换现在那个粉色的,
 //     整个围墙向后推进, 一进门就踩在原游乐场的绿色地皮上」
-//   · 门头不再和园门隔一段院子: 弧墙拆掉, 公园模块自带的绿色灯带拱门直接当正门 (世界中心 (-3, 2.43, -27.9), 半径 5, 管 0.24);
-//     ⚠️ 绿色拱门建在 astra1-park.js 里, 这里只把立体字按它的拱圈摆上去, 公园模块不动;
+//   · 门头不再和园门隔一段院子: 弧墙拆掉, 绿色灯带拱门直接当正门 (世界中心 (-3, 2.43, -27.9), 半径 5, 管 0.24);
+//     0.2.44: 旧公园模块 astra1-park.js 删了 → 绿色拱门 (两柱 + 半圆管 + 28 颗灯泡 + 两根旗杆旗子) 在 buildCastle 里自己重建, 几何/颜色/位置照旧;
 //   · 门头的摆放 (PLACES playground): p = (-3, -33.675), scale 0.95 → 局部 R = 6.5 正好是世界 z = -27.5 (园门线 / 公园南围栏线)。
 //   · 立体字 / 城墙全用「世界目标 → 局部 = (世界 - p) / 0.95」换算, 见下面各常量。
-const PARK_GREEN_ARCH = { x: -3, y: 2.43, z: -27.9, r: 5, tube: 0.24 };   // 公园绿色灯带拱门世界坐标 (PARK_Y + 2.7, PARK_Z + 27.1)
+const PARK_GREEN_ARCH = { x: -3, y: 2.43, z: -27.9, r: 5, tube: 0.24 };   // 绿色灯带拱门世界坐标 (原 astra 公园本地 (-3, 2.7, 27.1) + 偏移 (-0.27 / -55))
 /** 门洞半宽 (局部): 绿色拱门两柱世界 x = -8 / +2 → 柱距 10m / 2 / 0.95 = 5.263; 南墙从柱心起, 墙端藏在柱子里 */
 const CASTLE_GATE = { half: 5.263 };
 /** 门口四座小尖顶塔 (局部, 全在南墙线 z = R = 6.5 上): 内侧一对 (±9.0 → 世界 x -11.55 / 5.55), 外侧一对 (±12.9 → 世界 x -15.26 / 9.26);
@@ -1903,13 +2002,40 @@ function buildCastle(g, p) {
     g.add(mesh(new THREE.SphereGeometry(0.3, 12, 10), GOLD(), tx, 6.2 + 2.9 + 0.12, tz));
   }
 
-  // 0.2.39 / 0.2.40 (用户: 「游乐园三字能做成立体字吗? 一个一个地放到外面的拱门上面去」「能做成圆体吗? 配色有点土」):
+  // 0.2.44: 绿色灯带拱门 —— 旧公园 astra1-park.js 删了, 从里面挪回来自己建 (世界位置 / 尺寸 / 颜色跟原来一模一样):
+  //   世界中心 = PARK_GREEN_ARCH (-3, 2.43, -27.9) → 局部 = (世界 − p) / scale → 拱心 (0, 2.43/scale, 6.079), 拱圈半径 5/scale, 管 0.24/scale;
+  //   两柱在局部 x = ±(5/scale) = 门洞半宽 CASTLE_GATE.half (±5.263 → 世界 −8 / +2), 柱高 2.7 世界米;
+  //   28+1 颗灯泡沿半圆排在拱圈正面 (glow 桶 → 入夜随窗面一起亮), 两根金旗杆 + 左珊瑚 / 右黄两面旗。
+  //   (原版 astra1-park.js 里 y 是「公园草面 0.27」那套: 世界 y = 本地 y − 0.27; 这里直接写世界 y / scale。)
+  const A = PARK_GREEN_ARCH, AR = A.r / scale, archY = A.y / scale, archZ = (A.z - p.z) / scale, archTube = A.tube / scale;
+  // 0.2.45 (2027-01-02 用户:「门口那个绿色拱门有点不协调, 帮我换成粉色」): 拱圈 + 两柱从青色 0x287c80 换成粉 0xff9ebb (跟门头四座小塔同款粉)
+  const archPink = mat(0xff9ebb, { roughness: 0.62 });
+  const archCream = mat(0xfff0cc, { roughness: 0.72 });
+  const archGold = mat(0xd7a64a, { metalness: 0.45, roughness: 0.35 });
+  const archBulb = mat(0xfff1c5, { roughness: 0.5, glow: true });
+  g.add(mesh(new THREE.TorusGeometry(AR, archTube, 8, 64, Math.PI), archPink, 0, archY, archZ));
+  for (const sx of [-1, 1]) {
+    g.add(mesh(new THREE.CylinderGeometry(0.34 / scale, 0.34 / scale, 2.7 / scale, 14), archPink, sx * AR, 1.28 / scale, archZ));
+    g.add(mesh(new THREE.CylinderGeometry(0.55 / scale, 0.55 / scale, 0.35 / scale, 16), archCream, sx * AR, 0.13 / scale, archZ));
+    g.add(mesh(new THREE.SphereGeometry(0.4 / scale, 14, 12), archGold, sx * AR, 2.61 / scale, archZ));
+    g.add(mesh(new THREE.CylinderGeometry(0.045 / scale, 0.045 / scale, 2.7 / scale, 8), archGold, sx * AR, 4.18 / scale, archZ));
+    g.add(mesh(new THREE.BoxGeometry(1.2 / scale, 0.65 / scale, 0.03 / scale),
+      mat(sx < 0 ? 0xea7969 : 0xeeb951, { roughness: 0.72 }), sx * AR + 0.6 / scale, 5.13 / scale, archZ));
+  }
+  const bulbGeo = new THREE.SphereGeometry(1, 8, 6);
+  for (let i = 0; i <= 28; i++) {
+    const a = (i * Math.PI) / 28;
+    const bulb = mesh(bulbGeo, archBulb, AR * Math.cos(a), archY + AR * Math.sin(a), archZ + 0.27 / scale);
+    bulb.scale.setScalar(0.095 / scale);
+    g.add(bulb);
+  }
+
+  // 0.2.39 / 0.2.40 (用户: 「游乐园三字能做成成立体字吗? 一个一个地放到外面的拱门上面去」「能做成圆体吗? 配色有点土」):
   //   三个【圆体立体字】沿拱圈顶一个一个排开 (中间「乐」在拱顶正中最高, 两边「游」「园」顺着弧线低一点), 字脚嵌进拱圈里, 面朝 +z (镇广场方向)。
   //   每个字单独一个网格 (ExtrudeGeometry 厚 0.4 局部 ≈ 0.38m), 双色材质 [正面奶油白, 侧面+包边彩色] (ExtrudeGeometry 的材质组: 0 = 前后盖, 1 = 侧壁),
   //   夜里靠 emissive 微微发亮; castShadow false (手机上不占阴影贴图), noBake 留实物。
-  // 0.2.41: 拱圈换成了公园模块自带的绿色灯带拱门 (PARK_GREEN_ARCH, 世界坐标) → 三个字按它的圆环重新排:
+  // 0.2.41: 拱圈换成了绿色灯带拱门 (PARK_GREEN_ARCH, 世界坐标) → 三个字按它的圆环重新排:
   //   局部 = (世界 − p) / scale; 该横向位置上的拱圈顶 = 拱心高 + √(半径² − 偏移²) + 管半径
-  const A = PARK_GREEN_ARCH, AR = A.r / scale, archY = A.y / scale, archZ = (A.z - p.z) / scale, archTube = A.tube / scale;
   const LET = 1.62;                     // 字高 (局部) → 世界 ≈ 1.54m
   for (const { ch, face, side, dx } of CASTLE_LETTERS) {
     const lx = dx / scale;
@@ -1951,13 +2077,17 @@ function buildCastle(g, p) {
 //     ⚠️ 门 / 前山墙中线在本地 x = 0 (不是房子几何中心): 主体面宽 9.4 → XL = -5.95, XR = 3.45。
 //   · 不包园: 院子四周敞开, 只做门前石板路 + 入口两侧各 3 块饼干围栏 + 2 根奶油顶灯柱。
 //     院子预留地 + 门前通道里不摆镇上的随机花草 / 棒棒糖 (见 buildHomeSite)。
+// 0.2.46: 老华夫洋楼回归, 并放大到原来蜂蜜华夫小屋院子的占地 (用户: 「把原来的房子放大, 放到这个这么大的面积, 我发现原来那个有点小」)
 const HOME = {
-  x: -32, z: 16.3, rot: 0, scale: 1.0, approachDist: 6.4,
+  // 0.2.46: scale 1.0 → 1.4 (房体面宽 9.4→13.2, 进深 5.0→7.0, 山墙尖 9.74→13.64; 房体世界 z 11.47~24.63, 披檐 11.05~25.05)。
+  //   approachDist 跟着 ×scale: 门口站位 = HOME.x + 6.4×1.4 = -23.04 (台阶前缘 -24.55 外 1.5m)。
+  x: -32, z: 16.3, rot: 0, scale: 1.4, approachDist: 6.4,
   bodyCx: -1.25,                                               // 主体中心在本地 x (门 / 前山墙中线 = 0; 主体面宽 9.4 → XL = -5.95, XR = 3.45) —— 近景机位按它居中
-  yard: { x0: -37.5, x1: -12.0, z0: 11.0, z1: 30.6 },        // 院子预留地 (世界坐标 25.5m × 19.6m: 房子坐在最里面, 台阶前留出约 15m 深的院坝): 以后加锦鲤池 / 花圃 / 长桌; 0.2.32 z1 24.2→28.6 秋千挪到房子左侧; 0.2.35 秋千再往左往后 + 座椅加宽 → 28.6→29.4 (随机花草要让开); 0.2.38 秋千往左到 z=27.8 → 29.4→30.6 (盖住花球拱外沿)
-  walk: { x0: -28.0, x1: -1.5, z0: 14.35, z1: 18.25 },      // 门前通道: 石板路 + 入口围栏 + 灯柱 (主路西沿 → 台阶前); 也让路边的奶油花边让开
-  // 石板路中线 (世界坐标): 主路西沿 → 台阶前 (路尾压到台阶下面, 台阶前缘 x ≈ -26.7)
-  path: [[-1.7, 16.55], [-4.3, 16.48], [-8.0, 16.38], [-12.5, 16.3], [-17.5, 16.3], [-22.0, 16.3], [-26.9, 16.3]],
+  // 0.2.46: 新家预留地 = 放大后的旧洋楼 + 房侧六人餐桌 / 炭烤炉 (z 5.6~11) + 房侧秋千 (z 26.2~31.4) → 随机花草 / 棒棒糖 / 奶油花边让开
+  yard: { x0: -39.8, x1: -15.8, z0: 5.6, z1: 32.2 },
+  walk: { x0: -18.0, x1: -1.5, z0: 14.35, z1: 18.25 },       // 门前通道: 石板路 + 入口围栏 + 灯柱 (主路西沿 → 彩色石板路那头); 也让路边的奶油花边让开
+  // 石板路中线 (世界坐标): 主路西沿 → 彩色石板路第一块 (0.2.46 路尾 -16.9 → -14.7, 压进最后一块彩砖下面接上)
+  path: [[-1.7, 16.55], [-4.3, 16.48], [-8.0, 16.38], [-12.5, 16.3], [-14.7, 16.3]],
   pathW: 1.5,
   // 入口围栏 (世界坐标线段 [x1, z1, x2, z2]): 石板路两侧各 3 块板 (每块 0.78m 宽 = 1 格围栏贴图)。
   //   以后想延长 / 围成整圈: 往这里加线段就行, 板块自动按长度平分。
@@ -1977,6 +2107,28 @@ const HOME_OBSTACLES = [];
 for (let lx = -5.0; lx <= 3.01; lx += 1.6) for (const lz of [-1.45, 0, 1.45]) HOME_OBSTACLES.push([lx, lz, 1.6]);
 for (const lx of [-1.9, -0.65, 0.65, 1.9]) HOME_OBSTACLES.push([lx, 3.55, 1.1]);     // 门廊平台 (x ±2.9, z 2.5~4.4)。试过 3.4 / 1.3 想把平台堵死, 实测反而把「目标点设在房子肚子里」时的落点从墙外 0.12m 推进墙里 0.39m → 退回原值
 for (const lx of [-1.3, 0, 1.3]) HOME_OBSTACLES.push([lx, 4.8, 0.72]);
+
+// ------------------------------------------------------------ 0.2.46 新家院子: 蜂蜜小屋留下的三件 (餐桌 + 炭烤炉 + 彩色石板路)
+/**
+ * 0.2.43 曾把「糖糖的蜂蜜华夫小屋」整栋接进新家; 0.2.46 用户撤回 (嫌小屋丑, 要恢复原来的房子和家具), 只留下院子里的三件搬进旧洋楼的院子:
+ *   ① 六人长桌 + 格纹桌旗 + 6 把原木软垫餐椅   ② 翻盖炭烤炉   ③ 门口彩色石板路 16 块
+ *   · ① ② 的几何数据在 home-extras.js (离线从素材包生成器 house.js 抽出, 按顶点色量化); 摆放 / 缩放 / 障碍在这里 + buildHomeYard()。
+ *   · ③ 是 16 块扁方砖, 参数跟模型 garden 层一样 (本地米 × 0.8): 进深 0.72→0.576, 间距 0.791→0.6328; 直接 BoxGeometry 摆, 走 buildHomeEntrance 进烘焙。
+ *   · 位置: 旧房放大后 (HOME.scale 1.4) 房体在 z 11.47~24.63, 台阶前缘 x -24.55:
+ *       - z < 11 那一侧是房侧院地 → 餐桌 (-21.6, 9.4) + 烤炉 (-24.4, 6.7) (缩放 0.8, 朝向 yaw π/2: 本地 x → 世界 -z, 世界 x = 组.x + lz×0.8, 世界 z = 组.z − lx×0.8);
+ *       - z > 26 那一侧是旧秋千 (SWING, x = -32, z = 28.8);
+ *       - 门口: 彩色石板路从台阶前 (-24.2) 一路铺到 -14.7, 接上镇上的旧石板路 (HOME.path 路尾 -14.7)。
+ */
+const HOME_YARD = {
+  scale: 0.8,
+  dining: { x: -21.6, z: 9.4, yaw: Math.PI / 2 },       // 六人长桌 + 6 把椅子 整体中心 (世界占地 x -22.89~-20.31, z 8.04~10.76)
+  grill: { x: -24.4, z: 6.7, yaw: Math.PI / 2 },        // 炭烤炉 (世界占地 x -25.14~-23.66, z 6.07~7.34)
+  // 彩色石板路 (16 块): 第 i 块中心 x = x0 + i×dx, z = z0 − wobbleZ×sin(i×phase); yaw = π/2 + wobbleYaw×sin(i×phase); 颜色 i 偶 / 奇交替
+  //   w = 横向 (本地 x → 世界 z, 跨着路摆) / d = 行进方向 (本地 z → 世界 x); 顶面 y ≈ 0.076, 比旧石板路 (0.06) 略高
+  slabs: { x0: -24.2, z0: 16.3, dx: 0.6328, wobbleZ: 0.152, wobbleYaw: 0.06, phase: 0.44, n: 16,
+           w: 1.4712, h: 0.0608, d: 0.576, y: 0.0456, colors: [0xf2d6aa, 0xe8bc92] },
+};
+let homeYardGroup = null, homeYardInfo = null;     // ① ② 的组 (bakeAll 之后挂 scene) / 信息 (探针用)
 
 // ---- 贴图 / 材质 (贴图只加载一次; 法线图等贴图到了再挂上)
 /** 由贴图亮度现算法线图 (Sobel, 环绕采样, three.js 约定 R = -dh/du, G = -dh/dv): 瓦楞 / 石缝 / 木纹的凹凸都从这儿来 */
@@ -2748,8 +2900,12 @@ function buildHomeEntrance(site) {
   const capM = mat(0xdfa046, { roughness: 0.32 });                 // 蜂蜜色圆顶 / 灯架
   const ballM = mat(0xfff1dc, { roughness: 0.72 });                // 奶油球
   const glowM = mat(0xffd98a, { roughness: 0.3, glow: true });     // 灯罩 → 夜里亮
-  // 门前石板路: 主路西沿 → 门廊台阶前 (带状网格, UV 按真实米数平铺)
+  // 门前石板路: 主路西沿 → 彩色石板路那头 (带状网格, UV 按真实米数平铺)
   homeAdd(site, flagM, homePathGeo(HOME.path, HOME.pathW, 0.06, 2.0));
+  // 0.2.46: 蜂蜜小屋的门口彩色石板路 (16 块扁方砖) → 单独挂在 bakeRoot 下 (不带 placeId → 点它只算点地面), 进烘焙
+  const slabs = new THREE.Group();
+  bakeRoot.add(slabs);
+  buildHomeSlabs(slabs);
   for (const [x1, z1, x2, z2] of HOME.fences) homeFenceLine(site, x1, z1, x2, z2, fenceM, postM, capM, ballM, 3);
   for (const [lx, lz] of HOME.lampPosts) homeLampPost(site, lx, lz, postM, capM, ballM, stoneM, stoneLM, glowM);
   // 0.2.27: 删掉石板路两侧等间距的两排花丛 (用户: 「小路两边整整齐齐的那一排等间距摆放的花也太扯淡了先删掉,
@@ -2819,7 +2975,9 @@ function doorPad(approach, scale) {
  *   球与球之间 + 球自己的缝里塞叶子 (用户: 「切叶子出来塞」)。
  */
 const SWING = {
-  x: -32.0, z: 27.8, yaw: Math.PI / 2,            // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙 z=22.25 之外 1.75m); 0.2.35 再往左往后挪一点; 0.2.38 用户: 再往后挪到【房子侧面中线】(x=-32 = 侧墙 x -34.5~-29.5 的中点) + 再往左让出距离 (z 26.9→27.8)
+  // 世界位置 / 朝向: 本地 +z 朝院子 (+x); 0.2.33 从门前挪到房【左侧】(左墙之外); 0.2.35 再往左往后挪一点; 0.2.38 用户: 再往后挪到【房子侧面中线】(x=-32) + 再往左让出距离 (z 26.9→27.8);
+  // 0.2.46: 旧洋楼放大到 1.4 倍后左墙在 z 24.63 (披檐 25.05) → 秋千往南再让 1 米 (z 27.8→28.8; 花球拱北沿 ≈ 26.25 离披檐 1.2m), 秋千本身不放大
+  x: -32.0, z: 28.8, yaw: Math.PI / 2,
   beamY: 3.52, beamLen: 3.7, beamW: 0.16,          // 顶梁 (A 字架顶)
   apexX: 1.62, footX: 1.72, footZ: 1.22, legW: 0.16,     // A 字架: 顶在 z=0, 两脚前后撇开
   roofZ: 0.42, roofY: 3.76,                        // 棚架前后梁
@@ -3315,6 +3473,7 @@ function buildBalconyRoses() {
   g.name = 'balconyRoses';
   g.position.set(homePlaceXf.x, 0, homePlaceXf.z);
   g.rotation.y = homePlaceXf.yaw;
+  g.scale.setScalar(homePlaceXf.scale);          // 0.2.46: 卡片是房子本地坐标 → 跟着 HOME.scale (1.4 倍) 一起放大
   const mesh = new THREE.Mesh(mergeSwingCards(list), mat);
   mesh.name = 'balconyRosesMesh';
   mesh.castShadow = false; mesh.receiveShadow = false;
@@ -3324,9 +3483,147 @@ function buildBalconyRoses() {
   return g;
 }
 
+// ------------------------------------------------------------ 0.2.46 新家院子: 餐桌 + 炭烤炉 + 彩色石板路
+/**
+ * 彩色石板路 (16 块扁方砖): 蜂蜜小屋 garden 层同参数 (见 HOME_YARD.slabs), 铺在旧房台阶前 → 接上镇上的石板路。
+ *   走烘焙 (0 draw call): 挂在 bakeRoot 下, 组【不带 placeId】→ 点彩砖只当点地面 (不算点房子); 投影 / 接影跟镇上布景一样。
+ *   尺寸: 横向 (世界 z) 1.4712 / 进深 (世界 x) 0.576 / 高 0.0608, 中心 y 0.0456 (顶面 0.076, 略高于旧石板路 0.06, 不打架)。
+ *   ⚠️ 必须在 bakeAll() 之前调 (buildHomeEntrance 里)。
+ */
+function buildHomeSlabs(parent) {
+  const S = HOME_YARD.slabs;
+  const mats = S.colors.map((c) => mat(c, { roughness: 0.84 }));
+  const g = new THREE.Group();
+  g.name = 'homeYardSlabs';
+  for (let i = 0; i < S.n; i++) {
+    const a = i * S.phase;
+    const m = mesh(new THREE.BoxGeometry(S.w, S.h, S.d), mats[i % 2], S.x0 + i * S.dx, S.y, S.z0 - S.wobbleZ * Math.sin(a));
+    m.rotation.y = Math.PI / 2 + S.wobbleYaw * Math.sin(a);
+    m.name = 'homeYardSlab' + i;
+    g.add(m);
+  }
+  parent.add(g);
+  return g;
+}
+
+/**
+ * 0.2.46: 蜂蜜小屋院子留下的两件大件 —— 六人长桌 (+ 6 把原木软垫餐椅) / 翻盖炭烤炉, 摆进旧洋楼的房侧院地 (位置见 HOME_YARD)。
+ *   几何来自 home-extras.js (buildHomeYardPieces): 长桌 1 个 Mesh + 6 把椅子 1 个 InstancedMesh + 烤炉 1 个 Mesh = 3 draw call;
+ *   材质 MeshStandardMaterial + 顶点色 (受光: 昼夜 / 天气 / 雾跟镇上同一套), 投影 + 接影。
+ *   同时把障碍圆并进 obstacles (餐桌: 中心 1 颗 + 椅子四个角各 1 颗; 烤炉 1 颗) → 走路 / 寻路都绕开。
+ *   在 bakeAll() 之后调 (不进烘焙), 在 start() 的 shadowMap.needsUpdate 之前 → 启动时一起烘进阴影图。
+ */
+function buildHomeYard() {
+  const pieces = buildHomeYardPieces();
+  const Y = HOME_YARD, s = Y.scale;
+  const g = new THREE.Group();
+  g.name = 'homeYard';
+  for (const [obj, place] of [[pieces.dining, Y.dining], [pieces.grill, Y.grill]]) {
+    obj.position.set(place.x, 0, place.z);
+    obj.rotation.y = place.yaw;
+    obj.scale.setScalar(s);
+    g.add(obj);
+  }
+  scene.add(g);
+  homeYardGroup = g;
+  // 障碍圆 (世界坐标; 模型外接盒 ×0.8: 餐桌+椅子 x ±1.27 / z ±1.36, 烤炉 x ±0.74 / z ±0.64):
+  //   长桌长边沿世界 z (yaw π/2) → 两排椅子在 x 两侧 (x ±0.9 附近), 四个角各补一颗
+  const obs = [
+    { x: Y.dining.x, z: Y.dining.z, r: 1.4 },
+    { x: Y.dining.x - 0.85, z: Y.dining.z - 0.55, r: 0.95 },
+    { x: Y.dining.x - 0.85, z: Y.dining.z + 0.55, r: 0.95 },
+    { x: Y.dining.x + 0.85, z: Y.dining.z - 0.55, r: 0.95 },
+    { x: Y.dining.x + 0.85, z: Y.dining.z + 0.55, r: 0.95 },
+    { x: Y.grill.x, z: Y.grill.z, r: 1.0 },
+  ];
+  for (const o of obs) obstacles.push(o);
+  const S = Y.slabs;
+  homeYardInfo = {
+    dining: { x: Y.dining.x, z: Y.dining.z, yaw: Y.dining.yaw, scale: s, half: [1.27, 1.36] },
+    grill: { x: Y.grill.x, z: Y.grill.z, yaw: Y.grill.yaw, scale: s, half: [0.74, 0.64] },
+    pieces: HOME_YARD_PIECES,
+    obstacles: obs.length,
+    slabs: S.n,
+    slabRangeX: [+(S.x0 - S.d / 2).toFixed(3), +(S.x0 + (S.n - 1) * S.dx + S.d / 2).toFixed(3)],
+    homeScale: HOME.scale,
+  };
+  return g;
+}
+
+function buildCottonPlace(p) {
+  const scale = p.scale || 1;
+  const d = faceDir(p);
+  const yaw = Math.atan2(d.x, d.z) + (p.rot || 0);
+  cotton = buildCottonCottage(scene, { x: p.x, y: 0.02, z: p.z, yaw, scale });
+  const clickR = 6.0, clickH = 11;
+  const zone = new THREE.Mesh(
+    new THREE.CylinderGeometry(clickR * scale, clickR * scale, clickH * scale, 16),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+  zone.position.set(p.x, 0.02 + (clickH * scale) / 2, p.z);
+  zone.userData.placeId = p.id;
+  scene.add(zone);
+  clickables.push(zone);
+  for (const [lx, lz, r, h] of [[-2.75, -1, 2.95, 3.4], [2.22, -1.35, 3.25, 6.6]]) {
+    const w = cotton.toWorld(lx, lz);
+    const proxy = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * scale, r * scale, h * scale, 12),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    proxy.position.set(w.x, 0.02 + (h * scale) / 2, w.z);
+    proxy.userData.pickPlace = p.id;
+    proxy.userData.cottonProxy = true;
+    proxy.updateMatrixWorld(true);
+    solidExtras.push(proxy);
+    scene.add(proxy);
+  }
+  const fw = cotton.toWorld(-1.86, 0.22);          // 门厅 (foyer)
+  const approach = new THREE.Vector3(fw.x, 0, fw.z);
+  const look = { x: p.x - 0.4, y: 2.5, z: p.z, yaw, pitch: 0.14, dist: 18.5 };
+  return { approach, look, zoneR: 3.1 };
+}
+
+function buildCafePlace(p) {
+  if (!cafeData) return null;                    // 模型没拉下来 → 这间店先不建 (别留一堵看不见的碰撞)
+  const scale = p.scale || 1;
+  const d = faceDir(p);
+  const yaw = Math.atan2(d.x, d.z) + (p.rot || 0);
+  const f = { x: Math.sin(yaw), z: Math.cos(yaw) };
+  cafe = buildStrawberryCafe(scene, { x: p.x, y: 0, z: p.z, yaw, scale }, cafeData);
+  // 整座花园 + 屋身的隐形圆柱热区 (粗筛: 射线穿过它才去射实物 / 地面落点; 跟别家房子同一个套路)
+  const clickR = 5.6, clickH = 11.4;
+  const zone = new THREE.Mesh(
+    new THREE.CylinderGeometry(clickR * scale, clickR * scale, clickH * scale, 20),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+  zone.position.set(p.x, (clickH * scale) / 2, p.z);
+  zone.userData.placeId = p.id;
+  scene.add(zone);
+  clickables.push(zone);
+  // 屋身 / 屋顶的隐形代理 (点墙 / 屋顶算点中这家店; 三个圆柱取自原包壳层包围盒: 一层墙到檐口 / 穹顶 / 顶心草莓)
+  for (const [r, y0, h] of [[3.9, 0, 7.2], [3.8, 7.0, 2.2], [2.2, 9.0, 2.3]]) {
+    const proxy = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * scale, r * scale, h * scale, 16),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    proxy.position.set(p.x, (y0 + h / 2) * scale, p.z);
+    proxy.userData.pickPlace = p.id;
+    proxy.userData.cafeProxy = true;
+    proxy.updateMatrixWorld(true);
+    solidExtras.push(proxy);
+    scene.add(proxy);
+  }
+  // 落脚点 = 一楼门内 (本地 0, 2.3; 门洞正前方, 四周没有家具) —— 点餐厅 / AI 叫「去草莓餐厅」= 走进店里站定
+  const aw = cafe.toWorld(0, 2.3);
+  const approach = new THREE.Vector3(aw.x, 0, aw.z);
+  // 近景机位 (点餐厅 → 正对店门): dist 14 让相机停在主路和糖果屋树冠之间的空处 (-4.7, 25.9), 不会钻进对面树冠
+  const look = { x: p.x + f.x * 0.6 * scale, y: 3.25, z: p.z + f.z * 0.6 * scale, yaw, pitch: 0.13, dist: 14 };
+  return { approach, look, zoneR: 3.6 * scale };
+}
+
 function buildPlace(p) {
   const g = new THREE.Group();
   const scale = p.scale || 1;
+  // 0.2.49: 棉花糖小屋走自己的建造流程 (不进烘焙 / 不 push 障碍圆 / 屋内碰撞由模块管)
+  if (p.style === 'cotton') return buildCottonPlace(p);
+  // 0.2.50: 草莓餐厅 —— 模型 + 内部碰撞走 strawberry-cafe.js (不 push 大障碍圆 / 没有门热点)
+  if (p.style === 'cafe') return buildCafePlace(p);
   let approachDist = 4.7, obstacleR = 2.9, clickR = 4.1, clickH = 6.4;
   if (p.kind === 'castle') {
     // 0.2.41: 只建门头 (四座小尖顶塔 + 公园绿色灯带拱门上的立体字 + 环绕全园的长城围墙 + 气球 + 招牌); 大圆蘑菇挪到 CASTLE_MUSH 单独建 (见下);
@@ -3350,8 +3647,9 @@ function buildPlace(p) {
     buildCandyTreeHouse(g);
     obstacleR = 2.0; clickR = 5.2; clickH = 10.4;      // 树屋又高又大: 热区/障碍圈按它自己的尺寸来
   } else if (p.style === 'home') {
+    // 0.2.46: 旧华夫洋楼回归 (+ HOME.scale 1.4 → 面宽 13.2 / 主屋脊 12.4 / 山尖 13.64); 主体由 HOME_OBSTACLES 网格铺满 (半径 ×scale), 这圈只兜住门廊一带; 热区 (clickR 6.8 × 1.4 = 9.52) 要盖住左翼 (本地 x 到 -6.25)
     buildHomeHouse(g);
-    approachDist = HOME.approachDist; obstacleR = 3.2; clickR = 6.8; clickH = 10.6;      // 0.2.25 新家: 面宽 9.4 / 主屋脊 8.85 / 山尖 9.74 → 主体由 HOME_OBSTACLES 网格铺满, 这圈只兜住门廊一带; 热区要盖住左翼 (本地 x 到 -6.25)
+    approachDist = HOME.approachDist; obstacleR = 3.2; clickR = 6.8; clickH = 10.6;
   } else {
     buildCakeHouse(g);
     clickH = 7.6;
@@ -3378,12 +3676,13 @@ function buildPlace(p) {
       obstacles.push({ x: w.x, z: w.z, r });
     }
   }
-  // 0.2.21 新家: 门廊 / 台阶 / 左翼墙 / 墙角伸出主障碍圆 (r = 3.7) 的部分 → 补小圆障碍, 别让人从上面穿过去
+  // 0.2.21 新家: 门廊 / 台阶 / 左翼墙 / 墙角伸出主障碍圆的部分 → 补小圆障碍, 别让人从上面穿过去
+  // 0.2.46: HOME_OBSTACLES 的半径是「本地米」(跟 HOME.scale=1 时一样) → 放大后世界半径要 ×scale, 不然房子大了圆还是原来的大小
   if (p.style === 'home') {
     g.updateMatrixWorld(true);
     for (const [lx, lz, r] of HOME_OBSTACLES) {
       const w = g.localToWorld(new THREE.Vector3(lx, 0, lz));
-      obstacles.push({ x: w.x, z: w.z, r });
+      obstacles.push({ x: w.x, z: w.z, r: r * scale });
     }
   }
   // 0.2.41: 长城围墙 (南墙压在园门线上, 门洞 = 绿色灯带拱门两柱之间) → 沿墙每 ~1 局部米补一颗小圆障碍 (r 0.62, 相邻重叠穿不过), 别让人穿墙
@@ -3405,6 +3704,8 @@ function buildPlace(p) {
     // 门头: 四座小尖顶塔 (CASTLE_TOWERS, 全在南墙线上) + 绿色拱门两根柱子 (局部 ±half, z=R) → 只堵柱子, 拱门中间 ~10m 宽的口子能走
     for (const [lx, lz] of CASTLE_TOWERS) at(lx, lz, 1.25);
     for (const sx of [-1, 1]) at(sx * CASTLE_GATE.half, WL.R, 0.6);
+    // 0.2.44: 绿色拱门两柱的障碍圆 (原来在 astra1-park.js 的 park.obstacles 里: 世界 x −8 / +2, z −27.9, r 0.8)
+    for (const sx of [-1, 1]) obstacles.push({ x: PARK_GREEN_ARCH.x + sx * PARK_GREEN_ARCH.r, z: PARK_GREEN_ARCH.z, r: 0.8 });
     // 大圆蘑菇: 单独建一组挂进 bakeRoot (跟着烘焙), 摆在 CASTLE_MUSH, 自己一颗 r 3.8*scale 的障碍圆 (buildProps 的 free() 查 obstacles → 随机花草会让开)
     const mg = new THREE.Group();
     buildCastleMushroom(mg);
@@ -3456,9 +3757,11 @@ function buildPlace(p) {
       ? { x: p.x + f.x * 0.9 * scale, y: 3.0, z: p.z + f.z * 0.9 * scale,
           yaw, pitch: 0.16, dist: 10.6 }
       : p.style === 'home'
-        ? { x: p.x + f.x * 1.4 * scale + Math.cos(yaw) * HOME.bodyCx * scale, y: 4.9,
-            z: p.z + f.z * 1.4 * scale - Math.sin(yaw) * HOME.bodyCx * scale,
-            yaw: yaw, pitch: 0.08, dist: 20 }           // 0.2.25 新家: 从主路正对着看 (斜着看会被南边占卜屋 / 北边糖果树屋的树冠挡住镜头); 焦点按主体中心居中 (门偏右 1.25m), 竖屏水平视野 38° 下 20 米把 11.3 米宽的披檐框进去还留一圈边
+        // 0.2.46 旧洋楼 (放大 1.4 倍): 从主路正对着看 (斜着看会被旁边的占卜屋 / 糖果树屋的树冠挡住镜头); 焦点按主体中心居中 (门偏右 1.25m);
+        //   面宽 13.2 + 披檐 16.4 + 山尖 13.64 → 竖屏水平视野 38° 下 26.5 米才把整栋框进去还留一圈边 (0.2.25~0.2.45: y 4.9 / 20 米)
+        ? { x: p.x + f.x * 0.5 * scale + Math.cos(yaw) * HOME.bodyCx * scale, y: 6.0,
+            z: p.z + f.z * 0.5 * scale - Math.sin(yaw) * HOME.bodyCx * scale,
+            yaw: yaw, pitch: 0.09, dist: 26.5 }
         : { x: p.x + f.x * 0.9 * scale, y: 2.0, z: p.z + f.z * 0.9 * scale,
             yaw, pitch: 0.2, dist: Math.max(6.2, 8.4 * scale) };
   return { approach, look, zoneR: clickR * scale };     // 0.2.28: zoneR = 地面落点算不算点中这间房的半径
@@ -3671,6 +3974,8 @@ function buildProps() {
   for (const s of ACTOR_STARTS) occupied.push({ x: s.x, z: s.z, r: 1.2 });
   const free = (x, z, r) => {
     if (inParkRect(x, z)) return false;           // 0.2.38: 游乐园的地盘 (z −32..−25 那一截) 不撒小镇随机花草
+    if (cotton && cotton.inIsland(x, z, 0.4)) return false;   // 0.2.49: 棉花糖小屋的草地岛 (椭圆 7.5×5.7 + 0.4) 不叠小镇随机花草 / 棒棒糖树
+    if (cafe && cafe.inSite(x, z, 0.6)) return false;         // 0.2.50: 草莓餐厅的花园一圈 (本地 5.68+0.6 → 世界 ≈4.9m) 不叠随机花草 / 棒棒糖树
     if (Math.hypot(x, z) > TOWN_RADIUS - 1.5) return false;
     if (Math.hypot(x, z) < PLAZA_R + 0.5) return false;
     if (distToPaths(x, z) < ROAD_W / 2 + r * 0.6 + 0.25) return false;
@@ -4001,8 +4306,6 @@ async function loadCharacters() {
       onArrive: [],
       // 0.2.38: 游乐园 —— via = 进园 / 出园 / 园内绕行的路点队列 (routeVia 算出来的, 到了就弹); 队伍空 = 直奔 target
       via: [],
-      pendingRide: null,     // 'carousel' | 'ferris' | 'coaster': 正走去这件设施的上客点, 到了就坐上去 (mountActor)
-      riding: null,          // { rideId, seat }: 正坐在设施上 (stepActor 不走, updateRiders 每帧摆到座位上)
       /**
        * 2026-12-29: 他【现在在不在镇上】。
        *   以前三个人永远都在镇上 (加载时就建好) → 跟 2D 小屋里那份一叠加,
@@ -4027,7 +4330,23 @@ async function loadCharacters() {
 
 // ---------------------------------------------------------------- 走路
 
-function pushOutOfObstacles(v) {
+/**
+ * 0.2.47 (云岛 / 云梯回来了): 世界坐标 (x,z) 处的「脚底下有多高」—— 云岛顶面 / 云梯坡道 / 草地 0。
+ *   · 数据在 parks/cloudtop-park.js 的 groundYWorld (本地坐标的岛椭圆 + 桥带坡道, × S);
+ *   · 小人每走一步、镜头跟人、点地面走路、0.5m 网格 A* 都看它; 严坎 (岛沿 / 从草地直接跳上岛顶) 由 STEP_UP 挡下。
+ */
+function groundYAt(x, z, hint) {
+  let y = (park && park.groundYWorld) ? park.groundYWorld(x, z) : 0;
+  // 0.2.49: 棉花糖小屋的草地岛 / 屋内地板 / 门洞坡道 —— 跟云岛取较高的一层
+  if (cotton) { const cy = cotton.groundY(x, z); if (cy > y) y = cy; }
+  // 0.2.50: 草莓餐厅 —— 同一个 (x,z) 上有 花园草地 / 一楼地板 / 楼梯坡道 / 二楼地板 好几层, 按 hint (当前脚底高) 就近选面
+  if (cafe) { const cy = cafe.groundY(x, z, hint); if (cy > y) y = cy; }
+  return y;
+}
+/** 一步能跨的最大高差 (世界米): 云梯坡道每 0.5m 格 ≈ 0.2~0.4m; 岛沿陡坎 ≥ 0.5~1.0m → 过不去 (要上云梯) */
+const STEP_UP = 0.6;
+
+function pushOutOfObstacles(v, hint) {
   for (const o of obstacles) {
     const dx = v.x - o.x, dz = v.z - o.z;
     const d = Math.hypot(dx, dz);
@@ -4039,31 +4358,54 @@ function pushOutOfObstacles(v) {
   }
   const d = Math.hypot(v.x, v.z);
   if (d > WALK_RADIUS) { v.x *= WALK_RADIUS / d; v.z *= WALK_RADIUS / d; }      // 0.2.25: 走路半径 32 → 50 (能走到后方整片草坪)
+  // 0.2.49: 被障碍圆推进棉花糖小屋的墙 / 家具里 → 夹回最近的可走点 (墙环 / 门洞走廊 / 过道 / 家具 见 cotton-cottage.js cottonAllowedL)
+  if (cotton) { const q = cotton.clamp(v.x, v.z); if (q) { v.x = q.x; v.z = q.z; } }
+  // 0.2.50: 被障碍圆推进草莓餐厅的墙 / 家具 / 花坛里 → 按同一层 (hint = 脚底高, 缺省 0 → 一楼) 夹回最近可走点
+  if (cafe) { const q = cafe.clamp(v.x, v.z, hint); if (q) { v.x = q.x; v.z = q.z; } }
 }
 
-function walkTo(x, z) {
+// 0.2.43: 「走一步 + 推挤」改成按 0.2 米细分的小步扫过去 (结果写到 _sweep)
+//   ⚠️ pushOutOfObstacles 是径向推: 一步跨过小圆圆心 → 落脚点在圆心另一侧 → 会被推到【对面】去 (穿墙/穿围栏)。
+//      WALK_SPEED 5.0 × dt 夹到 0.2 = 一步最 1.0 米, 低帧率 (无头预览 / 低端手机 + 44 万三角的新家) 就会出现;
+//      细分后每一小步 0.2 米 < 任何障碍圆的半径, 落地永远在进来那一侧。60fps (一步 0.08 米) 下 n=1, 跟原来完全一样。
+const SUBSTEP = 0.2;
+const _sweep = new THREE.Vector3();
+function sweepOutOfObstacles(x, z, dx, dz, hint) {
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / SUBSTEP));
+  let px = x, pz = z;
+  for (let i = 0; i < n; i++) {
+    _sweep.set(px + dx / n, 0, pz + dz / n);
+    pushOutOfObstacles(_sweep, hint);
+    // 0.2.49: 棉花糖小屋 —— 候选点不能站 (墙 / 家具) → 世界 X/Z 单轴滑行; 被硬塞进墙里 → 夹回可走点
+    if (cotton) { const q = cotton.slide(px, pz, _sweep.x, _sweep.z); _sweep.x = q.x; _sweep.z = q.z; }
+    // 0.2.50: 草莓餐厅 —— 同一层 (hint) 的墙 / 家具 / 花坛 / 梯段边缘: 单轴滑行
+    if (cafe) { const q = cafe.slide(px, pz, _sweep.x, _sweep.z, hint); _sweep.x = q.x; _sweep.z = q.z; }
+    px = _sweep.x; pz = _sweep.z;
+  }
+  return _sweep.set(px, 0, pz);
+}
+
+function walkTo(x, z, y) {
   if (!owner) return;
   exitLook();                       // 点地面 → 回到「跟着人」的视角
-  dismountActor(owner);             // 0.2.38: 在游乐设施上 → 先下来 (回到上客点再走)
-  const t = new THREE.Vector3(x, 0, z);
-  pushOutOfObstacles(t);
+  const t = new THREE.Vector3(x, y || 0, z);   // 0.2.50: y = 目标面高度 (草莓餐厅点二楼地板时 = 二楼 / 点一楼 = 一楼; 普通地面 0)
+  pushOutOfObstacles(t, t.y);
   owner.target = t;
   owner.via = routeVia(owner.pos, t);   // 0.2.38: 目标 / 起点在游乐园里 → 固定路点; 镇上照旧返回 [] (原来的贪心直走)
   owner.stopDist = 0.12;
   owner.pendingPlace = null;
-  owner.pendingRide = null;
   owner.onArrive = [];
 }
 
 function goPlace(place) {
   if (!owner) return;
   enterLook(place);                 // 点房子 → 镜头推近看门脸 (人同时往门口走)
-  dismountActor(owner);             // 0.2.38: 在游乐设施上 → 先下来
   owner.target = place.approach.clone();
   owner.via = routeVia(owner.pos, owner.target);   // 0.2.38: 游乐场 / 园里的设施 → 走固定路点进园
+  // 0.2.46: 蜂蜜小屋的院门 / 围栏都没了 (0.2.43 那段绕院门的 via 路点一起删掉) —— 旧洋楼院子敞开, 门口站位 (-23.04, 16.3) 直奔就行;
+  //   挡路的只剩房子本身的障碍圆 (HOME_OBSTACLES ×1.4) 和房侧的餐桌 / 烤炉 / 秋千, 贴到就沿圆滑开。
   owner.stopDist = 0.15;
   owner.pendingPlace = place;
-  owner.pendingRide = null;
   owner.onArrive = [];
   toast(place.ready ? `去${place.name}…` : `去${place.name}门口看看…`);
 }
@@ -4081,12 +4423,10 @@ function walkActorAndWait(a, dest, timeoutMs = 20000) {
     };
     const waiter = () => finish(true);
     const timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
-    dismountActor(a);                 // 0.2.38: 在游乐设施上 → 先下来
     a.onArrive.push(waiter);
     a.target = dest;
     a.via = routeVia(a.pos, dest);    // 0.2.38: 目标 / 起点在游乐园里 → 固定路点; 镇上照旧 []
     a.stopDist = 0.15;
-    a.pendingRide = null;
     if (Math.hypot(dest.x - a.pos.x, dest.z - a.pos.z) <= 0.25) {
       a.target = null;
       a.via = [];
@@ -4105,7 +4445,6 @@ function stopActor(a, why = 'stopped') {
   if (!a) return;
   a.target = null;
   a.via = [];                       // 0.2.38: 叫停也清掉公园路点 (不然下次走路会先拐去旧路点)
-  a.pendingRide = null;
   a.moving = false;
   reportActorPos(a);
   const waiters = a.onArrive;
@@ -4134,13 +4473,17 @@ function stepActor(a, dt) {
   // 0.2.38: 游乐园路点队列 —— 先依次走到 via[0], 走到 0.6m 以内就弹掉 (不触发到达回调), 队列空了再直奔 target
   if (a.via && a.via.length) {
     const w = a.via[0];
-    if (Math.hypot(w.x - a.pos.x, w.z - a.pos.z) <= 0.6) { a.via.shift(); a._stuck = null; }
+    // 0.2.50: 草莓餐厅的路点带真实高度 (楼梯 / 二楼) —— 高度也对得上才算到 (不然人还在一楼就把二楼路点判成到了);
+    //   公园 / 棉花糖小屋的路点 y=0: 照旧只看水平距离
+    const sameH = !w.y || Math.abs(w.y - a.pos.y) <= 0.5;
+    if (sameH && Math.hypot(w.x - a.pos.x, w.z - a.pos.z) <= 0.6) { a.via.shift(); a._stuck = null; }
   }
   const goal = (a.via && a.via.length) ? a.via[0] : a.target;
   const dx = goal.x - a.pos.x, dz = goal.z - a.pos.z;
   const dist = Math.hypot(dx, dz);
   if (dist <= a.stopDist) {
     a.pos.x = a.target.x; a.pos.z = a.target.z;
+    a.pos.y = groundYAt(a.pos.x, a.pos.z, a.pos.y);           // 0.2.47: 落脚高度 (云岛 / 云梯); 0.2.50: hint = 到达前脚底高 (草莓餐厅一楼/二楼)
     a.target = null; a.moving = false;
     a.via = [];
     a._stuck = null;
@@ -4148,11 +4491,6 @@ function stepActor(a, dt) {
     const waiters = a.onArrive;
     a.onArrive = [];
     for (const w of waiters) w(true);
-    if (a.pendingRide) {                    // 0.2.38: 走到上客点 → 坐上设施
-      const rid = a.pendingRide;
-      a.pendingRide = null;
-      mountActor(a, rid);
-    }
     if (a === owner && a.pendingPlace) {
       const place = a.pendingPlace;
       a.pendingPlace = null;
@@ -4162,34 +4500,44 @@ function stepActor(a, dt) {
   }
   const step = Math.min(dist, WALK_SPEED * dt);
   const ux = dx / dist, uz = dz / dist;
-  const px = a.pos.x, pz = a.pos.z;
+  const px = a.pos.x, pz = a.pos.z, h0 = a.pos.y;
   a.vel.x = ux; a.vel.z = uz;                       // 朝向永远朝目标 (贴墙侧身走时也别面向墙)
-  a.pos.x += ux * step;
-  a.pos.z += uz * step;
-  pushOutOfObstacles(a.pos);
+  sweepOutOfObstacles(px, pz, ux * step, uz * step, h0);   // 0.2.43: 细分小步走 + 推挤 (低帧率一步 1 米也不会从小圆另一侧穿出去); 0.2.50: h0 传给草莓餐厅选层
+  // 0.2.47: 高度 —— 云岛顶面 / 云梯坡道 (groundYAt)。一步跨不过去的落差 (岛沿陡坎: 从草地直接跳上岛顶 / 从岛顶跳下草地)
+  //   当作墙 → 退回原地, 交给下面的「贴墙滑行」绕着走; 云梯坡道每步高差 ≤ 0.4m 直接上去。
+  const hN = groundYAt(_sweep.x, _sweep.z, h0);
+  if (Math.abs(hN - h0) > STEP_UP) { a.pos.x = px; a.pos.z = pz; a.pos.y = h0; }
+  else { a.pos.x = _sweep.x; a.pos.z = _sweep.z; a.pos.y = hN; }
   let adv = Math.hypot(a.pos.x - px, a.pos.z - pz);
 
   // ---- ① 贴墙滑行 ----
   //   ⚠️ 判据不能看「推回来的位移够不够大」: 贴着圆走时 pushOut 必然把每步压扁,
   //     拿 step * 0.6 当阈值会把「正常贴墙滑行」误判成「走不动」(实测剩 1.4m 就卡死)。
   //     改成「这个方向完全没挪」才换方向, 然后按「离目标近 + 走得动」打分挑一个。
+  //   0.2.47: 滑行候选也要过高度这一关 (不然贴着岛沿会被「滑」上岛顶 / 滑下岛顶)。
   if (adv < step * 0.55) {
-    const bx = a.pos.x, bz = a.pos.z;                 // 被障碍顶到的位置
-    let bestScore = -Infinity, outX = bx, outZ = bz;
+    const bx = a.pos.x, bz = a.pos.z;                 // 被障碍 / 陡坎顶到的位置
+    let bestScore = -Infinity, outX = bx, outZ = bz, outY = h0, outDx = 0, outDz = 0;
     for (const sgn of [1, -1]) {
       for (const ang of [0.5, 0.95, 1.4, 1.9]) {
         const c = Math.cos(sgn * ang), s = Math.sin(sgn * ang);
         const tx = ux * c - uz * s, tz = ux * s + uz * c;
-        _slideProbe.set(bx + tx * step * 2.5, 0, bz + tz * step * 2.5);   // 探远一点, 压扁了也量得出来
-        pushOutOfObstacles(_slideProbe);
+        sweepOutOfObstacles(bx, bz, tx * step * 2.5, tz * step * 2.5, h0);   // 探远一点, 压扁了也量得出来 (0.2.43: 同样细分, 探针不穿墙)
+        const hs = groundYAt(_sweep.x, _sweep.z, h0);
+        if (Math.abs(hs - h0) > STEP_UP) continue;     // 0.2.47: 这个方向有陡坎 → 换方向
+        _slideProbe.set(_sweep.x, hs, _sweep.z);
         const mv = Math.hypot(_slideProbe.x - bx, _slideProbe.z - bz);
         if (mv < 0.01) continue;                      // 完全被顶回来 → 换方向
-        const score = -Math.hypot(goal.x - _slideProbe.x, goal.z - _slideProbe.z) + mv * 1.5;   // 0.2.38: 走向当前路点 (goal), 不是最终 target
-        if (score > bestScore) { bestScore = score; outX = _slideProbe.x; outZ = _slideProbe.z; }
+        let score = -Math.hypot(goal.x - _slideProbe.x, goal.z - _slideProbe.z) + mv * 1.5;   // 0.2.38: 走向当前路点 (goal), 不是最终 target
+        // 0.2.43: 方向惯性 —— 目标正对着圆心时, 左右两个切线方向得分几乎相等, 没有惯性会每帧来回换向原地抖 (0.2.43 新家院门柱圆切点实测);
+        //   上一帧往哪边滑, 这一帧就轻微加分继续往那边滑, 绕过去就结束了
+        const mx = (_slideProbe.x - bx) / mv, mz = (_slideProbe.z - bz) / mv;
+        if (a._slide) score += (mx * a._slide.x + mz * a._slide.z) * 0.25;
+        if (score > bestScore) { bestScore = score; outX = _slideProbe.x; outZ = _slideProbe.z; outY = hs; outDx = mx; outDz = mz; }
       }
     }
-    if (outX !== bx || outZ !== bz) { a.pos.x = outX; a.pos.z = outZ; adv = Math.hypot(a.pos.x - px, a.pos.z - pz); }
-  }
+    if (outX !== bx || outZ !== bz) { a.pos.x = outX; a.pos.z = outZ; a.pos.y = outY; a._slide = { x: outDx, z: outDz }; adv = Math.hypot(a.pos.x - px, a.pos.z - pz); }
+  } else a._slide = null;                             // 直走顺利 → 清掉滑行惯性
 
   // ---- ② 卡住兜底: 只看「位置有没有在动」, 不看「有没有更接近目标」 ----
   //   绕喷泉 / 绕房子时本来就会先远离目标, 按「没更接近」判死会把正常绕路杀掉。
@@ -4199,8 +4547,7 @@ function stepActor(a, dt) {
     a._stuck.x = a.pos.x; a._stuck.z = a.pos.z; a._stuck.t = 0;
   } else if (a._stuck.t > 2.0) {
     a.target = null; a.moving = false; a._stuck = null;
-    a.via = [];                            // 0.2.38: 卡住兜底也清掉公园路点 / 待乘坐
-    a.pendingRide = null;
+    a.via = [];                            // 0.2.38: 卡住兜底也清掉公园路点
     reportActorPos(a);
     const waiters = a.onArrive;
     a.onArrive = [];
@@ -4213,10 +4560,11 @@ function stepActor(a, dt) {
 
 function arriveAtPlace(place) {
   // 0.2.38: 游乐园 (城堡 / 园里的设施) 已经融进小镇同一场景 → 走到就是到了, 不再发 mushroom:open 弹「选一版」覆盖层面板
-  if (place.park) {
-    toast(place.id === 'playground' ? `到${place.name}了 —— 点里面的旋转木马 / 摩天轮 / 过山车可以乘坐` : `到${place.name}了`);
-    return;
-  }
+  if (place.park) { toast(`到${place.name}了`); return; }
+  // 0.2.49: 棉花糖小屋 —— 人已经走进门厅站定了 (不跳房间, 不发 mushroom:open)
+  if (place.style === 'cotton') { toast(`走进${place.name}啦`); return; }
+  // 0.2.50: 草莓餐厅 —— 人已经走进一楼站定了 (不跳房间, 不发 mushroom:open)
+  if (place.style === 'cafe') { toast(`走进${place.name}啦`); return; }
   if (!place.ready) { toast(place.closedText || `${place.name}还没开张`); return; }
   toast(`正在打开${place.name}…`);
   postHost({ type: 'mushroom:open', target: place.target, place: place.id });
@@ -4279,7 +4627,7 @@ function animateActor(a, dt) {
     const t = a.tex.idle[a.dir] || a.tex.idle.down;
     if (t && a.sprite.material.map !== t) { a.sprite.material.map = t; a.sprite.material.needsUpdate = true; }
   }
-  a.sprite.position.set(a.pos.x, 0, a.pos.z);
+  a.sprite.position.set(a.pos.x, a.pos.y, a.pos.z);   // 0.2.47: y = 脚底高度 (云岛 / 云梯; 镇上 = 0)
 }
 
 // ---------------------------------------------------------------- 头顶气泡 (DOM, 字清楚)
@@ -4318,7 +4666,7 @@ function updateBubbles() {
   const rect = canvas.getBoundingClientRect();
   for (const b of bubbles.values()) {
     if (!b.visible) continue;
-    _bv.set(b.actor.pos.x, CHAR_HEIGHT + 0.25, b.actor.pos.z).project(camera);
+    _bv.set(b.actor.pos.x, b.actor.pos.y + CHAR_HEIGHT + 0.25, b.actor.pos.z).project(camera);
     const sx = rect.left + (_bv.x * 0.5 + 0.5) * rect.width;
     const sy = rect.top + (-_bv.y * 0.5 + 0.5) * rect.height;
     // 2026-12-29: 气泡变大变高了, 不能再只用 translate(-50%,-100%) ——
@@ -4359,7 +4707,7 @@ function snapshot() {
 function describeTown() {
   const st = snapshot();
   return {
-    text: '蘑菇小镇 (真 3D): 广场中间是巧克力喷泉; 占卜屋 / 旅行社 / 冒险馆(没开张) / 游乐场城堡(没开张)。'
+    text: '蘑菇小镇 (真 3D): 广场中间是巧克力喷泉; 占卜屋 / 旅行社 / 冒险馆(没开张) / 游乐场 / 棉花糖小屋(可以走进去) / 草莓餐厅(可以走进去)。'
       + '你 (companion) 和宠物 (pet) 都在镇子里, 听 AI 的命令行动。',
     characters: st.characters,
     places: st.places,
@@ -4367,16 +4715,20 @@ function describeTown() {
 }
 
 function spotNear(pos, dist) {
-  // 目标身边一圈随便找个能站的地方
+  // 目标身边一圈随便找个能站的地方 (0.2.47: 还要跟 pos 同一高度层 —— 在岛顶就找岛顶上的点, 别挑到岛沿下面去; 0.2.50: 草莓餐厅楼层同理)
+  const h0 = groundYAt(pos.x, pos.z, pos.y);
+  let fallback = null;
   for (let i = 0; i < 16; i++) {
     const a = rnd() * Math.PI * 2;
     const v = new THREE.Vector3(pos.x + Math.cos(a) * dist, 0, pos.z + Math.sin(a) * dist);
     const before = v.clone();
-    pushOutOfObstacles(v);
-    if (before.distanceTo(v) < 0.05) return v;
+    pushOutOfObstacles(v, pos.y);
+    if (before.distanceTo(v) >= 0.05) continue;
+    if (!fallback) fallback = v;
+    if (Math.abs(groundYAt(v.x, v.z, pos.y) - h0) <= STEP_UP) return v;
   }
-  const v = new THREE.Vector3(pos.x + dist, 0, pos.z);
-  pushOutOfObstacles(v);
+  const v = fallback || new THREE.Vector3(pos.x + dist, 0, pos.z);
+  pushOutOfObstacles(v, pos.y);
   return v;
 }
 
@@ -4426,13 +4778,11 @@ async function handleCommand(cmd) {
             const x = Number(item.x), z = Number(item.z);
             if (Number.isFinite(x) && Number.isFinite(z)
               && (Math.abs(a.pos.x - x) > 0.05 || Math.abs(a.pos.z - z) > 0.05)) {
-              a.pos.set(x, 0, z);
-              if (a.sprite) a.sprite.position.set(x, 0, z);
-              a.riding = null;             // 0.2.38: 被宿主挪到别处了 → 不再挂在游乐设施上
+              a.pos.set(x, groundYAt(x, z), z);
+              if (a.sprite) a.sprite.position.set(x, a.pos.y, z);
             }
             a.moving = false;
             a.pendingPlace = null;
-            a.pendingRide = null;
             a.via = [];
             a._stuck = null;
           }
@@ -4443,8 +4793,6 @@ async function handleCommand(cmd) {
           a.target = null;
           a.moving = false;
           a.pendingPlace = null;
-          a.pendingRide = null;
-          a.riding = null;
           a.via = [];
           a.onArrive = [];
         }
@@ -4477,6 +4825,8 @@ async function handleCommand(cmd) {
         const other = actorById(t.character_id || 'owner');
         if (!other) return fail('character_not_found');
         dest = spotNear(other.pos, 1.5);
+        // 0.2.50: 被找的人如果在楼上 (草莓餐厅二楼) → 目标点要带上那一层的高度, 寻路才会给上楼的路点 (spotNear 返回 y=0 → 按一楼算, 人只会在楼下打转)
+        dest.y = groundYAt(dest.x, dest.z, other.pos.y);
       } else if (tk === 'furniture' || tk === 'place') {
         const place = places.find((p) => p.id === (t.furniture_id || t.place_id));
         if (!place) return fail('no_such_furniture_in_town');
@@ -4522,6 +4872,8 @@ async function handleCommand(cmd) {
       if (!pet || !owner) return fail('pet_not_here');
       if (!pet.present) return fail('actor_not_in_town');   // 2026-12-29
       const dest = spotNear(owner.pos, 1.4);
+      // 0.2.50: 人在草莓餐厅二楼时, 目标点要带二楼高度 (不然寻路按一楼算, 猫只会走到主人脚下的一楼)
+      dest.y = groundYAt(dest.x, dest.z, owner.pos.y);
       const r = await walkActorAndWait(pet, dest, 25000);
       return r.ok ? { ok: true, moved: true, state: snapshot() } : fail(r.why || 'walk_failed');
     }
@@ -4589,7 +4941,7 @@ function updateCamera(dt) {
   if (!owner) return;
   const k = Math.min(1, dt * 6);
   const tx = look ? look.x : owner.pos.x;
-  const ty = look ? look.y : 1.4;
+  const ty = look ? look.y : 1.4 + (owner.pos.y || 0);   // 0.2.47: 镜头跟着小人上云岛 / 下云梯
   const tz = look ? look.z : owner.pos.z;
   camFocus.x += (tx - camFocus.x) * k;
   camFocus.y += (ty - camFocus.y) * k;
@@ -4642,12 +4994,25 @@ function findDoorHit(hits) {
   let firstZonePlace = null;
   for (const h of hits) {
     const ud = h.object.userData;
+    // 0.2.46: 花丛代理球 / 云顶城堡代理盒 (clickables 里的新成员) 不算门 / 不算房子圆柱 —— 跳过, 别污染 firstZonePlace
+    if (ud.flower || ud.parkPlace) continue;
     if (!ud.door) { if (firstZonePlace === null) firstZonePlace = ud.placeId; continue; }
     const spot = doorSpots[ud.placeId];
     if (!spot) continue;
     const facing = (camera.position.x - spot.x) * Math.sin(spot.yaw)
       + (camera.position.z - spot.z) * Math.cos(spot.yaw);
     if (facing <= 0) continue;
+    // 0.2.46 (用户 2027-01-02: 「我一点游乐场里面的地面, 就会往门口那个圆走, 进不去」):
+    //   游乐场门头那块门热点是 9.4×7.4m 的大盒 (PLACES playground.gateSize), 把整扇拱门的【洞口】也盖住了 ——
+    //   点园内的地面 / 门洞里看到的地面时, 射线穿洞而过先撞上这个隐形盒 → 被当成点门 → passParkGate
+    //   先把人送到门口的圆垫 (PARK_GATE_OUT/IN)。现在: 只有射线真的打在门头【实物】上 (粉色拱圈 / 两柱 /
+    //   灯泡 / 「游 乐 园」立体字 —— 都在 bakedMeshes / solidExtras 里, placeOfHit = playground) 才算点门;
+    //   穿洞打在园内地面上的 → 不算门, 往下走地面那套 walkTo (园内 / 园外照样由 0.5m 网格 A* 穿门洞)。
+    //   门盒厚 0.95m (南面比拱圈靠前 ~0.64m), 斜着看时盒面比实物近 1m 上下 → 容差给 1.6m。
+    if (ud.placeId === 'playground') {
+      const occ = solidHit();
+      if (!occ || placeOfHit(occ) !== 'playground' || occ.distance > h.distance + 1.6) continue;
+    }
     if (bakedMeshes.length && firstZonePlace !== null && firstZonePlace !== ud.placeId) {
       const occ = solidHit();
       if (occ && occ.distance < h.distance - 0.05) continue;             // 真被前面的房子挡住了
@@ -4711,11 +5076,37 @@ function pickAt(clientX, clientY) {
   const hits = raycaster.intersectObjects(clickables, false);
   // 点猫优先: 点它 = 想跟它说话, 不是「走到它那儿去」(2026-12-28)
   if (hits.length && hits[0].object.userData.pet) return { kind: 'pet', n: hits.length };
+  // 0.2.46: 点花丛 (原版: 点花丛放飞一群蝴蝶 + 落英) —— 花丛的隐形代理球 → 不算走路 / 不算点门
+  // 0.2.47: 花丛代理球是「真看得见的花」上的形体 → 比隐形的门 / 房子圆柱 (粗筛) 优先:
+  //   从园门往园里看时射线总是先穿过游乐场的隐形圆柱表面 → 以前只看 hits[0], 点花丛永远轮不到花丛;
+  //   现在从【全部命中】里找最近的 flower, 只要它前面没有更近的「看得见的实物」(solidHit) 挡住就算点花丛。
+  let solidOnce;
+  const solidNow = () => (solidOnce !== undefined ? solidOnce : (solidOnce = solidHit()));
+  if (hits.length) {
+    const fh = hits.find((h) => h.object.userData.flower);
+    if (fh) {
+      const solid = solidNow();
+      if (!solid || fh.distance <= solid.distance) return { kind: 'flower', flower: fh.object, n: hits.length };
+    }
+  }
+  // 0.2.46: 点云顶城堡 (隐形代理盒 userData.parkPlace) → 当成点中「云顶城堡」这个地方 (onTap 里放烟花 + 走过去)
+  // 0.2.48: 同「花丛」的坑 —— 从园门 / 镇上往城堡看时射线总是先穿过游乐场的隐形圆柱热区 (hits[0] = 圆柱, 不是城堡盒),
+  //   以前只看 hits[0], 点城堡永远被判成点「游乐场」→ 只穿门洞走过去、不放烟花。
+  //   现在从全部命中里找 parkPlace 代理盒: 前面没有更近的「看得见的实物」(比如真打在门头 / 围墙上) 就算点中城堡。
+  if (hits.length) {
+    const ph = hits.find((h) => h.object.userData.parkPlace);
+    if (ph) {
+      const solid = solidNow();
+      if (!solid || ph.distance <= solid.distance) {
+        const place = places.find((p) => p.id === ph.object.userData.parkPlace);
+        if (place) return { kind: 'place', place, n: hits.length };
+      }
+    }
+  }
   const door = findDoorHit(hits);
   if (door) return { kind: 'door', place: door.place, spot: door.spot, n: hits.length };
-  // 0.2.38: 游乐园的设施 (旋转木马 / 摩天轮 / 过山车) —— 点中不可见的代理网格 (ridePick) 就去坐, 优先于房子热区 / 地面
-  const ride = rideHit();
-  if (ride) return { kind: 'ride', rideId: ride, n: hits.length };
+  // 0.2.50: 草莓餐厅 —— 点的人现在在哪一层 (0 店外 / 1 一楼 / 2 二楼)
+  const cafeLvl = (cafe && owner) ? cafe.level(owner.pos.x, owner.pos.z, owner.pos.y) : 0;
   // 0.2.28: 隐形圆柱一个都没穿过 (hits 空) → 地面落点必然在所有 zoneR 圈外, 不用再射整片烘焙网格
   //   (省掉每次点地面 ~15ms, 手机上 ~50ms 的迟滞); 穿过圆柱才拿真几何确认到底点在哪儿。
   if (hits.length) {
@@ -4723,11 +5114,28 @@ function pickAt(clientX, clientY) {
     if (solid) {
       const pid = placeOfHit(solid);
       const place = pid ? places.find((p) => p.id === pid) : null;
-      if (place) return { kind: 'place', place, n: hits.length };
+      // 0.2.50: 人已经在草莓餐厅店里 → 点这家店不再算「点中这处地方」(不然在店里点哪都被送回门口站位), 交给下面的地板/草地求交
+      if (place && !(place.style === 'cafe' && cafeLvl > 0)) return { kind: 'place', place, n: hits.length };
     }
+  }
+  // 0.2.50: 草莓餐厅的面 (抬高的花园草地 / 弧形楼梯 / 一层地板 / 二层地板) —— 放在 solidHit 之后:
+  //   点屋身 (代理圆柱) 时上面已经按「点中餐厅」(走进去) 返回了; 走到这里说明没打到屋顶/墙 (或人在店里点了地板)
+  if (cafe) {
+    const pg = cafe.pickGround(raycaster.ray, cafeLvl);
+    if (pg) return { kind: 'ground', x: pg.x, z: pg.z, y: pg.y, place: null, n: hits.length };
+  }
+  // 0.2.47: 云岛 / 云梯是抬高的 —— 射线打在岛顶 / 云台上时, 光跟 y=0 地面求交的话落点会跑到岛后头去;
+  //   先射 park.pickSurfaces (7 座岛顶 + 10 条云台隐形条带), 比 y=0 落点更近就用它 (世界坐标 x,z 就是落脚点)。
+  let hitSurf = null;
+  if (park && park.pickSurfaces) {
+    const occ = raycaster.intersectObjects(park.pickSurfaces, false);
+    if (occ.length) hitSurf = occ[0];
   }
   const pt = new THREE.Vector3();
   if (raycaster.ray.intersectPlane(groundPlane, pt)) {
+    if (hitSurf && hitSurf.distance < raycaster.ray.origin.distanceTo(pt) - 0.01) {
+      return { kind: 'ground', x: hitSurf.point.x, z: hitSurf.point.z, y: hitSurf.point.y, place: null, n: hits.length };
+    }
     let bestP = null, bestD = Infinity;
     for (const p of places) {
       const r = p.zoneR || 0;
@@ -4737,9 +5145,10 @@ function pickAt(clientX, clientY) {
     if (bestP) return { kind: 'place', place: bestP, n: hits.length };
     return { kind: 'ground', x: pt.x, z: pt.z, place: null, n: hits.length };
   }
+  if (hitSurf) return { kind: 'ground', x: hitSurf.point.x, z: hitSurf.point.z, y: hitSurf.point.y, place: null, n: hits.length };
   if (hits.length) {
     const place = places.find((p) => p.id === hits[0].object.userData.placeId);
-    if (place) return { kind: 'place', place, n: hits.length };
+    if (place && !(place.style === 'cafe' && cafeLvl > 0)) return { kind: 'place', place, n: hits.length };
   }
   return { kind: 'none' };
 }
@@ -4747,16 +5156,18 @@ function pickAt(clientX, clientY) {
 function onTap(clientX, clientY) {
   const r = pickAt(clientX, clientY);
   if (r.kind === 'pet') { focusPetChat(); return; }
+  if (r.kind === 'flower') { if (park) park.bloomFlower(r.flower); return; }   // 0.2.46: 点花丛 → 放飞蝴蝶 (原版 garden.js bloom)
   if (r.kind === 'door') { jumpIntoPlace(r.place); return; }      // 点门 = 直接跳沙盒
-  if (r.kind === 'ride') { onRideTap(r.rideId); return; }         // 0.2.38: 点游乐设施 = 走过去坐 / 再点一次下车
   if (r.kind === 'place') {
     // 0.2.41: 点游乐场门头 / 城堡 = 穿门洞走过去 (园外→园里 / 园里→园外), 不再「进入游乐园」
     if (r.place.id === 'playground') { passParkGate(); return; }
+    // 0.2.46: 点云顶城堡 = 放一轮烟花 (原版: 在城堡上点屏幕 → effects.js 三连发) + 照旧走过去
+    if (r.place.id === 'castle' && park) park.launchFireworks(camera);
     // 0.2.28: 已经在看这间房的近景 → 再点它一次 = 退回「跟着人」的视角 (以前会重新 goPlace + 重新锁定近景, 像走不出去)
     if (look && look.placeId === r.place.id) { exitLook(); return; }
     goPlace(r.place); return;
   }
-  if (r.kind === 'ground') walkTo(r.x, r.z);
+  if (r.kind === 'ground') walkTo(r.x, r.z, r.y);   // 0.2.50: r.y = 草莓餐厅的面高 (草地/一楼/楼梯/二楼), 普通地面 undefined → 0
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -4859,7 +5270,7 @@ function updatePetZone() {
   //   否则「猫在屋里」但镇上的老位置还留着个隐形热点 → 点那儿会触发「跟猫说话」,
   //   而猫根本不在那儿 (一个世界一个坐标: 猫在屋里, 镇上就不该有它的热点)。
   petZone.visible = !!pet.present;
-  petZone.position.set(pet.pos.x, 1.15, pet.pos.z);
+  petZone.position.set(pet.pos.x, 1.15 + pet.pos.y, pet.pos.z);
 }
 
 function setChatPlaceholder(text) {
@@ -5279,9 +5690,7 @@ function envApply() {
   // 雨 / 雪 粒子开关 (晴天两边都 visible=false → 一个 draw call 都不花)
   if (R.rain) { R.rain.pts.visible = rk > 0.01; R.rain.pts.material.opacity = 0.5 * rk; }
   if (R.snow) { R.snow.pts.visible = sk > 0.01; R.snow.pts.material.opacity = 0.95 * sk; }
-
-  // 0.2.38: 游乐园的夜间灯光强度 (园里没有一盏 PointLight —— 只调自发光强度和光晕 sprite 的显隐, 手机不额外背灯)
-  if (park) park.setNightLevel(n);
+  // (0.2.44: 游乐场的夜间灯光不在这里 —— cloudtop 设施的灯泡靠 frame() 里 park.update(elapsed, dt, env.dayK, viewHeight) 按 dayK 驱动)
 }
 
 /** 目标天气 → 四路目标权重 (0.2.42): 阴/雨/雪 都是「阴云盖住太阳」(over=1), 多云 / 雨 / 雪 各自再叠自己的 */
@@ -6010,33 +6419,22 @@ function weatherUiInit() {
   setInterval(weatherUiRefresh, 1500);
 }
 
-// ---------------------------------------------------------------- Lumière 游乐园融合层 (0.2.38 / 0.2.39)
+// ---------------------------------------------------------------- 游乐场融合层 (0.2.38 起 / 0.2.44 换成 cloudtop-park)
 //
-// 0.2.39 (2027-01-01, 用户: 「从正门进, 点进入游乐场, 却进不去, 卡在门缝里」「小尖顶蘑菇不挪走要做门头, 大圆蘑菇挪走」):
-//   · 病根: buildCastle 原来把大圆蘑菇建在拱门正后方, 门口一颗 r=7.0*scale 的障碍圆把整个门洞堵死 → 走到拱门被顶回 + toast「那边过不去」;
-//   · 修法: 门头只留四角小尖顶塔 + 垛口矮墙 (正面 / 背面各留洞口) + 拱门 + 两侧城墙 + 卡通「游乐园」招牌;
-//     大圆蘑菇搬到 CASTLE_MUSH (门头东侧城墙后, 单独一组进烘焙, 自己一颗 r=3.8*scale 障碍圆);
-//     routeVia 加门头正面 / 背面两个路点 (PARK_ARCH_FRONT / PARK_ARCH_BACK): 镇上来 → 先穿门头再到园门口, 出园 → 穿门头再回镇上。
-//     (0.2.41 门头挪到园门线后, 这两个旧门头路点连同 19 点路点图一起删了 —— 见下面「园内寻路: 0.5m 网格 A*」)
-//
-// Lumière Park (astra-1) 不再是覆盖层页面, 而是小镇北边同一片草地上的一个园区 (位置见上面的 PARK_Z / PARK_Y / PARK_RECT)。
-//   · 建造: buildPark() 把 astra1-park.js 建好的整座园挂进 scene, 障碍圆折成世界坐标并进 obstacles, 会动的组关投影;
+// 0.2.44 (2027-01-02, 用户: 「把原来那个游乐场删了, 只留大门和围墙, 然后把 cloudtop-park 融入蘑菇小镇, 只要他的游乐场,
+//   那些引导页, 操作按钮那些不要, 需要我的小人能走得进去, 相机像外面一样跟随我的小人」+「岛就不要了, 直接游乐场落到地上」):
+//   · 旧 Lumière 游乐园 (astra1-park.js) 删掉, 只留门头 (四座小尖顶塔 + 绿色灯带拱门 + 「游 乐 园」立体字) 和长城围墙 (都在 buildCastle 里);
+//   · 园子里换成 cloudtop-park 的 9 件设施 (cloudtop-park.js: 本地 × 0.8 + (0.6, −51.8), 全部落地 y=0; 范围见上面的 PARK_RECT);
 //   · 走进去 / 出来: 起点或终点落进公园矩形时才走「0.5m 网格 A* + segClear 抽稀」(routeVia / navGridPath),
 //     别的行走一律返回 [], 镇上原来的贪心直走 + 贴墙滑行一点不动;
 //     (0.2.41) 点门头 / 城堡不再 = 「进入游乐园」: passParkGate() 穿门洞走过去 —— 园外点就进园, 园里点就出园;
-//   · 乘坐: 3 件设施用不可见的低模代理网格 (ridePick) 给射线点中 → 走到上客点 → mountActor 坐上去 → updateRiders 每帧跟着座位走;
-//   · 巡视: 园里的设施在 PLACES 里是静态条目 (park:true) → snapshot().places 带出去 → 猫 / 男娃的「去某地」命令就能落到这里。
+//   · 巡视: 园里的 9 件设施在 PLACES 里是静态条目 (park:true) → snapshot().places 带出去 → 猫 / 男娃的「去某地」命令就能落到这里。
 
-function parkW(lx, lz) { return new THREE.Vector3(lx, 0, lz + PARK_Z); }
-
-/** 门外 / 门里 (世界坐标): 公园南侧围栏世界 z = PARK_Z + 27.5 = -27.5, 缺口世界 x ∈ [-7.2, 1.2], 拱门本地 (-3, 27.1) */
-const PARK_GATE_OUT = new THREE.Vector3(-3, 0, PARK_Z + 28.9);     // (-3, -26.1) 围栏外 (门头背后的小院, 0.2.39 起拱门前后打通能直接穿过去)
-const PARK_GATE_IN = new THREE.Vector3(-3, 0, PARK_Z + 24.6);      // (-3, -30.4) 围栏里
-/** 0.2.41: 园门线 (= 公园南围栏 / 城堡南墙 的世界 z) —— 人以北 / 以南分「还在园里」「已经出门」 */
-const PARK_GATE_Z = PARK_Z + 27.5;                                 // -27.5
-// 0.2.41: PARK_ARCH_FRONT (0,-8.7) / PARK_ARCH_BACK (0,-24.3) 是 0.2.39【旧门头】的路点 —— 0.2.41 门头已经挪到园门线上,
-//   这两个点变成「进城前先绕到旧门口再折回来」的绕路主因 (用户 2027-01-01: 「从外面走进游乐场, 不管点任何地点,
-//   小人都会先大老远回一趟正门口的位置再去」) → 连同 19 点路点图 PARK_NODES 一起删掉, 改 0.5m 网格 A* (见下)。
+/** 门外 / 门里 (世界坐标): 园门线 (长城南墙) 世界 z = −27.5, 门洞 x ∈ [−7.2, 1.2] (绿色拱门两柱在 x −8 / +2) */
+const PARK_GATE_OUT = new THREE.Vector3(-3, 0, -26.1);     // 围栏外 (门头南侧, 0.2.39 起拱门前后打通能直接穿过去)
+const PARK_GATE_IN = new THREE.Vector3(-3, 0, -30.4);      // 围栏里
+/** 0.2.41: 园门线 (= 公园南围墙 / 城堡南墙 的世界 z) —— 人以北 / 以南分「还在园里」「已经出门」 */
+const PARK_GATE_Z = -27.5;
 const PARK_ROUTE_MARGIN = 0.3;     // 线段 (a→b) 离障碍圆至少留 0.3m 净空 (navGridPath 抽稀用)
 
 /**
@@ -6049,6 +6447,16 @@ function segClear(ax, az, bx, bz) {
   const dx0 = bx - ax, dz0 = bz - az;
   const L = Math.hypot(dx0, dz0);
   if (L < 1e-4) return true;
+  // 0.2.47: 云岛 / 云梯 —— 线段上的脚底高度要连续 (每 0.2m 采一次, 相邻高差 > 0.3m = 跨过岛沿陡坎 / 从岛顶跳下草地 → 不算通畅)
+  if (park && park.groundYWorld) {
+    const n = Math.max(1, Math.ceil(L / 0.2));
+    let hp = groundYAt(ax, az);
+    for (let i = 1; i <= n; i++) {
+      const h = groundYAt(ax + (dx0 * i) / n, az + (dz0 * i) / n);
+      if (Math.abs(h - hp) > 0.3) return false;
+      hp = h;
+    }
+  }
   const trim = Math.min(0.45, L * 0.3);
   ax += (dx0 / L) * trim; az += (dz0 / L) * trim;
   bx -= (dx0 / L) * trim; bz -= (dz0 / L) * trim;
@@ -6080,6 +6488,7 @@ function segClear(ax, az, bx, bz) {
 //     路线跟着真实障碍现算, 设施 / 障碍一挪自动跟着变, 不用再手挑路点。
 const NAV_CELL = 0.5;
 const NAV_MARGIN = 0.26;           // 格子中心离障碍圆心 ≥ r + 0.26 才算可走 (人贴障碍时被顶在 r 上, 留一点余量)
+const NAV_STEP = 0.6;              // 0.2.47: 相邻两格的最大高差 (云梯坡道每 0.5m 格 ≈ 0.2~0.4m; 岛沿陡坎 ≥ 0.5m → 不连通)
 let navGrid = null, navGridKey = -1;
 
 /** 0.2.41: 懒建 / 复用网格 (障碍只增不变 → 用 obstacles.length 当缓存钥匙) */
@@ -6088,6 +6497,7 @@ function navGetGrid() {
   const nx = Math.ceil((PARK_RECT.x1 - PARK_RECT.x0) / NAV_CELL);
   const nz = Math.ceil((PARK_RECT.z1 - PARK_RECT.z0) / NAV_CELL);
   const free = new Uint8Array(nx * nz);
+  const h = new Float32Array(nx * nz);          // 0.2.47: 每格的脚底高度 (云岛顶面 / 云梯坡道 / 草地 0)
   for (let iz = 0; iz < nz; iz++) {
     const z = PARK_RECT.z0 + (iz + 0.5) * NAV_CELL;
     for (let ix = 0; ix < nx; ix++) {
@@ -6098,9 +6508,10 @@ function navGetGrid() {
         if (dx * dx + dz * dz < r * r) { ok = 0; break; }
       }
       free[iz * nx + ix] = ok;
+      if (ok) h[iz * nx + ix] = groundYAt(x, z);
     }
   }
-  navGrid = { nx, nz, free };
+  navGrid = { nx, nz, free, h };
   navGridKey = obstacles.length;
   return navGrid;
 }
@@ -6136,7 +6547,7 @@ function navCellNear(g, x, z) {
 function navGridPath(fromX, fromZ, toX, toZ) {
   if (Math.hypot(toX - fromX, toZ - fromZ) < 0.05) return [];
   const g = navGetGrid();
-  const { nx, nz, free } = g;
+  const { nx, nz, free, h } = g;
   const s = navCellNear(g, fromX, fromZ), goal = navCellNear(g, toX, toZ);
   if (s < 0 || goal < 0) return null;
   const N = nx * nz;
@@ -6191,6 +6602,7 @@ function navGridPath(fromX, fromZ, toX, toZ) {
         if (vx < 0 || vx >= nx || vz < 0 || vz >= nz) continue;
         const v = vz * nx + vx;
         if (!free[v] || closed[v]) continue;
+        if (Math.abs(h[v] - h[u]) > NAV_STEP) continue;   // 0.2.47: 岛沿陡坎过不去 (只能走云梯坡道, 每格 0.2~0.4m)
         if (dx && dz && (!free[uz * nx + (ux + dx)] || !free[(uz + dz) * nx + ux])) continue;
         const ng = gScore[u] + (dx && dz ? 1.41421356 : 1);
         if (ng < gScore[v]) { gScore[v] = ng; came[v] = u; push(ng + hOf(v), v); }
@@ -6231,205 +6643,70 @@ function navGridPath(fromX, fromZ, toX, toZ) {
  *   · 出园: 按 A* 一直走到 PARK_GATE_OUT (园门外), 之后 stepActor 直接奔镇上的 target;
  *   · A* 算不出路: 起点在园里 → [] (退回贪心), 从镇上来 → [GATE_OUT, GATE_IN] (至少先到门口)。
  */
+// 0.2.49: 多拼一段「棉花糖小屋」(cotton.via: 门厅 / 门洞 / 过道 / 外圈环绕; 世界路点, 不含终点):
+//   · 起点在公园 → 公园段 (A* 到 PARK_GATE_OUT) 先走, 再接小屋段 (从门口到门厅 / 目标);
+//   · 其余情况小屋段先走 (从门厅出来 → 门洞 → 门外 / 绕到背面), 要去公园再接 GATE_OUT + A*;
+//   · 小屋 (z −11.8..0) 跟公园矩形 (z < −25.2) 不重叠, 两段互不干扰; 都不沾 → 小屋段也不给点 ([] → 镇上照旧贪心直走)。
 function routeVia(from, to) {
-  const fromPark = inParkRect(from.x, from.z), toPark = inParkRect(to.x, to.z);
-  if (!fromPark && !toPark) return [];
   const out = [];
-  let ax = from.x, az = from.z;
-  if (!fromPark) {
-    // 从镇上来: 先到园门外, 再从门外进园
-    out.push(PARK_GATE_OUT.clone());
-    ax = PARK_GATE_OUT.x; az = PARK_GATE_OUT.z;
+  const fromPark = inParkRect(from.x, from.z), toPark = inParkRect(to.x, to.z);
+  const parkPts = [];
+  if (fromPark || toPark) {
+    let ax = from.x, az = from.z, tx = to.x, tz = to.z;
+    if (!fromPark) {
+      // 从镇上来: 先到园门外, 再从门外进园
+      parkPts.push(PARK_GATE_OUT.clone());
+      ax = PARK_GATE_OUT.x; az = PARK_GATE_OUT.z;
+    }
+    if (!toPark) {
+      // 出园去镇上: 先按 A* 走到园门外, 之后直走奔 target
+      tx = PARK_GATE_OUT.x; tz = PARK_GATE_OUT.z;
+    }
+    const path = navGridPath(ax, az, tx, tz);
+    if (path) for (const p of path) parkPts.push(p);
+    else if (!fromPark) parkPts.push(PARK_GATE_IN.clone());    // A* 算不出: 至少先到门口 (GATE_OUT 上面已 push)
   }
-  let tx = to.x, tz = to.z;
-  if (!toPark) {
-    // 出园去镇上: 先按 A* 走到园门外, 之后直走奔 target
-    tx = PARK_GATE_OUT.x; tz = PARK_GATE_OUT.z;
+  const cottonPts = cotton ? cotton.via(from.x, from.z, to.x, to.z) : [];
+  // 0.2.50: 草莓餐厅段 (本地 0.12m 网格 A* × 两层; 进门 / 上楼 / 下楼都在这段里; from/to 的 y 决定在哪一层: >2.9 本地米 = 二楼)
+  const cafePts = cafe ? cafe.via(from.x, from.z, to.x, to.z, from.y || 0, to.y || 0) : [];
+  if (fromPark) {
+    for (const p of parkPts) out.push(p);
+    for (const p of cottonPts) out.push(p);
+    for (const p of cafePts) out.push(p);
+  } else {
+    for (const p of cottonPts) out.push(p);
+    for (const p of cafePts) out.push(p);
+    for (const p of parkPts) out.push(p);
   }
-  const path = navGridPath(ax, az, tx, tz);
-  if (!path) return fromPark ? [] : [PARK_GATE_OUT.clone(), PARK_GATE_IN.clone()];
-  for (const p of path) out.push(p);
   // via 队列里不放最终 target 本身 (到了它再直奔 target 就行)
   while (out.length && Math.hypot(out[out.length - 1].x - to.x, out[out.length - 1].z - to.z) < 0.05) out.pop();
   return out;
 }
 
-// ---- 乘坐 (旋转木马 / 摩天轮 / 过山车) ----
+// ---- cloudtop-park 游乐场 (0.2.44) ----
+//   · 旧 Lumière 游乐园 (astra1-park.js) 的「乘坐」那一套 (ridePick 代理网格 / 上下车 / 座位跟随) 全删了:
+//     现在设施只是园景 + 自转动画 (cloudtop 原版的乘坐 UI / 第一人称相机都不要 —— 用户: 「只要他的游乐场, 那些引导页, 操作按钮那些不要」);
+//   · 园里的 9 件设施在 PLACES 里是静态条目 (park:true): snapshot().places 带出去 → 猫 / 男娃「去某设施」就走到它的
+//     approach 落点 (障碍圈外的站位), 路线仍由上面的 0.5m 网格 A* (routeVia) 算。
 
-/**
- * 三件能坐的设施: 上客点 board = 公园本地 (x, z) —— 跟 PLACES 里那几条的 ax/az (世界) 是同一个点, 也跟路点一致。
- *   (上客点都是实测净空 ≥0.8m 的位置; 点设施 → 走到这里 → 坐上离上客点最近的那个座位)
- */
-const PARK_RIDES = {
-  carousel: { name: '旋转木马', board: [-21, 22.8] },
-  ferris: { name: '摩天轮', board: [-21, 4.0] },
-  coaster: { name: '过山车', board: [5, 21.0] },
-};
-function rideBoardWorld(rideId) {
-  const rd = PARK_RIDES[rideId];
-  return rd ? { x: rd.board[0], z: rd.board[1] + PARK_Z } : null;
-}
-
-/** 不可见的乘坐代理网格 (Raycaster 不看 visible → 点中它们 = 点中设施; 低模 + 隐藏, 不花 draw call) */
-let ridePick = [];
-function buildRidePicks() {
-  const grp = new THREE.Group();
-  grp.name = 'ridePick';
-  park.root.add(grp);
-  const mat0 = new THREE.MeshBasicMaterial({ visible: false });
-  const add = (id, geo, x, y, z) => {
-    const m = new THREE.Mesh(geo, mat0);
-    m.position.set(x, y, z);
-    m.userData.rideId = id;
-    m.visible = false;
-    grp.add(m);
-    ridePick.push(m);
-  };
-  // 摩天轮: 竖着的大圆环 + 小圆环 + 轮毂 (中间掏空 → 不会把环后面的地面误判成点中摩天轮)
-  add('ferris', new THREE.TorusGeometry(12.2, 1.5, 8, 30), -21, 17.6, -9);
-  add('ferris', new THREE.TorusGeometry(6.2, 1.5, 8, 20), -21, 17.6, -9);
-  add('ferris', new THREE.SphereGeometry(3.0, 10, 8), -21, 17.6, -9);
-  // 旋转木马: 一根竖圆柱 (底座 → 顶篷, 半径 6.9 ≈ 顶篷 7.15)
-  add('carousel', new THREE.CylinderGeometry(6.9, 6.9, 9.4, 20), -21, 4.8, 13);
-  // 过山车: 沿轨道每 1/56 放一个小球 (包住轨道 + 车厢) + 站台棚一个盒子
-  const pts = 56, sph = new THREE.SphereGeometry(1.7, 6, 4);
-  for (let i = 0; i < pts; i++) {
-    const p = park.coasterCurve.getPointAt(i / pts);
-    add('coaster', sph, p.x, p.y, p.z);
-  }
-  add('coaster', new THREE.BoxGeometry(8.8, 3.6, 4.0), 5, 4.9, 15.8);
-}
-
-/** 这一次点击的射线打中了哪件游乐设施的代理网格 (没打中 → null) */
-function rideHit() {
-  if (!ridePick.length) return null;
-  const occ = raycaster.intersectObjects(ridePick, false);
-  return occ.length ? occ[0].object.userData.rideId : null;
-}
-
-/** 世界坐标 → 座位 (sprite 脚底的位置, 世界坐标); 公式跟公园模块 updateAnimation 的转动一致 */
-const _rideV = new THREE.Vector3(), _rideOff = new THREE.Vector3();
-function rideSeatWorld(a, out) {
-  const r = a.riding;
-  if (!r || !park) return out.set(a.pos.x, 0, a.pos.z);
-  const ang = park.angles, TAU = Math.PI * 2;
-  if (r.rideId === 'carousel') {
-    const s = park.seats.carousel, a0 = (r.seat * TAU) / s.n - ang.carousel;      // 木马: a = seat*Δ − θ (绕 y 正转)
-    out.set(s.x + s.r * Math.cos(a0),
-      s.y + s.horseY + s.bob * Math.sin(elapsed * s.bobSpeed + (r.seat * TAU) / s.n) + s.lift,
-      s.z + s.r * Math.sin(a0));
-  } else if (r.rideId === 'ferris') {
-    const s = park.seats.wheel, a0 = (r.seat * TAU) / s.n + ang.wheel;           // 吊舱: a = seat*Δ + θ (绕 z 正转), 舱在 z = s.z 的轮面上
-    out.set(s.x + s.r * Math.cos(a0), s.y + s.r * Math.sin(a0) + s.lift, s.z);
-  } else {
-    const s = park.seats.coaster, car = park.cars[r.seat % park.cars.length];   // 过山车: 车厢位置 + 车厢朝向里的座位偏移 (lift 上 / 0.45 前)
-    _rideOff.set(0, s.lift, 0.45).applyQuaternion(car.quaternion);
-    out.copy(car.position).add(_rideOff);
-  }
-  out.y += PARK_Y; out.z += PARK_Z;
-  return out;
-}
-
-/** 0.2.38: 坐上设施 —— 选离上客点最近的座位 (木马 8 匹 / 吊舱 12 个 / 过山车坐中间那节 cars[1]) */
-function mountActor(a, rideId) {
-  if (!park || !a || !PARK_RIDES[rideId]) return false;
-  let seat = 1;
-  if (rideId === 'carousel') {
-    const n = park.seats.carousel.n, step = (Math.PI * 2) / n;
-    seat = ((Math.round((Math.PI / 2 + park.angles.carousel) / step) % n) + n) % n;   // 座位角 a = seat*step − θ ≈ π/2 (最靠南 = 上客点)
-  } else if (rideId === 'ferris') {
-    const n = park.seats.wheel.n, step = (Math.PI * 2) / n;
-    seat = ((Math.round((-Math.PI / 2 - park.angles.wheel) / step) % n) + n) % n;    // 座位角 a = seat*step + θ ≈ −π/2 (最底下)
-  }
-  a.riding = { rideId, seat };
-  a.target = null; a.via = []; a.moving = false; a._stuck = null;
-  a.pendingPlace = null; a.pendingRide = null; a.onArrive = [];
-  if (a === owner) exitLook();
-  const p = rideSeatWorld(a, _rideV);        // 立刻摆上去 (同一帧别闪一下)
-  a.pos.x = p.x; a.pos.z = p.z;
-  a.sprite.position.copy(p);
-  reportActorPos(a);
-  return true;
-}
-
-/** 0.2.38: 下车 —— 回到这件设施的上客点 (世界坐标) + 推出障碍 */
-function dismountActor(a) {
-  if (!a || !a.riding) return false;
-  const b = rideBoardWorld(a.riding.rideId);
-  a.riding = null;
-  if (b) {
-    a.pos.x = b.x; a.pos.z = b.z;
-    pushOutOfObstacles(a.pos);
-    a.sprite.position.set(a.pos.x, 0, a.pos.z);
-    reportActorPos(a);
-  }
-  return true;
-}
-
-/** 0.2.38: 每帧把坐在设施上的角色摆到座位上 (park.update 之后调; 同时同步 a.pos 的 x/z → 气泡 / 上报都用它) */
-function updateRiders() {
-  for (const a of actors) {
-    if (!a.riding) continue;
-    // 主人 (owner) 没有 present 标记 (一直算在镇上); 只有猫 / 男娃被宿主收回屋里 (present:false) 才下车
-    if (a !== owner && !a.present) { a.riding = null; continue; }
-    const p = rideSeatWorld(a, _rideV);
-    a.pos.x = p.x; a.pos.z = p.z;
-    a.sprite.position.copy(p);
-  }
-}
-
-/** 点中设施 / 被叫去坐: 走到这件设施的上客点, 到了自动坐上去 (stepActor → mountActor) */
-function rideTo(a, rideId) {
-  const rd = PARK_RIDES[rideId];
-  if (!a || !rd || (a !== owner && !a.present)) return;
-  dismountActor(a);                  // 已经在别的设施上 → 先下来
-  exitLook();
-  const b = rideBoardWorld(rideId);
-  const t = new THREE.Vector3(b.x, 0, b.z);
-  pushOutOfObstacles(t);
-  if (Math.hypot(t.x - a.pos.x, t.z - a.pos.z) <= 0.3) {   // 就站在上客点上 → 直接坐
-    a.target = null; a.via = []; a.moving = false; a._stuck = null;
-    mountActor(a, rideId);
-    return;
-  }
-  a.target = t;
-  a.via = routeVia(a.pos, t);
-  a.stopDist = 0.2;
-  a.pendingPlace = null;
-  a.pendingRide = rideId;
-  a.onArrive = [];
-  toast('去坐' + rd.name + '…');
-}
-
-function onRideTap(rideId) {
-  if (!owner || !PARK_RIDES[rideId]) return;
-  if (owner.riding && owner.riding.rideId === rideId) {    // 已经在坐这件 → 再点一下 = 下车
-    dismountActor(owner);
-    toast('从' + PARK_RIDES[rideId].name + '下来啦');
-    return;
-  }
-  rideTo(owner, rideId);
-}
-
-/** 0.2.38: 把 Lumière 游乐园建出来挂进小镇 (start() 里 buildHomeSwing() 之后、envInit() 之前调一次) */
+/** 0.2.44: 把 cloudtop-park 游乐场建出来挂进小镇 (start() 里 buildHomeYard() / buildHomeSwing() / buildBalconyRoses() 之后、envInit() 之前调一次) */
 function buildPark() {
-  park = buildAstraPark();
-  park.root.position.set(0, PARK_Y, PARK_Z);
-  scene.add(park.root);
-  // 障碍圆折成世界坐标并进小镇的 obstacles (本地 z + PARK_Z) → 走路的 pushOutOfObstacles / 寻路 segClear 共用同一份
-  for (const o of park.obstacles) obstacles.push({ x: o.x, z: o.z + PARK_Z, r: o.r });
-  // 会动的组不投影: 太阳阴影只烘一次 (shadowMap.autoUpdate=false), 组动了就会在草地上留一块不动的假影子
-  const moving = [park.wheel, park.carousel, ...park.gondolas, ...park.cars,
-    ...park.horses.map((h) => h.object), ...park.walkers.map((w) => w.object)];
-  for (const g of moving) g.traverse((o) => { if (o.isMesh) o.castShadow = false; });
-  buildRidePicks();
-  // 0.2.41: 游乐场的落点挪到园里入口内侧, 不锁近景; zoneR 归 0 —— 点门前那片草地不再算「点中游乐场」
-  //   (以前地面落点落在 6.84m 圈里就 goPlace(playground) → 在园内点门口地面被当成「入园」; 现在点地面就是走到那儿)
-  //   点门头 / 城堡走 passParkGate() 穿门洞 (园外→园里 / 园里→园外)。
+  park = buildCloudtopPark(scene);   // 0.2.46: 传 scene —— 云朵 / 烟花直接挂 scene (世界坐标, 不跟着 root 缩放)
+  scene.add(park.root);              // root 自己带位置 / 缩放 (CLOUDTOP_LAYOUT: 本地 × 0.8 + (0.6, −51.8), y=0 落地)
+  // 0.2.46: 花丛的隐形点击球 (garden.js 的 flowerTargets, 跟着 root 缩放) 并进 clickables → 点花丛放飞蝴蝶
+  // 0.2.47: 整抬的原版 garden.js 给点击球只起了名「花」, 没挂 userData.flower (0.2.46 旧版 garden.js 是自己写的、挂了) →
+  //   这里补上, 否则 pickAt 的「最近命中是花丛」分支永远进不去 (点花丛会被当成点地面走过去)
+  for (const m of park.flowerTargets) { m.userData.flower = true; clickables.push(m); }
+  // 0.2.46: 云顶城堡的点击代理盒 (park:true 的设施没有 buildPlace 的圆柱热区) → 点城堡放烟花 + 走过去
+  for (const m of park.pickables || []) clickables.push(m);
+  // 障碍圆 (已经是世界坐标) 并进小镇的 obstacles → 走路的 pushOutOfObstacles / 寻路 segClear / nav 网格共用同一份
+  for (const o of park.obstacles) obstacles.push({ x: o.x, z: o.z, r: o.r });
+  // 0.2.41: 游乐场的落点挪到园里入口内侧 (绿色拱门背后), 不锁近景; zoneR 归 0 —— 点门前那片草地不再算「点中游乐场」
+  //   (现在点地面就是走到那儿); 点门头 / 城堡走 passParkGate() 穿门洞 (园外→园里 / 园里→园外)。
   const pg = places.find((p) => p.id === 'playground');
-  if (pg) { pg.park = true; pg.approach.copy(parkW(-3, 22.8)); pg.look = null; pg.zoneR = 0; }
-  park.setNightLevel(Math.max(0, 1 - 2 * env.dayK));
+  if (pg) { pg.park = true; pg.approach.set(-3, 0, -32.2); pg.look = null; pg.zoneR = 0; }
 }
+
 // ---------------------------------------------------------------- 启动
 
 const clock = new THREE.Clock();
@@ -6524,10 +6801,36 @@ function frame() {
   elapsed += dt;
   for (const a of actors) stepActor(a, dt);
   for (const a of actors) animateActor(a, dt);
-  if (park) { park.update(elapsed); updateRiders(); }   // 0.2.38: 游乐园动画 (同一套 elapsed) + 乘坐中的角色跟着座位走
   updateFlow(dt, elapsed);
   // 0.2.18: 昼夜 + 天气 (收起来只跑逻辑时跳过 —— 看不到, 省 CPU; 摆回用户面前第一帧再追上)
   if (!hostHidden) { envUpdate(dt); envUpdateFall(dt, elapsed); }
+  // 0.2.44: cloudtop 游乐场动画 + 夜间灯光 (9 件设施自转 / 游船 / 灯泡光晕; 跟小镇同一个 elapsed / dayK; viewHeight = 画布物理像素高)
+  // 0.2.46: 多传 camera —— 花丛 LOD 按相机位置切近/远两档, 点城堡的烟花按相机视线方向打
+  if (park) park.update(elapsed, dt, env.dayK, renderer.domElement.height, camera);
+  // 0.2.49: 棉花糖小屋 (蝴蝶 / 门扇 / 灯 / 昼夜) + 透视: 场上谁在屋里 → 墙体渐隐; 有人靠近门 → 门扇自动开
+  if (cotton) {
+    let fade = 0, open = false;
+    for (const a of actors) {
+      // 0.2.49: owner 在宿主里默认 present=false 也照样在镇上走 → 不能因为它不 present 就不渐隐; 只有 AI / 宠物看 present
+      if (!a.present && a.role !== 'owner') continue;
+      if (cotton.insideLevel(a.pos.x, a.pos.z) > fade) fade = 1;
+      if (cotton.nearDoor(a.pos.x, a.pos.z)) open = true;
+    }
+    cotton.update(elapsed, 1 - env.dayK, 1, fade, open);
+  }
+  // 0.2.50: 草莓餐厅 (门 / 灯 / 渐隐): 一楼有人 → 隐外墙 + 二楼整层 (看得到一楼室内); 二楼有人 → 只隐外墙 (俯看二楼); 有人靠近店门 → 弧顶玻璃门自动推开
+  if (cafe) {
+    let fade = 0, upper = 0, open = false;
+    for (const a of actors) {
+      // ⚠️ owner 在宿主里默认 present=false 也照样在镇上走 (跟 cotton 同一坑) → 不能因为它不 present 就不渐隐; 只有 AI / 宠物看 present
+      if (!a.present && a.role !== 'owner') continue;
+      const lv = cafe.level(a.pos.x, a.pos.z, a.pos.y);
+      if (lv > 0) fade = 1;
+      if (lv === 1) upper = 1;
+      if (cafe.nearDoor(a.pos.x, a.pos.z)) open = true;
+    }
+    cafe.update(elapsed, 1 - env.dayK, 1, fade, open, upper);
+  }
   updateCamera(dt);
   updateBubbles();
   updatePetZone();
@@ -6552,18 +6855,23 @@ async function start() {
   initPropTemplates();
   buildGround();
   buildRoads();
+  // 0.2.50: 草莓餐厅的量化模型 (7.72MB) 先拉下来 —— buildPlace 是同步的; 拉不到就跳过这间店 (别留看不见的碰撞), 其余照常
+  try { cafeData = await loadStrawberryCafeData(); }
+  catch (err) { console.warn('[蘑菇小镇] 草莓餐厅模型加载失败, 这间店先不建', err); cafeData = null; }
   for (const p of PLACES) {
     // 0.2.38: 游乐园里的设施 (park:true) 不是房子: 只登记成一个「地方」(AI 巡视 / 寻路的落点), 不建房
     if (p.park) { places.push({ ...p, approach: new THREE.Vector3(p.ax, 0, p.az), look: null, zoneR: 0 }); continue; }
-    const { approach, look, zoneR } = buildPlace(p);
-    places.push({ ...p, approach, look, zoneR });
+    const built = buildPlace(p);
+    if (!built) continue;                       // 0.2.50: 模型没拉下来的草莓餐厅不登记 (别的房子照常返回 {approach, look, zoneR})
+    places.push({ ...p, approach: built.approach, look: built.look, zoneR: built.zoneR });
   }
   buildFountain();
   buildProps();
   bakeAll();
-  buildHomeSwing();               // 0.2.30: 院落花藤秋千 (独立 3 个 draw call, 不进烘焙; 必须在 envInit 之前, 灯笼要跟着入夜亮)
-  buildBalconyRoses();            // 0.2.40: 二楼阳台月季花球 (独立 1 个 draw call, 不进烘焙; 必须在 bakeAll 之后拿 homePlaceXf)
-  buildPark();                    // 0.2.38: Lumière 游乐园 (astra-1) 融进小镇北边同一场景 (障碍 / 乘坐代理 / 夜间灯光都在这里面接好)
+  buildHomeYard();                // 0.2.46: 蜂蜜小屋留下的餐桌 + 6 把椅子 + 炭烤炉 (bakeAll 之后挂 scene, 3 个 draw call + 障碍圆; 在 shadowMap.needsUpdate 之前一起烘进阴影图)
+  buildHomeSwing();               // 0.2.30: 院落花球秋千 (独立 3 个 draw call, 不进烘焙; 必须在 envInit 之前, 灯笼要跟着入夜亮) —— 0.2.46 回到房侧面 z=28.8
+  buildBalconyRoses();            // 0.2.40: 二楼阳台月季花球 (独立 1 个 draw call, 不进烘焙; 必须在 bakeAll 之后拿 homePlaceXf; 0.2.46 跟着 HOME.scale 放大)
+  buildPark();                    // 0.2.44: cloudtop-park 游乐场 (9 件设施落地) 融进小镇北边长城围墙里 (障碍也在这里并进 obstacles)
   envInit();                      // 0.2.18: 昼夜 + 天气 —— 先摆到"现在"该有的样子 (跟花园小屋同一个钟)
   weatherUiInit();                // 0.2.23: 右上角「天气地点」按钮 + 城市面板 (成都看不到雪 → 手动选雪城)
 
@@ -6595,11 +6903,30 @@ window.__town = {
   scene, camera, renderer, actors, places, obstacles, petSpots, flow,
   /** 2026-12-29: 探针/调试用 —— 猫的点击热点 (跟着猫走, 要能看到它在不在这) */
   get petZone() { return petZone; },
+  /** 0.2.46: 新家院子 —— 蜂蜜小屋留下的餐桌 / 炭烤炉 (组) + 位置 / 障碍 / 三角数信息 (探针用); 彩色石板路在烘好的布景里 (名字 homeYardSlabs) */
+  get yard() { return homeYardGroup; },
+  get yardInfo() { return homeYardInfo; },
+  get homeXf() { return homePlaceXf; },
   walkTo, goPlace, toast, showBubble,
-  /** 0.2.38: 游乐园 —— 模块实例 / 乘坐代理 / 上客点表 / 寻路 (探针用; 也方便调) */
+  /** 0.2.44: 游乐场 (cloudtop-park) —— 模块实例 (root / rides / obstacles / bounds / update) / 园内寻路 / 园区矩形 (探针用; 也方便调) */
   get park() { return park; },
-  get ridePick() { return ridePick; },
-  PARK_RIDES, routeVia, mountActor, dismountActor,
+  /** 0.2.49: 棉花糖小屋模块实例 (root / land / cottage / garden / allowedWorld / slide / clamp / groundY / via / zone / fade …) */
+  get cotton() { return cotton; },
+  /** 0.2.50: 草莓餐厅模块实例 (root / meshes / groundY / allowedWorld / slide / clamp / via / level / pickGround / inSite / fade / upperFade / doorOpen …) */
+  get cafe() { return cafe; },
+  routeVia, PARK_RECT, CLOUDTOP_RIDES,
+  /** 0.2.47: 世界坐标 (x,z) 处的脚底高度 (云岛顶面 / 云梯坡道 / 草地 0) —— 探针核对小人站高 / 路径; 0.2.50: hint = 当前脚底高 (草莓餐厅选层) */
+  groundY: (x, z, hint) => groundYAt(x, z, hint),
+  /**
+   * 0.2.47 探针用: 【不渲染、只推走路逻辑】n 小步 (每步 dt 秒) —— 软件渲染下帧率极低时也能把「上云梯 / 岛沿被挡 / 下岛」验完;
+   *   返回三个人的 { role, x, y, z, moving } (y = 脚底高度)。
+   */
+  simulate(dt = 0.05, n = 1) {
+    for (let i = 0; i < n; i++) for (const a of actors) stepActor(a, dt);
+    for (const a of actors) animateActor(a, 0);
+    updateCamera(0.05);
+    return actors.map((a) => ({ role: a.role, x: +a.pos.x.toFixed(2), y: +a.pos.y.toFixed(2), z: +a.pos.z.toFixed(2), moving: a.moving }));
+  },
   /** 探针用: 点猫那个动作 (输入框预填 @名字) */
   focusPetChat,
   /** 探针用: 手动停 / 恢复渲染循环 (跟「被沙盒盖住」走的是同一对函数) */
@@ -6636,20 +6963,17 @@ window.__town = {
       lookingAt: look ? look.placeId : null,
       cam: { yaw: +view.yaw.toFixed(3), pitch: +view.pitch.toFixed(3), dist: +view.dist.toFixed(2) },
       owner: owner ? {
-        x: owner.pos.x, z: owner.pos.z, moving: owner.moving, dir: owner.dir,
-        // 0.2.38: 游乐园 —— 正走去哪件设施 (pendingRide) / 正坐在哪件设施上 (riding) / 还剩几个路点 (via)
-        pendingRide: owner.pendingRide, via: owner.via ? owner.via.length : 0,
-        riding: owner.riding ? { rideId: owner.riding.rideId, seat: owner.riding.seat } : null,
+        x: owner.pos.x, z: owner.pos.z, y: owner.pos.y, moving: owner.moving, dir: owner.dir,
+        // 0.2.38: 游乐园 —— 还剩几个路点 (via)
+        via: owner.via ? owner.via.length : 0,
       } : null,
       /** 女娃脚底下是不是奶油路 (不是草地) —— 用户 2026-12-28: 「一点开就要站在路面上」 */
       ownerOnRoad: owner ? (Math.hypot(owner.pos.x, owner.pos.z) <= PLAZA_R
         || distToPaths(owner.pos.x, owner.pos.z) <= ROAD_W / 2) : false,
       actors: actors.map((a) => ({
-        role: a.role, x: a.pos.x, z: a.pos.z, moving: a.moving, dir: a.dir,
+        role: a.role, x: a.pos.x, z: a.pos.z, y: a.pos.y, moving: a.moving, dir: a.dir,
         // 2026-12-29: 在不在镇上 + 画没画 (「一个世界一个坐标」的现场证据)
         present: a.present, visible: a.sprite.visible,
-        y: a.riding ? +a.sprite.position.y.toFixed(2) : 0,
-        riding: a.riding ? a.riding.rideId : null,
       })),
       /**
        * 2026-12-29: 宿主把小镇【收起来】了 (用户离开了, 但场景留着给 AI 用)。
@@ -6674,11 +6998,24 @@ window.__town = {
       triangles: renderer.info.render.triangles,
       /** 0.2.30: 院落花藤秋千 (位置 / 顶高 / 座高 / 三角数 / 坐下锚点世界坐标); 没建出来 = null */
       swing: swingInfo,
-      /** 0.2.38: 游乐园 (融进小镇的 Lumière Park) —— 障碍圆数 / 设施转角 / 谁正坐在哪件设施上; 没建出来 = null */
+      /** 0.2.44: 游乐场 (cloudtop-park) —— 世界范围 / 障碍圆数 / 落地柱数 / 9 件设施 id; 没建出来 = null */
+      /** 0.2.47: 云岛回来了 —— 7 座岛顶高度 (世界米) / 10 座云梯 / 岛面地形顶点数 / 桥台开口数 / 岛底云团; 花坛 / 围栏 / 路灯 / 烟花沿用 */
+      /** 0.2.50: 草莓餐厅 —— 摆放 / 各层高度 / 渐隐 / 门 / 网格统计; 没建出来 = null */
+      cafe: cafe ? {
+        x: cafe.x, z: cafe.z, yaw: cafe.yaw, scale: cafe.scale,
+        floorY: cafe.floorY, upY: cafe.upY, lawnY: cafe.lawnY,
+        fade: cafe.fade, upperFade: cafe.upperFade, doorOpen: cafe.doorOpen,
+        stats: cafe.stats, rev: cafe.rev,
+      } : null,
       park: park ? {
-        x: 0, y: PARK_Y, z: PARK_Z, obstacleCount: park.obstacles.length,
-        angles: { wheel: +park.angles.wheel.toFixed(3), carousel: +park.angles.carousel.toFixed(3) },
-        riders: actors.filter((a) => a.riding).map((a) => ({ role: a.role, rideId: a.riding.rideId, seat: a.riding.seat })),
+        bounds: park.bounds, obstacleCount: park.obstacles.length, posts: park.posts,
+        rides: Object.keys(park.rides), children: park.root.children.length,
+        islandTops: park.islandTops, bridges: park.bridgeCount, landings: park.landings,
+        terrainTriangles: park.land.grounds.reduce((s, m) => s + (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3, 0),
+        beds: park.beds, rails: park.rails, lamps: park.lampCount,
+        clouds: park.clouds.count, cloudsFar: park.clouds.far, cloudsBody: park.clouds.body,
+        flowerTargets: park.flowerTargets.length, flowerBlooms: park.blooms,
+        fireworks: park.fireworks.count, fireworksActive: park.fireworks.active, fireworkLaunches: park.launches,
       } : null,
       /** 0.2.18: 当前昼夜 / 天气 (hour 小时, day 1=白天 0=夜, weather sunny/rain/snow) */
       env: envState(),
@@ -6696,11 +7033,10 @@ window.__town = {
   /** 探针用: 这一下点在屏幕上会命中什么 (房门热点 / 房子圆柱热区 / 地面 / 什么都没有) —— 不改状态 */
   hitTest(clientX, clientY) {
     const r = pickAt(clientX, clientY);
-    if (r.kind === 'pet' || r.kind === 'none') return { kind: r.kind, n: r.n || 0 };
+    if (r.kind === 'pet' || r.kind === 'none' || r.kind === 'flower') return { kind: r.kind, n: r.n || 0 };
     if (r.kind === 'door') return { kind: 'door', placeId: r.place.id, n: r.n };
-    if (r.kind === 'ride') return { kind: 'ride', rideId: r.rideId, n: r.n };
     if (r.kind === 'place') return { kind: 'place', placeId: r.place.id, n: r.n };
-    return { kind: 'ground', x: r.x, z: r.z };
+    return { kind: 'ground', x: r.x, z: r.z, y: r.y };
   },
   /** 把世界坐标投到屏幕, 探针用它算「点哪儿」 */
   project(x, y, z) {
