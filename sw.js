@@ -6766,7 +6766,30 @@
 //     ⑤ 0.2.40: 二楼阳台月季花球 buildBalconyRoses (tex/rose-garland.png) + 秋千花球换新图集 (tex/swing-garland.png)。
 //   · ?v= bump: 沙盒 mushroom-town/index.html 里 town.js?v=0.2.39→0.2.41。
 //   ⚠️ CACHE_VERSION 必须 bump: URLS_TO_CACHE 新增 swing-garland.png / rose-garland.png 且 mushroom-town/index.html 不带 ?v= (cache-first)。
-const CACHE_VERSION = 'v0.2.454.0';
+// v0.2.455.0 (2027-01-02): 蘑菇小镇新天色时间表 (晨曦 + 晨雾) + 白天分晴天/多云/阴天/雨天/雪天 + 影子只跟晴/多云走 (town.js 0.2.41→0.2.42)。
+//   · 用户: 「现在早上 6 点就直接大天白亮了, 而实际天色还黑乎乎的, 我想的是早上 6 点到 8 点定为晨曦, 世界光线白暗白暗的,
+//     弄点雾气; 8 点到下午 5 点定为白天, 分晴天 (光线最亮堂, 地上建筑有影子), 阴天 (光线不那么亮, 建筑没有影子),
+//     雨天 (下雨加阴天那个光线和无影子), 雪天 (下雪加阴天光线无影子); 只有晴和多云才最亮有影子;
+//     晚上 5 点到 7 点叫黄昏, 按现在的来, 7 点以后彻底天黑」。
+//   · 时间 (town.js envDaylightOf / envDawnOf): 19:00~05:30 全夜 → 05:30~06:00 天刚泛白 → 06:00~08:00 晨曦
+//     (dayK 0.3→1, 晨雾权重 dawnK=1; 颜色往雾色洗白 + 雾 near 58→28 / far 135→~89 + 两盏灯压暗约 1/4) →
+//     08:00~17:00 白天 → 17:00~19:00 黄昏 (18:00 最橙, 19:00 整全黑; 还是原来那套 d/u/n 黄昏色)。
+//     太阳改 06:00 升 / 19:00 落, 月亮 19:00 升 / 次日 06:00 落; 晨曦里星星/月亮淡出。
+//   · 天气 5 种: sunny 晴 / cloudy 多云 / overcast 阴 / rain 雨 / snow 雪。多云 = 跟晴天一样亮、有影子 (天色略浅/太阳略淡/影子 0.84);
+//     阴 = 雨天那套灰光 + 雾, 无影子, 不下雨; 雨 = 阴的光线 + 雨丝; 雪 = 阴的光线 + 雪花 + 积雪。
+//   · 影子: 改用 three r170 的 sun.shadow.intensity 淡入淡出 = d × (1-阴云) × (1-晨曦) × (1-0.16×多云); 阴影贴图仍只烘一次。
+//   · 真实天气 (lib/weather-core.js): 高德文字 多云/少云→cloudy, 阴/雾/霾/沙尘→overcast; WMO 2→cloudy, 3/45/48→overcast。
+//     兜底哈希排班多 2~4 段多云 + 1~2 段阴; 右上角天气小标多 ☁ / ⛅ 两个图标。
+//   · 探测: __town.setEnv({ hour, weather: 'sunny'|'cloudy'|'overcast'|'rain'|'snow', instant }); __town.env() 多 phase/dawn/over/cloudy/shadow。
+//   · ㉑ 影子方向跟太阳走 (2027-01-02 用户: 「影子本来应该在太阳位置相反的方向, 结果现在影子在照得到太阳的方向」):
+//     太阳平行光 sun.position 之前写死 (22,40,26) 不跟太阳贴图 → 现在 envPlaceSunLight 每帧按「镇中心 → 太阳贴图」的
+//     水平方位摆灯 (高度角保持 ~50°, 影长/亮度不变): 早上影子偏左, 正午朝镜头, 傍晚偏右。阴影贴图仍不每帧烘,
+//     太阳方位每挪够 0.6° (~10 分钟) 才 needsUpdate 重烘一次; 影强为 0 (夜/晨曦/阴) 时不烘。__town.env() 多 sunAz/lightPos/shadowBakes。
+//   · ㉒ 太阳日弧拉高 (2027-01-02 用户选 B): y 由 0.76→0.90 (全天只升 42px, 看着很低) 改成 0.64→0.97 (早晚贴地平线、12:30 正午顶到画面最上沿);
+//     竖屏 0.78/0.92 → 0.44/0.95; 月亮共用同一条弧线。
+//   · ?v= bump: 沙盒 mushroom-town/index.html 里 town.js?v=0.2.41→0.2.42。
+//   ⚠️ CACHE_VERSION 必须 bump: mushroom-town/index.html 不带 ?v= 走 cache-first, town.js 在预缓存清单里。
+const CACHE_VERSION = 'v0.2.455.0';
 const CACHE_NAME = `ephone-cache-${CACHE_VERSION}`;
 
 const URLS_TO_CACHE = [

@@ -76,6 +76,37 @@
  *        雪花换成六角雪花; 雪只排冬天 + 连下 2~4 天; 积雪层。
  *      · 小件仍走静态烘焙; 阴影仍只烘一次 (autoUpdate=false 不动), 像素比 / 小屋暂停都不动。
  *      · 探针/调试: __town.setEnv({ hour, weather, instant }) 可临时固定时间或天气, setEnv({}) 恢复自动。
+ *   ⑳ (0.2.42, 用户 2027-01-02) 新的天色时间表 + 白天分晴天 / 多云 / 阴天 / 雨天 / 雪天:
+ *      · 用户原话: 「早上 6 点到 8 点定为晨曦, 世界光线白暗白暗的, 弄点雾气; 8 点到下午 5 点定为白天,
+ *        分晴天 (最亮, 有影子), 阴天 (不那么亮, 没影子), 雨天 (下雨 + 阴天的光线, 没影子), 雪天 (下雪 + 阴天光线,
+ *        没影子); 只有晴和多云才最亮有影子; 晚上 5 点到 7 点叫黄昏, 按现在的来, 7 点以后彻底天黑」。
+ *      · 时间 (envDaylightOf / envDawnOf): 19:00~05:30 全夜 → 05:30~06:00 天刚泛白 (微光) →
+ *        06:00~08:00 晨曦 (dayK 0.3→1, 薄雾 dawnK=1) → 08:00~17:00 白天 (dayK=1) →
+ *        17:00~19:00 黄昏 (dayK 1→0, 18:00 最橙, 19:00 整全黑, 跟原来的黄昏同一套色)。
+ *      · 晨曦: 在原来的调色板上再按 dawnK 往「雾色」洗 (发白、发灰蓝) + 雾拉近 (near 58→28, far 135→~89) +
+ *        两盏灯压暗约 26%; 太阳 06:00 东升 / 19:00 西落, 月亮 19:00 东升 / 06:00 西落; 晨曦里星星、月亮淡出。
+ *      · 天气 (5 种): sunny 晴 / cloudy 多云 / overcast 阴 / rain 雨 / snow 雪。
+ *        多云 = 跟晴天一样亮、有影子 (天色略浅、太阳略淡、影子略软); 阴 = 用雨天那套灰光 (不亮、无影子, 不下雨);
+ *        雨 = 阴的光线 + 雨丝; 雪 = 阴的光线 + 雪花 + 积雪 (用雪色那套)。
+ *      · 影子: 不再只有「有/无」—— 用 three r170 的 sun.shadow.intensity 淡入淡出
+ *        (= 白天权重 d × (1-阴云) × (1-晨曦) × (多云 0.84)); 阴影贴图照旧只烘一次, 切天气只改一个 uniform。
+ *      · 真实天气: 高德文字 / WMO 码多认两档 —— 多云/少云 → cloudy, 阴/雾/霾/沙尘 → overcast;
+ *        兜底哈希排班也加 2~4 段多云 + 1~2 段阴 (仍然晴天占大头)。
+ *      · 探针/调试: __town.setEnv({ hour, weather: 'sunny'|'cloudy'|'overcast'|'rain'|'snow', instant });
+ *        __town.env() 多了 phase ('night'|'dawn'|'day'|'dusk') / dawn / over / cloudy / shadow。
+ *   ㉑ (0.2.42, 用户 2027-01-02) 影子方向跟着太阳走 (太阳平行光之前是写死的, 不跟太阳贴图):
+ *      · 用户原话: 「晴天有个 bug, 房屋树木的影子本来应该在太阳位置相反的方向, 结果现在影子在照得到太阳的方向……
+ *        我想改成影子方位和太阳位置挂钩, 保持在太阳的相对方向上」。
+ *      · 原因: 太阳平行光 sun 的 position 建好就固定在 (22,40,26) 再没动过; 动的只有天上的太阳贴图 (envPlaceSky)。
+ *        太阳东升西落, 影子却永远朝同一个方向, 看着就像影子长在太阳那一侧。
+ *      · 改法 (envPlaceSunLight): 每帧把 sun.position 挪到「镇中心 → 太阳贴图」的水平方位上 —— 早上太阳在右(东)
+ *        影子偏左, 正午影子朝镜头(南), 傍晚太阳在左(西)影子偏右。高度角保持原来那盏灯的 ~50°
+ *        (atan2(40, hypot(22,26)) = 49.6°) → 影子长短 / 亮度都不变, 只有方向跟着太阳转。
+ *      · 阴影贴图仍然不每帧烘: 太阳方位一小时才挪 ~3°, 每挪够 0.6° 才 needsUpdate 重烘一次 (约 10 分钟一次);
+ *        影子淡出到 0 的时候 (夜里 / 晨曦 / 阴天) 不烘, 等影子重新亮起来那一帧再烘。
+ *   ㉒ (0.2.42, 用户 2027-01-02 选 B) 太阳日弧拉高: 之前 y 只有 0.76→0.90 (600 高画布上全天只升 42px, 看着一直很低);
+ *      现在 yBase 0.76→0.64 (早晚贴地平线)、yPeak 0.90→0.97 (12:30 正午顶到画面最上沿, 离顶 9px);
+ *      竖屏 0.78/0.92 → 0.44/0.95; 月亮跟太阳共用同一条弧线。
  *
  * 【性能】所有静态布景 (房子 / 城堡 / 喷泉) 烘焙成 3 个带顶点色的网格 (0.2.18 起多 1 个「窗面」发光桶);
  *   草莓 / 蛋糕 / 拐杖糖 / 花 / 草 全用 InstancedMesh。整场 draw call 20 个上下。
@@ -84,7 +115,7 @@ import * as THREE from './vendor/three.module.min.js?v=1';
 // 0.2.38: Lumière 游乐园 (astra-1) 融进小镇 —— 公园模块只负责「建造 + 动画」, 接线在下面的「游乐园融合层」
 import { buildAstraPark } from './parks/astra1-park.js?v=1';
 
-const VERSION = '0.2.41';
+const VERSION = '0.2.42';
 const PACK_URL = '../room-sandbox/room/assets/room-v2/config/character-pack.json';
 const ROOM_BASE = '../room-sandbox/';
 
@@ -4912,11 +4943,16 @@ window.addEventListener('message', (e) => {
 
 // ---------------------------------------------------------------- 昼夜 + 天气 (0.2.18)
 
-// 【时间跟花园小屋同一套】room-sandbox/room/room-garden-night.js 用本地时钟 new Date():
-//   18:00 ~ 次日 06:00 是夜, 06:00 ~ 18:00 是昼。小镇照抄同一个时间源、同一个窗口 ——
-//   小屋切夜景的那一刻小镇也入夜 (不读 getCustomTime: 小屋那边也没读, 两边"现在几点"必须是同一个)。
-//   过渡: 17:00→18:00 天慢慢暗 (18:00 整全夜), 05:00→06:00 慢慢亮 (06:00 整全亮)。
-// 【晴天白天 = 跟原来一模一样】dayK=1 且没雨雪时, 天空/雾/云的数值就是原值 (0xc8ecff / 1.55 / 2.3 / 0.25)。
+// 【时间 = 本地时钟 new Date()】(0.2.18 起跟花园小屋同一个钟; 0.2.42 起时间表按用户 2027-01-02 的新要求改了):
+//   19:00 ~ 次日 06:00 全夜 (05:30~06:00 天刚泛白一点点, 只是让 6 点整不是硬切) /
+//   06:00 ~ 08:00 晨曦: 半明半暗 + 薄雾 (dayK 0.3→1, dawnK=1) /
+//   08:00 ~ 17:00 白天 (dayK=1) / 17:00 ~ 19:00 黄昏 (dayK 1→0, 18:00 最橙, 19:00 整全黑, 用原来那套黄昏色)。
+// 【晴天白天 = 跟原来一模一样】dayK=1, dawnK=0 且没雨雪阴时, 天空/雾/云的数值就是原值 (0xc8ecff / 1.55 / 2.3 / 0.25)。
+// 【天气 5 种】(0.2.42): sunny 晴 / cloudy 多云 / overcast 阴 / rain 雨 / snow 雪。
+//   · 多云 = 跟晴天一样亮、有影子 (天色略浅 / 太阳略淡 / 影子略软 0.84);
+//   · 阴 = 用雨天那套灰光和雾, 无影子, 不下雨; 雨 = 阴的光线 + 雨丝; 雪 = 阴的光线 + 雪花 + 积雪 (雪色那套);
+//   · 影子 = sun.shadow.intensity (three r170), 淡入淡出 = d × (1-阴云) × (1-晨曦) × (1-0.16×多云);
+//     0.2.42 ㉑ 起阴影贴图不再是「只烘一次」: 灯跟着太阳走, 方位每挪 0.6° 重烘一次 (~10 分钟)。
 // 【天气】按"日期 + 当天第几段"做整数哈希排出当天的雨/雪时段 (不用 Math.random, 刷新不变):
 //   每段 3 分钟, 从 21:00 起往后排 144 段 (到次日凌晨 04:12)。
 //   · 不下雪的日子: 雨 2~4 段 (每段 3~6 分钟) + 其余全晴 → 晴天占大头 (约 85%~98%)。
@@ -4924,9 +4960,9 @@ window.addEventListener('message', (e) => {
 //     雪天只下雪不下雨 (每天 4~7 段 × 6~12 分钟, 一天比一天少一点)。冬天约 3 成日子在雪期里。
 //   雨 / 雪各自淡入淡出 (~8 秒); 粒子只用 2 个 Points (雨 / 雪各 1 个 draw call, 晴天 visible=false 不画);
 //   积雪层 1 个 draw call, 只在有积雪时画 (雪下起来约 25 秒铺满, 雪停后约 70 秒化掉)。
-// 【性能】环境每 5 秒看一眼时间/天气; 只有数值在变 (过渡中) 才写材质/灯光。阴影仍只烘一次, 不动。
-// 【调试】window.__town.setEnv({ hour: 21, weather: 'rain' | 'snow' | 'sunny', instant: true });
-//         setEnv({}) / setEnv({ hour: null, weather: null }) 恢复"跟花园小屋同一个时钟 + 自动排班"。
+// 【性能】环境每 5 秒看一眼时间/天气; 只有数值在变 (过渡中) 才写材质/灯光。阴影贴图只在太阳方位挪够 0.6° 时重烘一次 (~10 分钟)。
+// 【调试】window.__town.setEnv({ hour: 21, weather: 'sunny' | 'cloudy' | 'overcast' | 'rain' | 'snow', instant: true });
+//         setEnv({}) / setEnv({ hour: null, weather: null }) 恢复"本地时钟 + 自动排班"。
 // 【0.2.22 真实天气同步】上面的哈希排班现在只是【兜底】: 在线时每 10 分钟问一次 /api/weather
 //   (Netlify 是 /.netlify/functions/weather), 优先高德实况 (用「设置 → MCP → 高德地图」里的 key),
 //   没 key / 失败 → Open-Meteo; 拉不到 / 离线才回到哈希排班。详见下面「真实天气同步 (0.2.22)」那一节。
@@ -4934,10 +4970,16 @@ window.addEventListener('message', (e) => {
 const ENV_SLOT_MS = 3 * 60 * 1000;          // 天气一段 3 分钟
 const ENV_SLOTS_PER_DAY = 144;              // 21:00 起排 7 小时 12 分
 
+/** 0.2.42: 小镇认的 5 种天气 (晴 / 多云 / 阴 / 雨 / 雪) —— 真实天气同步 / 调试覆盖 / 哈希排班都用这一份 */
+const ENV_WEATHER_KINDS = ['sunny', 'cloudy', 'overcast', 'rain', 'snow'];
+
 const env = {
-  hourOverride: null,      // 调试: 固定小时 (null = 跟花园小屋同一个时钟)
-  weatherOverride: null,   // 调试: 'sunny' | 'rain' | 'snow' (null = 按哈希排班)
-  hour: 12, targetDay: 1, dayK: 1, targetWeather: 'sunny', weather: 'sunny',
+  hourOverride: null,      // 调试: 固定小时 (null = 本地时钟)
+  weatherOverride: null,   // 调试: ENV_WEATHER_KINDS 里的一种 (null = 按真实天气 / 哈希排班)
+  hour: 12, targetDay: 1, dayK: 1, targetDawn: 0, dawnK: 0,
+  targetWeather: 'sunny', weather: 'sunny',
+  // 0.2.42: 四路天气权重 (都是 0~1, 跟 dayK 一样按 ~5~9 秒淡入淡出)
+  overK: 0, cloudyK: 0,      // overK = 阴云盖住太阳 (阴/雨/雪 都是 1); cloudyK = 多云 (只改天色, 不改亮度)
   rainK: 0, snowK: 0, coverK: 0,      // coverK = 地面积雪 (跟着 snowK 慢慢铺起来, 雪停后更慢地化掉)
   lastCheck: -1e9,
   sig: '',
@@ -4948,12 +4990,44 @@ const env = {
   liveError: '',       // 上次失败原因 (空 = 最近一次成功)
 };
 
-/** 白天系数: 1 = 大白天, 0 = 全夜 (跟花园小屋对齐: 06:00 全亮, 18:00 全夜) */
-function envDaylightOf(h) {
-  if (h >= 6 && h < 17) return 1;
-  if (h >= 18 || h < 5) return 0;
-  const t = h >= 17 ? 18 - h : h - 5;      // 17→18: 1→0 (黄昏), 5→6: 0→1 (黎明)
+/** 平滑阶跃: 0→1 (t 夹在 0~1) */
+function envSmooth(t) {
+  t = Math.max(0, Math.min(1, t));
   return t * t * (3 - 2 * t);
+}
+
+/**
+ * 0.2.42 时间表 (用户 2027-01-02):
+ *   19:00 ~ 05:30 全夜 → 05:30~06:00 天刚泛白 (0→0.3) → 06:00~08:00 晨曦 (0.3→1) →
+ *   08:00~17:00 白天 (1) → 17:00~19:00 黄昏 (1→0, 18:00 = 0.5 最橙, 19:00 整全黑)。
+ * 白天系数: 1 = 大白天, 0 = 全夜; 0.5 = 黄昏正橙。颜色权重算法 (d/u/n) 不动, 所以黄昏还是原来那套色。
+ */
+function envDaylightOf(h) {
+  if (h >= 8 && h < 17) return 1;
+  if (h >= 19 || h < 5.5) return 0;
+  if (h >= 17) return envSmooth((19 - h) / 2);          // 17→19: 1→0 (黄昏)
+  if (h < 6) return 0.3 * envSmooth((h - 5.5) / 0.5);   // 05:30→06:00: 0→0.3 (天刚泛白)
+  return 0.3 + 0.7 * envSmooth((h - 6) / 2);            // 06:00→08:00: 0.3→1 (晨曦慢慢亮起来)
+}
+
+/**
+ * 0.2.42 晨曦权重 (0~1): 06:00~07:30 整 1 (最浓的晨雾), 07:30~08:00 淡出, 05:30~06:00 淡入; 其它时段 0。
+ *   dawnK>0 时 envApply 会把颜色往雾色里洗 + 压暗两盏灯 + 把雾拉近。
+ */
+function envDawnOf(h) {
+  if (h < 5.5 || h >= 8) return 0;
+  if (h < 6) return envSmooth((h - 5.5) / 0.5);
+  if (h < 7.5) return 1;
+  return 1 - envSmooth((h - 7.5) / 0.5);
+}
+
+/** 现在处于哪个时段 (给 __town.env().phase 和探针看): 'night' | 'dawn' | 'day' | 'dusk' */
+function envPhaseOf(h) {
+  h = ((h % 24) + 24) % 24;
+  if (h >= 6 && h < 8) return 'dawn';
+  if (h >= 8 && h < 17) return 'day';
+  if (h >= 17 && h < 19) return 'dusk';
+  return 'night';
 }
 
 /** 32 位整数哈希 → [0,1) */
@@ -5014,7 +5088,7 @@ function envSnowSpellLeft(dayNo, dayStartMs) {
 }
 
 const envPlanCache = new Map();
-/** 某一天 (21:00 起算) 排出来的天气段: 长度 144 的数组, 每格 'sunny' | 'rain' | 'snow' */
+/** 某一天 (21:00 起算) 排出来的天气段: 长度 144 的数组, 每格 'sunny' | 'cloudy' | 'overcast' | 'rain' | 'snow' */
 function envPlanForDay(dayNo, dayStartMs) {
   if (envPlanCache.has(dayNo)) return envPlanCache.get(dayNo);
   const plan = new Array(ENV_SLOTS_PER_DAY).fill('sunny');
@@ -5038,6 +5112,12 @@ function envPlanForDay(dayNo, dayStartMs) {
     const blocks = spell >= 4 ? 7 : spell === 3 ? 6 : spell === 2 ? 5 : 4;
     place('snow', blocks, 7, (k) => 2 + Math.floor(envHash(ymd * 53 + 7 * 133 + k * 29) * 3));
   } else {
+    // 0.2.42: 不下雪的日子多两档天色 —— 多云 (跟晴天一样亮、有影子) 和 阴天 (灰光、无影子、不下雨)。
+    //   各占几小段, 剩下的还是晴天大头 (约 8~9 成时间)。
+    const nCloudy = 2 + Math.floor(envHash(ymd * 41 + 13) * 3);   // 2~4 段, 每段 3~6 分钟
+    place('cloudy', nCloudy, 5, (k) => 1 + (envHash(ymd * 43 + 5 * 211 + k * 23) < 0.4 ? 1 : 0));
+    const nOver = 1 + Math.floor(envHash(ymd * 47 + 17) * 2);     // 1~2 段, 每段 3 分钟
+    place('overcast', nOver, 9, () => 1);
     const nRain = 2 + Math.floor(envHash(ymd * 31 + 11) * 3);     // 2~4 段 = 6~12 分钟
     place('rain', nRain, 3, (k) => 1 + (envHash(ymd * 71 + 3 * 307 + k * 19) < 0.35 ? 1 : 0));
   }
@@ -5046,7 +5126,7 @@ function envPlanForDay(dayNo, dayStartMs) {
   return plan;
 }
 
-/** 这个时刻排到的天气 (跟花园小屋同一个 Date.now(), 每天 21:00 重新排一次) */
+/** 这个时刻排到的天气 (本地 Date.now(), 每天 21:00 重新排一次) */
 function envWeatherAt(ms) {
   const dayStart = envDayStartOf(ms);
   const idx = Math.floor((ms - dayStart) / ENV_SLOT_MS);
@@ -5061,6 +5141,7 @@ function envRead() {
   const weather = env.weatherOverride || envLiveWeather() || envWeatherAt(ms);
   env.hour = hour;
   env.targetDay = envDaylightOf(hour);
+  env.targetDawn = envDawnOf(hour);
   env.targetWeather = weather;
 }
 
@@ -5092,85 +5173,106 @@ const ENV_PAL = {
   plaque:   [0xffffff, 0xffe4cf, 0x7d86ad],
   actor:    [0xffffff, 0xffe2cd, 0x8894bd],
   glow:     [0.0, 0.35, 1.0],
+  // 0.2.42 晨曦薄雾的「雾色」[白天档, 中间档 (天刚亮微暖), 夜档] —— 晨曦时所有颜色都往它洗 (见 envApply 的 haze)
+  haze:     [0xc7d4e0, 0xd9cfc8, 0x8c98b0],
+  hazeRain: [0xa4b0be, 0xa8a5ac, 0x59647c],
+  hazeSnow: [0xcfd8e3, 0xd6d0d2, 0x8a96b1],
 };
-const _ec1 = new THREE.Color(), _ec2 = new THREE.Color(), _ec3 = new THREE.Color(), _ec5 = new THREE.Color();
+const _ec1 = new THREE.Color(), _ec2 = new THREE.Color(), _ec3 = new THREE.Color(), _ec4 = new THREE.Color(), _ec5 = new THREE.Color();
 
 /** out = 三色里按 (d, u, n) 权重混合; d+u+n=1 (内部用 _ec1/_ec2 当临时色) */
 function envTri(out, c, d, u, n) {
   return out.setHex(c[0]).multiplyScalar(d).add(_ec1.setHex(c[1]).multiplyScalar(u)).add(_ec2.setHex(c[2]).multiplyScalar(n));
 }
-/** 再往雨 / 雪 两套色里按 rainK / snowK 靠 (临时色用 _ec5, 所以 out 传 _ec3 也不会串) */
-function envTriW(out, base, rain, snow, d, u, n, rk, sk) {
+/** 再往阴/雨 (同一套灰光) 和 雪 两套色里靠: ok = 阴云权重 (阴/雨/雪), sk = 雪权重; 临时色用 _ec5, 所以 out 传 _ec3 也不会串 */
+function envTriW(out, base, rain, snow, d, u, n, ok, sk) {
   envTri(out, base, d, u, n);
-  if (rk > 0.0005) out.lerp(envTri(_ec5, rain, d, u, n), rk);
+  if (ok > 0.0005) out.lerp(envTri(_ec5, rain, d, u, n), ok);
   if (sk > 0.0005) out.lerp(envTri(_ec5, snow, d, u, n), sk);
   return out;
 }
 
-/** 把当前 env 的数值写到天空 / 雾 / 灯光 / 云 / 材质 / 粒子开关上 (数值没变就直接返回) */
+/** 把当前 env 的数值写到天空 / 雾 / 灯光 / 云 / 材质 / 粒子开关 / 影子强度上 (数值没变就直接返回) */
 function envApply() {
   if (!env.refs) return;
-  const dK = env.dayK, rk = env.rainK, sk = env.snowK, ck = env.coverK;
-  const sig = dK.toFixed(4) + '|' + rk.toFixed(4) + '|' + sk.toFixed(4) + '|' + ck.toFixed(4);
+  const dK = env.dayK, dk = env.dawnK, ok = env.overK, cl = env.cloudyK, rk = env.rainK, sk = env.snowK, ck = env.coverK;
+  const sig = dK.toFixed(4) + '|' + dk.toFixed(4) + '|' + ok.toFixed(4) + '|' + cl.toFixed(4) + '|' + rk.toFixed(4) + '|' + sk.toFixed(4) + '|' + ck.toFixed(4);
   if (sig === env.sig) return;
   env.sig = sig;
   const R = env.refs;
-  // 三个权重: 夜 n / 黄昏黎明 u / 白天 d (dK=0→n=1, dK=0.5→u=1, dK=1→d=1)
+  // 三个权重: 夜 n / 黄昏 u / 白天 d (dK=0→n=1, dK=0.5→u=1, dK=1→d=1)
   const d = Math.max(0, 2 * dK - 1), n = Math.max(0, 1 - 2 * dK), u = 1 - d - n;
   const P = ENV_PAL;
+  // 0.2.42 晨曦雾色 (按天气取, 也跟 (d,u,n) 走): dawnK>0 时颜色都往它洗 —— 「白暗白暗」就是原色被洗白 + 灯压暗
+  const haze = envTriW(_ec4, P.haze, P.hazeRain, P.hazeSnow, d, u, n, ok, sk);
 
   // 天空 + 雾
-  envTriW(_ec3, P.sky, P.skyRain, P.skySnow, d, u, n, rk, sk);
+  envTriW(_ec3, P.sky, P.skyRain, P.skySnow, d, u, n, ok, sk);
+  if (cl > 0.0005) _ec3.lerp(_ec5.setHex(0xd9e9f7), 0.35 * cl * (1 - dk));   // 多云: 天色浅一点 (亮度不变)
+  if (dk > 0.0005) _ec3.lerp(haze, 0.92 * dk);
   scene.background.copy(_ec3);
   scene.fog.color.copy(_ec3);
-  scene.fog.near = 58 - 22 * rk - 12 * sk;
-  scene.fog.far = 135 - 46 * rk - 34 * sk + 30 * n;          // 夜里远一点也无所谓
+  // 雾: 阴/雨/雪 拉近 (原来的雨雪那套); 晨曦再拉近一大截 = 晨雾 (near 58→28, far 135→~89); 夜里放远
+  scene.fog.near = Math.max(6, 58 - 22 * ok - 12 * sk - 30 * dk);
+  scene.fog.far = Math.max(scene.fog.near + 24, 135 - 46 * ok - 34 * sk - 46 * dk + 30 * n * (1 - dk));
 
   // 两盏灯: 半球光 (环境) + 平行光 (太阳 / 夜里的月光)
-  envTriW(hemi.color, P.hemiSky, P.hemiSky, P.hemiSky, d, u, n, rk, sk);
-  envTriW(hemi.groundColor, P.hemiGnd, P.hemiGnd, P.hemiGnd, d, u, n, rk, sk);
-  hemi.intensity = (1.62 * d + 1.05 * u + 0.62 * n) * (1 - 0.34 * rk) * (1 - 0.18 * sk);
-  envTriW(sun.color, P.sun, P.sunRain, P.sunSnow, d, u, n, rk, sk);
-  sun.intensity = (2.5 * d + 1.35 * u + 0.55 * n) * (1 - 0.68 * rk) * (1 - 0.5 * sk);
+  //   压暗系数: ok 同时管阴/雨/雪 (阴天 = 雨天那套光线), 雪再叠一层; 晨曦再整体压暗约 1/4
+  envTriW(hemi.color, P.hemiSky, P.hemiSky, P.hemiSky, d, u, n, ok, sk);
+  if (dk > 0.0005) hemi.color.lerp(haze, 0.7 * dk);
+  envTriW(hemi.groundColor, P.hemiGnd, P.hemiGnd, P.hemiGnd, d, u, n, ok, sk);
+  if (dk > 0.0005) hemi.groundColor.lerp(haze, 0.5 * dk);
+  hemi.intensity = (1.62 * d + 1.05 * u + 0.62 * n) * (1 - 0.34 * ok) * (1 - 0.18 * sk) * (1 - 0.26 * dk);
+  envTriW(sun.color, P.sun, P.sunRain, P.sunSnow, d, u, n, ok, sk);
+  if (dk > 0.0005) sun.color.lerp(haze, 0.6 * dk);
+  sun.intensity = (2.5 * d + 1.35 * u + 0.55 * n) * (1 - 0.68 * ok) * (1 - 0.5 * sk) * (1 - 0.24 * dk);
+  // 0.2.42 影子: 只有「晴 / 多云」的白天才有 —— 阴/雨/雪 (ok=1)、黄昏/夜里 (d<1)、晨曦 (dk>0) 都淡出;
+  //   多云比晴天略软 (×0.84)。用 three r170 的 shadow.intensity 淡入淡出: 不改 castShadow (不重编着色器),
+  //   阴影贴图还是原来烘的那一张, 切天气只是改一个 uniform。
+  sun.shadow.intensity = d * (1 - ok) * (1 - dk) * (1 - 0.16 * cl);
 
   // 云: 颜色 + 自发光 (夜里的云是暗的, 不能一直白着)
   if (skyRefs.cloudsMat) {
-    envTriW(skyRefs.cloudsMat.color, P.cloud, P.cloudRain, P.cloudSnow, d, u, n, rk, sk);
-    envTriW(skyRefs.cloudsMat.emissive, P.cloudEm, P.cloudEmRain, P.cloudEmSnow, d, u, n, rk, sk);
-    skyRefs.cloudsMat.emissiveIntensity = 0.25 * d + 0.3 * u + 0.55 * n;
+    envTriW(skyRefs.cloudsMat.color, P.cloud, P.cloudRain, P.cloudSnow, d, u, n, ok, sk);
+    if (dk > 0.0005) skyRefs.cloudsMat.color.lerp(haze, 0.7 * dk);
+    envTriW(skyRefs.cloudsMat.emissive, P.cloudEm, P.cloudEmRain, P.cloudEmSnow, d, u, n, ok, sk);
+    if (dk > 0.0005) skyRefs.cloudsMat.emissive.lerp(haze, 0.55 * dk);
+    skyRefs.cloudsMat.emissiveIntensity = (0.25 * d + 0.3 * u + 0.55 * n) * (1 - 0.35 * dk);
   }
   // 地面 / 远山 / 路边奶油 / 招牌 / 人物: 统一的明暗色调 (garden 夜景那种压暗法)
-  //   0.2.18: 积雪盖上来以后 (ck→1) 草地/远山/花边/路 也往雪色靠, 不然雪层边缘会跟绿草地接得生硬
-  if (skyRefs.groundMat) envTriW(skyRefs.groundMat.color, P.ground, P.ground, P.groundSnow, d, u, n, rk, sk * ck);
-  if (skyRefs.hillMat) envTriW(skyRefs.hillMat.color, P.hill, P.hill, P.hillSnow, d, u, n, rk, sk * ck);
-  if (skyRefs.puffsMat) envTriW(skyRefs.puffsMat.color, P.puff, P.puff, P.puffSnow, d, u, n, rk, sk * ck);
-  if (skyRefs.roadMat) envTriW(skyRefs.roadMat.color, P.road, P.road, P.roadSnow, d, u, n, rk, sk * ck);
+  //   0.2.18: 积雪盖上来以后 (sk*ck→1) 草地/远山/花边/路 也往雪色靠, 不然雪层边缘会跟绿草地接得生硬
+  //   0.2.42: 晨曦时往雾色洗 (越远洗得越多: 远山 0.7 > 地面 0.5 → 有层次)
+  if (skyRefs.groundMat) { envTriW(skyRefs.groundMat.color, P.ground, P.ground, P.groundSnow, d, u, n, ok, sk * ck); if (dk > 0.0005) skyRefs.groundMat.color.lerp(haze, 0.5 * dk); }
+  if (skyRefs.hillMat) { envTriW(skyRefs.hillMat.color, P.hill, P.hill, P.hillSnow, d, u, n, ok, sk * ck); if (dk > 0.0005) skyRefs.hillMat.color.lerp(haze, 0.7 * dk); }
+  if (skyRefs.puffsMat) { envTriW(skyRefs.puffsMat.color, P.puff, P.puff, P.puffSnow, d, u, n, ok, sk * ck); if (dk > 0.0005) skyRefs.puffsMat.color.lerp(haze, 0.55 * dk); }
+  if (skyRefs.roadMat) { envTriW(skyRefs.roadMat.color, P.road, P.road, P.roadSnow, d, u, n, ok, sk * ck); if (dk > 0.0005) skyRefs.roadMat.color.lerp(haze, 0.55 * dk); }
   if (skyRefs.snowMat) {
-    envTriW(skyRefs.snowMat.color, P.snowCap, P.snowCap, P.snowCap, d, u, n, rk, 0);
+    envTriW(skyRefs.snowMat.color, P.snowCap, P.snowCap, P.snowCap, d, u, n, ok, 0);
+    if (dk > 0.0005) skyRefs.snowMat.color.lerp(haze, 0.5 * dk);
     skyRefs.snowMat.opacity = 0.93 * ck;
     skyRefs.snowCap.visible = ck > 0.004;      // ⚠️ 要设网格的 visible, 材质上那个 renderer 不看
   }
-  for (const m of plaqueFaceMats) envTriW(m.color, P.plaque, P.plaque, P.plaque, d, u, n, rk, sk);
-  for (const a of actors) envTriW(a.sprite.material.color, P.actor, P.actor, P.actor, d, u, n, rk, sk);
+  for (const m of plaqueFaceMats) { envTriW(m.color, P.plaque, P.plaque, P.plaque, d, u, n, ok, sk); if (dk > 0.0005) m.color.lerp(haze, 0.45 * dk); }
+  for (const a of actors) { envTriW(a.sprite.material.color, P.actor, P.actor, P.actor, d, u, n, ok, sk); if (dk > 0.0005) a.sprite.material.color.lerp(haze, 0.45 * dk); }
 
   // 窗面: 入夜亮暖灯
   bakedMats.glow.emissiveIntensity = P.glow[0] * d + P.glow[1] * u + P.glow[2] * n;
   // 0.2.30 秋千灯笼: 跟镇上的窗面一起入夜亮 (同一个材质里的 emissiveMap, 不多花 draw call)
   if (swingLanternMat) swingLanternMat.emissiveIntensity = bakedMats.glow.emissiveIntensity * 1.4;
 
-  // 天体: 太阳 (白天 / 黄昏, 雨雪天被云挡住) / 月亮 (夜里) / 星星 (夜里才出来)
+  // 天体: 太阳 (白天 / 黄昏; 阴雨雪天被云挡住, 多云略淡, 晨曦藏在雾里 ×(1-dk)) / 月亮 (夜里) / 星星 (夜里才出来)
   if (R.sunSprite) {
     const vis = d + u * 0.9;
-    R.sunSprite.material.opacity = Math.min(1, vis) * (1 - 0.85 * rk) * (1 - 0.8 * sk);
+    R.sunSprite.material.opacity = Math.min(1, vis) * (1 - 0.9 * ok) * (1 - 0.8 * sk) * (1 - 0.3 * cl) * (1 - dk);
     R.sunSprite.visible = R.sunSprite.material.opacity > 0.02;
   }
   if (R.moonSprite) {
     const vis = n + u * 0.35;
-    R.moonSprite.material.opacity = Math.min(1, vis) * (1 - 0.8 * rk) * (1 - 0.6 * sk);
+    R.moonSprite.material.opacity = Math.min(1, vis) * (1 - 0.85 * ok) * (1 - 0.6 * sk) * (1 - dk);
     R.moonSprite.visible = R.moonSprite.material.opacity > 0.02;
   }
   if (R.stars) {
-    R.stars.material.opacity = n * (1 - 0.82 * rk) * (1 - 0.62 * sk) + u * 0.12;
+    R.stars.material.opacity = (n * (1 - 0.85 * ok) * (1 - 0.62 * sk) + u * 0.12) * (1 - dk);
     R.stars.visible = R.stars.material.opacity > 0.02;
   }
 
@@ -5182,10 +5284,27 @@ function envApply() {
   if (park) park.setNightLevel(n);
 }
 
+/** 目标天气 → 四路目标权重 (0.2.42): 阴/雨/雪 都是「阴云盖住太阳」(over=1), 多云 / 雨 / 雪 各自再叠自己的 */
+function envWeatherWeights(w) {
+  return {
+    over: (w === 'overcast' || w === 'rain' || w === 'snow') ? 1 : 0,
+    cloudy: w === 'cloudy' ? 1 : 0,
+    rain: w === 'rain' ? 1 : 0,
+    snow: w === 'snow' ? 1 : 0,
+  };
+}
+
+/** 0.2.42: 权重缓动一步 (离目标 < 0.0015 就直接吸到目标, 免得永远差一点) */
+function envEaseTo(cur, target, k) {
+  const v = cur + (target - cur) * k;
+  return Math.abs(v - target) < 0.0015 ? target : v;
+}
+
 function envSnap() {
+  const t = envWeatherWeights(env.targetWeather);
   env.dayK = env.targetDay;
-  env.rainK = env.targetWeather === 'rain' ? 1 : 0;
-  env.snowK = env.targetWeather === 'snow' ? 1 : 0;
+  env.dawnK = env.targetDawn;
+  env.overK = t.over; env.cloudyK = t.cloudy; env.rainK = t.rain; env.snowK = t.snow;
   env.coverK = env.snowK;
   env.weather = env.targetWeather;
   env.sig = '';
@@ -5196,18 +5315,20 @@ function envSnap() {
 function envUpdate(dt) {
   const now = performance.now();
   if (env.lastCheck < 0 || now - env.lastCheck > 5000) { env.lastCheck = now; envRead(); }
-  const k = 1 - Math.exp(-dt * 0.42);       // 雨 / 雪 / 昼夜过渡大约 5~9 秒走完
-  env.dayK += (env.targetDay - env.dayK) * k;
-  env.rainK += ((env.targetWeather === 'rain' ? 1 : 0) - env.rainK) * k;
-  env.snowK += ((env.targetWeather === 'snow' ? 1 : 0) - env.snowK) * k;
-  if (Math.abs(env.dayK - env.targetDay) < 0.0015) env.dayK = env.targetDay;
-  if (Math.abs(env.rainK - (env.targetWeather === 'rain' ? 1 : 0)) < 0.0015) env.rainK = env.targetWeather === 'rain' ? 1 : 0;
-  if (Math.abs(env.snowK - (env.targetWeather === 'snow' ? 1 : 0)) < 0.0015) env.snowK = env.targetWeather === 'snow' ? 1 : 0;
+  const k = 1 - Math.exp(-dt * 0.42);       // 雨 / 雪 / 阴晴 / 晨曦 / 昼夜过渡大约 5~9 秒走完
+  const t = envWeatherWeights(env.targetWeather);
+  env.dayK = envEaseTo(env.dayK, env.targetDay, k);
+  env.dawnK = envEaseTo(env.dawnK, env.targetDawn, k);
+  env.overK = envEaseTo(env.overK, t.over, k);
+  env.cloudyK = envEaseTo(env.cloudyK, t.cloudy, k);
+  env.rainK = envEaseTo(env.rainK, t.rain, k);
+  env.snowK = envEaseTo(env.snowK, t.snow, k);
   // 地面积雪: 下着雪时慢慢铺 (约 25 秒铺到 9 成), 雪停后化得更慢 (约 70 秒) —— 不会雪一停地立刻就绿回来
-  const ckTarget = env.targetWeather === 'snow' ? 1 : 0;
-  env.coverK += (ckTarget - env.coverK) * (1 - Math.exp(-dt * (ckTarget > env.coverK ? 0.14 : 0.05)));
-  if (Math.abs(env.coverK - ckTarget) < 0.0015) env.coverK = ckTarget;
-  env.weather = env.rainK > 0.5 ? 'rain' : env.snowK > 0.5 ? 'snow' : 'sunny';
+  env.coverK += (t.snow - env.coverK) * (1 - Math.exp(-dt * (t.snow > env.coverK ? 0.14 : 0.05)));
+  if (Math.abs(env.coverK - t.snow) < 0.0015) env.coverK = t.snow;
+  // 当前「看起来」是什么天气 (探针 / __town.env().weather 看这个)
+  env.weather = env.rainK > 0.5 ? 'rain' : env.snowK > 0.5 ? 'snow'
+    : env.overK > 0.5 ? 'overcast' : env.cloudyK > 0.5 ? 'cloudy' : 'sunny';
   envPlaceSky();              // 0.2.25: 太阳 / 月亮按真实小时走东升西落 (世界坐标, 不看镜头)
   envApply();
 }
@@ -5370,13 +5491,13 @@ function envMakeSky() {
 /** 0.2.25: 太阳 / 月亮的【世界坐标】日轨 (东升西降, 按真实小时)。
  *  · 默认镜头 (出生点, yaw 0, 距离 11) 俯角 0.36→0.27: 多露出天空, 地平线从离顶 ~10% 降到 ~21%, 正午太阳才能挂在城堡上方。
  *  · envSkyDir(): 把「默认镜头里想要的屏幕位置 (NDC)」反推成世界方向; 再放到半径 260 的远景天幕上 (相机 far 420 内, 星星在 200)。
- *  · 太阳 05:30 东(屏幕右)升 → 正午爬到中天最高 → 18:00 西(屏幕左)落; 月亮 18:00 → 次日 06:00 同样东升西落。
- *    横屏目标 NDC: x = 0.58·cos(πt) (右→中→左), y = 0.76 → 0.90 (两端低、中间高, 整条弧都在屋顶上方的天空里);
- *    竖屏 (fov 74) 天空更高: x = 0.50·cos(πt), y = 0.78 → 0.92, 并躲开顶部两个按钮。
+ *  · 太阳 06:00 东(屏幕右)升 → 12:30 正午最高 → 19:00 西(屏幕左)落; 月亮 19:00 → 次日 06:00 同样东升西落。
+ *    横屏目标 NDC: x = 0.58·cos(πt) (右→中→左), y = 0.64 → 0.97 (0.2.42 用户选 B: 早晚贴地平线、正午到画面最上沿);
+ *    竖屏 (fov 74) 天空更高: x = 0.50·cos(πt), y = 0.44 → 0.95, 并躲开顶部两个按钮。
  *  · ⚠️ 只在 envUpdate / envSnap / resize 里调用, 绝不在 updateCamera 里按镜头算: 旋转 / 俯仰镜头时它们是固定在世界里的天体。 */
 const ENV_SKY_R = 260;
 const ENV_SKY_PITCH = 0.27;          // 默认俯角 (跟 camFollow/view 初始值一致)
-const ENV_SKY_RISE = 5.5, ENV_SKY_SET = 18.0;   // 太阳 05:30 升, 18:00 落
+const ENV_SKY_RISE = 6.0, ENV_SKY_SET = 19.0;   // 0.2.42: 太阳 06:00 升 / 19:00 落; 月亮 19:00 升 / 次日 06:00 落 (跟新时间表走)
 function envSkyDir(ndcX, ndcY) {
   const t = Math.tan((camera.fov || 50) * Math.PI / 360);
   const aspect = camera.aspect || 1.5;
@@ -5392,19 +5513,65 @@ function envPlaceSky() {
   const eyeY = 1.4 + Math.sin(p) * 11, eyeZ = 25 + Math.cos(p) * 11;   // 默认镜头位置 (出生点)
   const portrait = camera.fov > 60;
   const xAmp = portrait ? 0.50 : 0.58;
-  const yBase = portrait ? 0.78 : 0.76, yPeak = portrait ? 0.92 : 0.90;
+  // 0.2.42 (用户 2027-01-02, 选「B」): 日弧拉高 —— 之前 y 只有 0.76→0.90 (600 高画布上全天只升 42px, 看着太阳一直很低)。
+  //   现在: 早晚贴地平线 (yBase 0.76→0.64, 离画面顶 108px / 地平线在 121px), 正午顶到画面最上沿 (yPeak 0.90→0.97, 离顶 9px)。
+  //   竖屏 (fov 74, 地平线 NDC 0.367, 可见天空带 0.367~1.0) 按同一比例改: 0.78/0.92 → 0.44/0.95。
+  //   月亮跟太阳同一条弧线 (同 yBase / yPeak), 月出月落也跟着变。
+  const yBase = portrait ? 0.44 : 0.64, yPeak = portrait ? 0.95 : 0.97;
   const place = (spr, nx, ny) => {
     const d = envSkyDir(nx, ny), len = Math.hypot(d.x, d.y, d.z) || 1;
     const k = ENV_SKY_R / len;
     spr.position.set(d.x * k, eyeY + d.y * k, eyeZ + d.z * k);
   };
   const hour = ((Number.isFinite(env.hour) ? env.hour : 12) % 24 + 24) % 24;
-  // 太阳: 05:30 → 18:00; t=0 东(右)低, t=.5 正午最高 (屏幕中上方), t=1 西(左)低
+  // 太阳: 06:00 → 19:00; t=0 东(右)低, t≈.5 正午最高 (屏幕中上方), t=1 西(左)低
   const tSun = Math.max(0, Math.min(1, (hour - ENV_SKY_RISE) / (ENV_SKY_SET - ENV_SKY_RISE)));
-  // 月亮: 18:00 → 次日 06:00 (12 小时), 同样东升西落
-  const tMoon = Math.max(0, Math.min(1, (((hour - ENV_SKY_SET) % 24 + 24) % 24) / 12));
+  // 月亮: 19:00 → 次日 06:00 (11 小时), 同样东升西落
+  const tMoon = Math.max(0, Math.min(1, (((hour - ENV_SKY_SET) % 24 + 24) % 24) / (24 - ENV_SKY_SET + ENV_SKY_RISE)));
   place(R.sunSprite, xAmp * Math.cos(Math.PI * tSun), yBase + (yPeak - yBase) * Math.sin(Math.PI * tSun));
   place(R.moonSprite, xAmp * Math.cos(Math.PI * tMoon), yBase + (yPeak - yBase) * Math.sin(Math.PI * tMoon));
+  envPlaceSunLight(R.sunSprite.position);   // 0.2.42: 太阳平行光跟着太阳贴图走 (影子落在太阳的反方向)
+}
+
+// ---------------------------------------------------------------- 太阳平行光跟太阳走 (0.2.42)
+// 【用户 2027-01-02】「影子本来应该在太阳位置相反的方向, 结果现在影子在照得到太阳的方向……
+//   我想改成影子方位和太阳位置挂钩, 保持在太阳的相对方向上」
+// 【为什么之前是反的】sun 这盏 DirectionalLight 的 position 建好就固定 (22,40,26) 再没动过;
+//   每帧在动的只有天上的太阳贴图 (envPlaceSky) → 影子方向整天都一个样, 跟太阳在屏幕哪边没关系。
+// 【现在的做法】
+//   · 方位: 太阳贴图此刻在世界里的水平方向 (从镇中心 0,0,0 看过去) → 灯就摆在那边。
+//     早上太阳在右(东) → 影子偏左; 正午太阳在正前方(北) → 影子朝镜头(南); 傍晚太阳在左(西) → 影子偏右。
+//   · 高度角: 固定 ~50° = 原来那盏灯 atan2(40, hypot(22,26)) = 49.6° → 影子长短 / 亮度都不变, 只转方向。
+//   · 阴影贴图: 仍然不每帧烘 (渲染循环里 autoUpdate = false)。太阳方位一小时才挪 ~3°, 所以每挪够
+//     ENV_SHADOW_REBIKE_RAD (0.6°) 才设一次 needsUpdate (约 10 分钟一次)。影强是 0 的时候 (夜里 / 晨曦 / 阴天)
+//     不烘 —— 等影子重新亮起来那一帧 (影强 > 0.02 且方位对不上) 再烘。
+const ENV_SUN_LIGHT_DIST = 62;                     // 灯离镇中心多远 (原来 |(22,40,26)| = 52.9; 阴影相机 near 1 / far 130 够用)
+const ENV_SUN_LIGHT_ELEV = 50 * Math.PI / 180;     // 高度角 (跟原来 ~49.6° 基本一样 → 影子长度不变)
+const ENV_SHADOW_REBIKE_RAD = 0.6 * Math.PI / 180; // 太阳方位挪够 0.6° 才重烘阴影贴图
+let envSunLightAz = null;                          // 上次烘阴影时, 灯的太阳方位角 (rad)
+let envShadowBakes = 0;                            // 烘过几次阴影贴图 (探针用: 证明确实跟着太阳重烘)
+/** 两个角的最短差 (带符号, -π~π) */
+function envAngleDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+/**
+ * 0.2.42: 把太阳平行光摆到太阳方位上 (每帧调用, 很便宜, 只改 position)。
+ *   sunPos = 太阳贴图此刻的世界坐标 (envPlaceSky 刚摆好的 R.sunSprite.position)。
+ *   sun.target 默认就在 (0,0,0) 不动 → 光从「太阳那边」照向镇中心 → 影子落在太阳的相反方向。
+ */
+function envPlaceSunLight(sunPos) {
+  if (!sunPos) return;
+  const az = Math.atan2(sunPos.x, -sunPos.z);            // 0 = 正前方(北 / 镜头对面), + = 往右(东)
+  const c = Math.cos(ENV_SUN_LIGHT_ELEV), s = Math.sin(ENV_SUN_LIGHT_ELEV);
+  sun.position.set(Math.sin(az) * c * ENV_SUN_LIGHT_DIST, s * ENV_SUN_LIGHT_DIST, -Math.cos(az) * c * ENV_SUN_LIGHT_DIST);
+  if (sun.shadow.intensity <= 0.02) return;              // 影子看不见 (夜里 / 晨曦 / 阴天) → 不用烘
+  if (envSunLightAz != null && Math.abs(envAngleDiff(az, envSunLightAz)) < ENV_SHADOW_REBIKE_RAD) return;
+  envSunLightAz = az;
+  envShadowBakes++;
+  renderer.shadowMap.needsUpdate = true;                 // 下一帧重烘一次阴影贴图 (autoUpdate 仍是 false)
 }
 
 // ---- 雨 / 雪 粒子 (只在雨 / 雪时显示; 局部坐标绕着自己转, 跟着人走)
@@ -5474,19 +5641,19 @@ function envUpdateFall(dt, t) {
   }
 }
 
-/** 调试 / 探针: 固定小时或天气; 传 null / 不传 = 恢复自动 (跟花园小屋同一个时钟 + 自动排班) */
+/** 调试 / 探针: 固定小时或天气 (0.2.42: 天气认 sunny / cloudy / overcast / rain / snow); 传 null / 不传 = 恢复自动 */
 function envSet(o = {}) {
   // 传空对象 / null / 不传 = 两项都恢复自动; 只传 hour 就只固定小时, 天气恢复自动 (反过来也一样)
   if (!o || typeof o !== 'object') o = {};
   env.hourOverride = (typeof o.hour === 'number' && isFinite(o.hour)) ? ((o.hour % 24) + 24) % 24 : null;
-  env.weatherOverride = (o.weather === 'sunny' || o.weather === 'rain' || o.weather === 'snow') ? o.weather : null;
+  env.weatherOverride = ENV_WEATHER_KINDS.indexOf(o.weather) >= 0 ? o.weather : null;
   env.lastCheck = -1e9;
   envRead();
   if (o.instant) envSnap();
   return envState();
 }
 
-/** 调试 / 验证: 查某一天 (按本地 21:00 起算) 的降雪 / 下雨排班 —— plan 是 144 个字符 (. 晴 / r 雨 / n 雪) */
+/** 调试 / 验证: 查某一天 (按本地 21:00 起算) 的天气排班 —— plan 是 144 个字符 (. 晴 / c 多云 / o 阴 / r 雨 / n 雪) */
 function envPlanAt(ms) {
   const t = typeof ms === 'number' ? ms : Date.now();
   const dayStart = envDayStartOf(t), dayNo = envDayNoOf(dayStart);
@@ -5494,20 +5661,29 @@ function envPlanAt(ms) {
     ymd: envYmdOf(dayStart),
     winter: envIsWinterMs(dayStart),
     spellLeft: envSnowSpellLeft(dayNo, dayStart),
-    plan: envPlanForDay(dayNo, dayStart).map((w) => (w === 'sunny' ? '.' : w === 'rain' ? 'r' : 'n')).join(''),
+    plan: envPlanForDay(dayNo, dayStart).map((w) => (w === 'rain' ? 'r' : w === 'snow' ? 'n' : w === 'cloudy' ? 'c' : w === 'overcast' ? 'o' : '.')).join(''),
   };
 }
 
 function envState() {
   return {
     hour: +env.hour.toFixed(2),
+    phase: envPhaseOf(env.hour),          // 0.2.42: 'night' | 'dawn' | 'day' | 'dusk'
     day: +env.dayK.toFixed(3),
     night: env.dayK < 0.5,
+    dawn: +env.dawnK.toFixed(2),          // 0.2.42: 晨曦薄雾权重 (0~1)
     weather: env.weather,
     targetWeather: env.targetWeather,
+    over: +env.overK.toFixed(2),          // 0.2.42: 阴云权重 (阴/雨/雪 = 1)
+    cloudy: +env.cloudyK.toFixed(2),      // 0.2.42: 多云权重
     rain: +env.rainK.toFixed(2),
     snow: +env.snowK.toFixed(2),
     cover: +env.coverK.toFixed(2),
+    shadow: +sun.shadow.intensity.toFixed(2),   // 0.2.42: 影子强度 (0 = 没影子)
+    sunAz: +(Math.atan2(env.refs && env.refs.sunSprite ? env.refs.sunSprite.position.x : 0,
+      -(env.refs && env.refs.sunSprite ? env.refs.sunSprite.position.z : 1)) * 180 / Math.PI).toFixed(1),   // 0.2.42: 太阳贴图方位 (0 = 正前/北, + = 右/东)
+    lightPos: sun.position.toArray().map((v) => +v.toFixed(1)),   // 0.2.42: 太阳平行灯的位置 (跟着太阳走)
+    shadowBakes: envShadowBakes,              // 0.2.42: 烘过几次阴影贴图 (跟太阳挪方向时才会 +1)
     hourOverride: env.hourOverride,
     weatherOverride: env.weatherOverride,
     weatherSource: env.weatherOverride ? 'override' : (envLiveWeather() ? 'live' : 'schedule'),
@@ -5646,7 +5822,7 @@ function weatherAmapKey() {
 
 function weatherNormalize(d) {
   if (!d || typeof d !== 'object') return null;
-  const kind = (d.kind === 'sunny' || d.kind === 'rain' || d.kind === 'snow') ? d.kind : null;
+  const kind = ENV_WEATHER_KINDS.indexOf(d.kind) >= 0 ? d.kind : null;   // 0.2.42: 多认 cloudy / overcast
   if (!kind) return null;
   const num = (v) => (typeof v === 'number' && isFinite(v)) ? Math.round(v) : null;
   return {
@@ -5780,7 +5956,8 @@ function weatherUiRefresh() {
   if (!el) return;
   const st = weatherState();
   const c = weatherCityGet();
-  const icon = st.kind === 'rain' ? '🌧' : st.kind === 'snow' ? '❄' : (st.mode === 'live' ? '☀' : '⛅');
+  const icon = st.kind === 'rain' ? '🌧' : st.kind === 'snow' ? '❄' : st.kind === 'overcast' ? '☁'
+    : st.kind === 'cloudy' ? '⛅' : (st.mode === 'live' ? '☀' : '⛅');
   const where = c ? c.name : ((st.live && st.live.place) || '本地');
   let txt;
   if (st.mode === 'live' && st.live) txt = icon + ' ' + where + ' ' + (st.live.label || '') + (st.live.temp != null ? ' ' + st.live.temp + '°' : '');
